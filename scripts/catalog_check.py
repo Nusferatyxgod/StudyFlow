@@ -58,7 +58,14 @@ for _ in range(60):
     try:
         with urllib.request.urlopen("http://localhost:5104/health/ready", timeout=5): pass
         with urllib.request.urlopen("http://localhost:5101/health/ready", timeout=5): pass
+        # Check the routed endpoint as well: proxy DNS can lag behind restarted services.
+        probe = urllib.request.Request(BASE + "/api/auth/session", headers={"Authorization": "Bearer " + dispatcher})
+        with urllib.request.urlopen(probe, timeout=5) as response:
+            assert json.load(response)["role"] == "dispatcher"
         break
+    except urllib.error.HTTPError as error:
+        if error.code not in (404, 502, 503): raise
+        time.sleep(1)
     except (urllib.error.URLError, OSError, http.client.HTTPException): time.sleep(1)
 else: raise AssertionError("Services did not become ready after restart")
 assert request("GET", "/api/auth/session", token=dispatcher)["role"] == "dispatcher"
