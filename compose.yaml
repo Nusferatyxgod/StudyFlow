@@ -49,11 +49,6 @@ services:
       dockerfile: services/Dockerfile
       args:
         SERVICE: Planning
-      ConnectionStrings__Database: "Host=planning-db;Database=planning;Username=studyflow;Password=${POSTGRES_PASSWORD}"
-      Identity__BaseUrl: http://identity:8080/
-      Catalog__BaseUrl: http://catalog:8080/
-      Published__BaseUrl: http://published:8080/
-      Publication__Key: ${PUBLICATION_KEY:?Add PUBLICATION_KEY to .env}
     environment:
       SERVICE: Planning
       ConnectionStrings__Database: "Host=planning-db;Database=planning;Username=studyflow;Password=${POSTGRES_PASSWORD}"
@@ -72,7 +67,6 @@ services:
       dockerfile: services/Dockerfile
       args:
         SERVICE: PublishedSchedule
-      Publication__Key: ${PUBLICATION_KEY:?Add PUBLICATION_KEY to .env}
     environment:
       SERVICE: PublishedSchedule
       Publication__Key: ${PUBLICATION_KEY:?Add PUBLICATION_KEY to .env}
