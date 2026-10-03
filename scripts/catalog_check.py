@@ -1,4 +1,5 @@
 """Integration checks against the running local Docker Compose application."""
+import http.client
 import json
 import os
 import subprocess
@@ -58,7 +59,7 @@ for _ in range(60):
         with urllib.request.urlopen("http://localhost:5104/health/ready", timeout=5): pass
         with urllib.request.urlopen("http://localhost:5101/health/ready", timeout=5): pass
         break
-    except (urllib.error.URLError, TimeoutError): time.sleep(1)
+    except (urllib.error.URLError, OSError, http.client.HTTPException): time.sleep(1)
 else: raise AssertionError("Services did not become ready after restart")
 assert request("GET", "/api/auth/session", token=dispatcher)["role"] == "dispatcher"
 assert any(x["id"] == group["id"] for x in request("GET", "/api/catalog/groups", token=dispatcher))
