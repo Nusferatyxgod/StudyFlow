@@ -1,0 +1,72 @@
+import { useEffect, useState } from 'react'
+import type { FormEvent } from 'react'
+import { api, errorMessage } from './api'
+import type { Data, Session } from './CatalogPanel'
+type Input = { groupId: number; teacherId: number; subjectId: number; roomId: number; date: string; startsAt: string; endsAt: string; equipmentIds: number[] }
+type Lesson = { id: number; input: Input }
+type Publication = { revision: number; delivered: boolean; createdAt: string }
+const blank = (): Input => ({ groupId: 0, teacherId: 0, subjectId: 0, roomId: 0, date: '', startsAt: '09:00', endsAt: '10:30', equipmentIds: [] })
+export default function PlanningPanel({ session, data, loadingCatalog }: { session: Session; data: Data; loadingCatalog: boolean }) {
+  const [lessons, setLessons] = useState<Lesson[]>([])
+  const [publications, setPublications] = useState<Publication[]>([])
+  const [input, setInput] = useState<Input>(blank)
+  const [editing, setEditing] = useState<number | null>(null)
+  const [deleting, setDeleting] = useState<number | null>(null)
+  const [confirmPublish, setConfirmPublish] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [message, setMessage] = useState('')
+  const [refresh, setRefresh] = useState(0)
+  const canEdit = ['dispatcher', 'admin'].includes(session.user.role)
+  useEffect(() => {
+    const controller = new AbortController()
+    Promise.all([api<Lesson[]>('/api/planning/lessons', { signal: controller.signal }, session.token), api<Publication[]>('/api/planning/publications', { signal: controller.signal }, session.token)])
+      .then(([rows, versions]) => { setLessons(rows); setPublications(versions); setLoading(false) })
+      .catch(e => { if (!controller.signal.aborted) { setError(errorMessage(e)); setLoading(false) } })
+    return () => controller.abort()
+  }, [session.token, refresh])
+  function reload() { setLoading(true); setRefresh(x => x + 1) }
+  function reset() { setEditing(null); setInput(blank()); setDeleting(null); setConfirmPublish(false) }
+  async function action(work: () => Promise<unknown>, success: string) {
+    setBusy(true); setError(''); setMessage('')
+    try { await work(); setMessage(success); reset() } catch (e) { setError(errorMessage(e)) }
+    finally { setBusy(false); reload() }
+  }
+  function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    void action(() => api(`/api/planning/lessons${editing === null ? '' : `/${editing}`}`, { method: editing === null ? 'POST' : 'PUT', body: JSON.stringify(input) }, session.token), 'Занятие сохранено в черновике. Для студентов изменения появятся после публикации.')
+  }
+  const name = (kind: keyof Data, id: number) => data[kind].find(x => x.id === id)?.name ?? `Удалённая запись №${id}`
+  const selectors: { field: 'groupId' | 'teacherId' | 'subjectId' | 'roomId'; kind: keyof Data; label: string }[] = [
+    { field: 'groupId', kind: 'groups', label: 'Группа занятия' }, { field: 'teacherId', kind: 'teachers', label: 'Преподаватель занятия' },
+    { field: 'subjectId', kind: 'subjects', label: 'Дисциплина занятия' }, { field: 'roomId', kind: 'rooms', label: 'Аудитория занятия' },
+  ]
+  return <section aria-labelledby="planning-title">
+    <h2 id="planning-title">Планирование расписания</h2>
+    <p>Один общий черновик. Даты и время — по Москве. Проверяются пересечения, вместимость, дисциплины преподавателя и оборудование. Публикация заменяет расписание всех групп целиком.</p>
+    {error && <p role="alert" className="error">{error}</p>}
+    <p role="status" aria-live="polite">{loading ? 'Загружаем черновик…' : message}</p>
+    <button onClick={() => { setError(''); reload() }} disabled={busy || loading}>Обновить черновик</button>
+    {!loading && <><h3>Занятия в черновике: {lessons.length}</h3><ul className="catalog-list">{lessons.map(lesson => <li key={lesson.id} className="card">
+      <h4>{name('subjects', lesson.input.subjectId)} · {name('groups', lesson.input.groupId)}</h4>
+      <p>{lesson.input.date} · {lesson.input.startsAt.slice(0, 5)}–{lesson.input.endsAt.slice(0, 5)}</p>
+      <p>{name('teachers', lesson.input.teacherId)} · {name('rooms', lesson.input.roomId)}</p>
+      <p>Оборудование: {(lesson.input.equipmentIds ?? []).map(id => name('equipment', id)).join(', ') || 'Не требуется'}</p>
+      {canEdit && <div className="actions"><button disabled={busy} onClick={() => { reset(); setEditing(lesson.id); setInput({ ...lesson.input, startsAt: lesson.input.startsAt.slice(0, 5), endsAt: lesson.input.endsAt.slice(0, 5) }); setError('') }}>Изменить занятие №{lesson.id}</button><button disabled={busy} onClick={() => setDeleting(lesson.id)}>Удалить занятие №{lesson.id}</button></div>}
+    </li>)}</ul>{!lessons.length && <p>Черновик пуст. Добавьте первое занятие.</p>}</>}
+    {deleting !== null && <div className="card"><p>Удалить занятие №{deleting} из черновика?</p><button disabled={busy} onClick={() => void action(() => api(`/api/planning/lessons/${deleting}`, { method: 'DELETE' }, session.token), 'Занятие удалено из черновика.')}>Подтвердить удаление занятия</button> <button disabled={busy} onClick={() => setDeleting(null)}>Отмена</button></div>}
+    {canEdit && <form onSubmit={save} className="card"><h3>{editing === null ? 'Новое занятие' : `Изменение занятия №${editing}`}</h3><fieldset disabled={busy || loading || loadingCatalog}>
+      {selectors.map(({ field, kind, label }) => <div key={field}><label htmlFor={`lesson-${field}`}>{label}</label><select id={`lesson-${field}`} required value={input[field] || ''} onChange={e => setInput({ ...input, [field]: Number(e.target.value) })}><option value="">Выберите запись</option>{data[kind].map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></div>)}
+      <label htmlFor="lesson-date">Дата занятия</label><input id="lesson-date" type="date" min="2000-01-01" max="2100-12-31" required value={input.date} onChange={e => setInput({ ...input, date: e.target.value })} />
+      <label htmlFor="lesson-start">Начало занятия</label><input id="lesson-start" type="time" required value={input.startsAt} onChange={e => setInput({ ...input, startsAt: e.target.value })} />
+      <label htmlFor="lesson-end">Окончание занятия</label><input id="lesson-end" type="time" required value={input.endsAt} onChange={e => setInput({ ...input, endsAt: e.target.value })} />
+      <fieldset><legend>Необходимое оборудование</legend>{data.equipment.map(item => <label key={item.id} className="check"><input type="checkbox" checked={input.equipmentIds.includes(item.id)} onChange={() => setInput({ ...input, equipmentIds: input.equipmentIds.includes(item.id) ? input.equipmentIds.filter(x => x !== item.id) : [...input.equipmentIds, item.id] })} />{item.name}</label>)}</fieldset>
+      <div className="actions"><button type="submit">Сохранить занятие</button>{editing !== null && <button type="button" onClick={reset}>Отменить изменение занятия</button>}</div>
+    </fieldset></form>}
+    {canEdit && <div className="card"><h3>Публикация</h3><p>Система заново проверит занятия по текущим справочникам. Последняя опубликованная версия доступна до доставки новой.</p><button disabled={busy || loading} onClick={() => setConfirmPublish(true)}>Опубликовать расписание</button>
+      {confirmPublish && <div><p>Заменить публичное расписание всех групп на {lessons.length} занятий?{!lessons.length && ' Это очистит публичное расписание.'}</p><button disabled={busy || loading} onClick={() => void action(() => api('/api/planning/publish', { method: 'POST' }, session.token), 'Расписание опубликовано. Откройте вкладку «Расписание».')}>Подтвердить публикацию</button> <button disabled={busy} onClick={() => setConfirmPublish(false)}>Отмена</button></div>}
+    </div>}
+    <h3>Последние версии</h3><ul>{publications.map(version => <li key={version.revision}>Версия №{version.revision} · {version.delivered ? 'Доставка подтверждена' : 'Доставка не подтверждена'} · {new Date(version.createdAt).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' })}{canEdit && !version.delivered && <button disabled={busy} onClick={() => void action(() => api(`/api/planning/publications/${version.revision}/retry`, { method: 'POST' }, session.token), `Доставка версии №${version.revision} подтверждена.`)}>Повторить доставку №{version.revision}</button>}</li>)}</ul>
+  </section>
+}

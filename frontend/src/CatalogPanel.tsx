@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, ApiError, errorMessage } from './api'
+import PlanningPanel from './PlanningPanel'
 
 type Kind = 'rooms' | 'groups' | 'teachers' | 'subjects' | 'equipment'
 type Entry = { id: number; name: string; capacity: number | null; roomType: string | null; studentCount: number | null; code: string | null; equipmentIds: number[]; subjectIds: number[] }
-type Data = Record<Kind, Entry[]>
+export type Data = Record<Kind, Entry[]>
 type User = { id: number; login: string; displayName: string; role: string; expiresAt: string }
-type Session = { token: string; user: User }
+export type Session = { token: string; user: User }
 type Draft = { name: string; capacity: string; roomType: string; studentCount: string; code: string; equipmentIds: number[]; subjectIds: number[] }
 const kinds: Kind[] = ['rooms', 'groups', 'teachers', 'subjects', 'equipment']
 const labels: Record<Kind, string> = { rooms: 'Аудитории', groups: 'Группы', teachers: 'Преподаватели', subjects: 'Дисциплины', equipment: 'Оборудование' }
@@ -15,6 +16,7 @@ function blank(): Draft { return { name: '', capacity: '30', roomType: 'Лекц
 
 export default function CatalogPanel() {
   const [session, setSession] = useState<Session | null>(null)
+  const [section, setSection] = useState<'catalog' | 'planning'>('catalog')
   const [login, setLogin] = useState('')
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
@@ -107,6 +109,9 @@ export default function CatalogPanel() {
       <button type="submit" disabled={busy}>{busy ? 'Входим…' : 'Войти'}</button>
     </form> : <>
       <div className="toolbar"><p>{session.user.displayName} · {canEdit ? 'Редактирование доступно' : 'Только просмотр'}</p><button onClick={signOut} disabled={busy}>Выйти</button></div>
+      <nav aria-label="Управление"><button aria-pressed={section === 'catalog'} onClick={() => setSection('catalog')}>Управление справочниками</button> <button aria-pressed={section === 'planning'} onClick={() => setSection('planning')}>Планирование</button></nav>
+      <div hidden={section !== 'planning'}>{section === 'planning' && <PlanningPanel session={session} data={data} loadingCatalog={loading} />}</div>
+      <div hidden={section !== 'catalog'}>
       <nav aria-label="Справочники" className="tabs">{kinds.map(k => <button key={k} aria-pressed={kind === k} disabled={busy} onClick={() => { setKind(k); reset(); setError(''); setMessage('') }}>{labels[k]}</button>)}</nav>
       <div className="toolbar"><h2>{labels[kind]}</h2><button onClick={reload} disabled={busy || loading}>Обновить справочники</button></div>
       <p role="status">{loading ? 'Загружаем справочники…' : ''}</p>
@@ -135,6 +140,7 @@ export default function CatalogPanel() {
           <div className="actions"><button type="submit">{busy ? 'Сохраняем…' : 'Сохранить'}</button>{editing !== null && <button type="button" onClick={reset}>Отменить изменение</button>}</div>
         </fieldset>
       </form>}
+      </div>
     </>}
   </section>
 }

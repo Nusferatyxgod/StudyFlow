@@ -49,18 +49,33 @@ services:
       dockerfile: services/Dockerfile
       args:
         SERVICE: Planning
+      ConnectionStrings__Database: "Host=planning-db;Database=planning;Username=studyflow;Password=${POSTGRES_PASSWORD}"
+      Identity__BaseUrl: http://identity:8080/
+      Catalog__BaseUrl: http://catalog:8080/
+      Published__BaseUrl: http://published:8080/
+      Publication__Key: ${PUBLICATION_KEY:?Add PUBLICATION_KEY to .env}
     environment:
       SERVICE: Planning
+      ConnectionStrings__Database: "Host=planning-db;Database=planning;Username=studyflow;Password=${POSTGRES_PASSWORD}"
+      Identity__BaseUrl: http://identity:8080/
+      Catalog__BaseUrl: http://catalog:8080/
+      Published__BaseUrl: http://published:8080/
+      Publication__Key: ${PUBLICATION_KEY:?Add PUBLICATION_KEY to .env}
     ports:
       - "127.0.0.1:5102:8080"
+    depends_on:
+      planning-db:
+        condition: service_healthy
   published:
     build:
       context: .
       dockerfile: services/Dockerfile
       args:
         SERVICE: PublishedSchedule
+      Publication__Key: ${PUBLICATION_KEY:?Add PUBLICATION_KEY to .env}
     environment:
       SERVICE: PublishedSchedule
+      Publication__Key: ${PUBLICATION_KEY:?Add PUBLICATION_KEY to .env}
       ConnectionStrings__Database: "Host=published-db;Database=published;Username=studyflow;Password=${POSTGRES_PASSWORD}"
     ports:
       - "127.0.0.1:5103:8080"
@@ -96,6 +111,19 @@ services:
       interval: 5s
       timeout: 5s
       retries: 12
+  planning-db:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: planning
+      POSTGRES_USER: studyflow
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Copy .env.example to .env}
+    volumes:
+      - planning-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U studyflow -d planning"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
   web:
     build:
       context: ./frontend
@@ -105,3 +133,4 @@ volumes:
   catalog-data:
   published-data:
   identity-data:
+  planning-data:

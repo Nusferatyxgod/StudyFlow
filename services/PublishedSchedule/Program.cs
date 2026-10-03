@@ -1,43 +1,72 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using Npgsql;
-var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddProblemDetails();
-var connectionString = builder.Configuration.GetConnectionString("Database")
-    ?? throw new InvalidOperationException("ConnectionStrings__Database is required.");
-builder.Services.AddSingleton(NpgsqlDataSource.Create(connectionString));
-var app = builder.Build();
-app.UseExceptionHandler();
-app.MapGet("/health/live", () => Results.Ok(new { status = "ok" }));
-app.MapGet("/health/ready", async (NpgsqlDataSource source, CancellationToken ct) =>
+using NpgsqlTypes;
+using StudyFlow.Shared;
+var builder=WebApplication.CreateBuilder(args);
+builder.Services.AddProblemDetails();builder.AddDatabase();
+var key=builder.Configuration["Publication:Key"]??"";
+if(key.Length<32)throw new InvalidOperationException("Publication__Key must contain at least 32 characters.");
+var json=new JsonSerializerOptions(JsonSerializerDefaults.Web);
+var app=builder.Build();app.UseExceptionHandler();app.MapDatabaseHealth();
+await app.MigrateAsync(typeof(Program).Assembly);
+async Task<ScheduleSnapshot?> Snapshot(NpgsqlDataSource source,CancellationToken ct)
 {
-    try
+    await using var cmd=source.CreateCommand("SELECT payload::text FROM public_snapshot WHERE singleton=true");
+    return await cmd.ExecuteScalarAsync(ct) is string value?JsonSerializer.Deserialize<ScheduleSnapshot>(value,json):null;
+}
+app.MapPut("/api/internal/snapshot",async Task<IResult> (ScheduleSnapshot snapshot,HttpContext http,NpgsqlDataSource source,CancellationToken ct)=>
+{
+    var given=http.Request.Headers["X-Publish-Key"].ToString();
+    if(!CryptographicOperations.FixedTimeEquals(SHA256.HashData(Encoding.UTF8.GetBytes(given)),SHA256.HashData(Encoding.UTF8.GetBytes(key))))return Results.Unauthorized();
+    if(snapshot.Revision<=0 || snapshot.TimeZone!="Europe/Moscow" || snapshot.Lessons is null || snapshot.Lessons.Length>2000 || snapshot.Lessons.Select(x=>x.Id).Distinct().Count()!=snapshot.Lessons.Length)return Results.BadRequest();
+    foreach(var lesson in snapshot.Lessons)
+        if(lesson.Id<=0 || new[]{lesson.Group,lesson.Day,lesson.Subject,lesson.Teacher,lesson.Room}.Any(x=>string.IsNullOrWhiteSpace(x)||x.Length>150)
+            || !DateOnly.TryParseExact(lesson.Date,"yyyy-MM-dd",out var date) || date.Year<2000 || date.Year>2100
+            || !TimeOnly.TryParseExact(lesson.StartsAt,"HH:mm",out var start) || !TimeOnly.TryParseExact(lesson.EndsAt,"HH:mm",out var end) || start>=end)return Results.BadRequest();
+    var payload=JsonSerializer.Serialize(snapshot,json);
+    var checksum=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(payload)));
+    await using var connection=await source.OpenConnectionAsync(ct);
+    await using var tx=await connection.BeginTransactionAsync(ct);
+    await using(var gate=new NpgsqlCommand("SELECT pg_advisory_xact_lock(402002)",connection,tx))await gate.ExecuteNonQueryAsync(ct);
+    await using(var read=new NpgsqlCommand("SELECT revision,checksum FROM public_snapshot WHERE singleton=true",connection,tx))
+    await using(var reader=await read.ExecuteReaderAsync(ct))
     {
-        await using var command = source.CreateCommand("SELECT 1");
-        await command.ExecuteScalarAsync(ct);
-        return Results.Ok(new { status = "ready" });
+        if(await reader.ReadAsync(ct))
+        {
+            var previous=reader.GetInt64(0);
+            if(snapshot.Revision<previous || snapshot.Revision==previous && reader.GetString(1)!=checksum)return Results.Conflict();
+            if(snapshot.Revision==previous)return Results.Ok(new {revision=previous});
+        }
     }
-    catch (NpgsqlException)
-    {
-        return Results.StatusCode(503);
-    }
+    await using var save=new NpgsqlCommand("INSERT INTO public_snapshot(singleton,revision,checksum,payload) VALUES(true,$1,$2,$3) ON CONFLICT(singleton) DO UPDATE SET revision=excluded.revision,checksum=excluded.checksum,payload=excluded.payload,published_at=now()",connection,tx);
+    save.Parameters.AddWithValue(snapshot.Revision);save.Parameters.AddWithValue(checksum);save.Parameters.AddWithValue(NpgsqlDbType.Jsonb,payload);
+    await save.ExecuteNonQueryAsync(ct);await tx.CommitAsync(ct);
+    return Results.Ok(new {revision=snapshot.Revision});
 });
-app.MapGet("/api/public/groups", async (NpgsqlDataSource source, CancellationToken ct) =>
+app.MapGet("/api/public/version",async (NpgsqlDataSource source,CancellationToken ct)=>
 {
-    await using var command = source.CreateCommand("SELECT DISTINCT group_name FROM published_lessons ORDER BY group_name");
-    await using var reader = await command.ExecuteReaderAsync(ct);
-    var groups = new List<string>();
-    while (await reader.ReadAsync(ct)) groups.Add(reader.GetString(0));
-    return Results.Ok(groups);
+    await using var cmd=source.CreateCommand("SELECT revision,published_at FROM public_snapshot WHERE singleton=true");
+    await using var reader=await cmd.ExecuteReaderAsync(ct);
+    return await reader.ReadAsync(ct)?Results.Ok(new {revision=reader.GetInt64(0),publishedAt=(DateTime?)reader.GetDateTime(1),timeZone="Europe/Moscow"}):Results.Ok(new {revision=0L,publishedAt=(DateTime?)null,timeZone="Europe/Moscow"});
 });
-app.MapGet("/api/public/schedule", async (string group, NpgsqlDataSource source, CancellationToken ct) =>
+app.MapGet("/api/public/groups",async (NpgsqlDataSource source,CancellationToken ct)=>
 {
-    if (string.IsNullOrWhiteSpace(group) || group.Length > 100) return Results.BadRequest();
-    await using var command = source.CreateCommand("SELECT id, group_name, day_label, starts_at, ends_at, subject, teacher, room FROM published_lessons WHERE group_name = $1 ORDER BY day_order, starts_at");
-    command.Parameters.AddWithValue(group);
-    await using var reader = await command.ExecuteReaderAsync(ct);
-    var lessons = new List<Lesson>();
-    while (await reader.ReadAsync(ct))
-        lessons.Add(new(reader.GetInt32(0), reader.GetString(1), reader.GetString(2), reader.GetString(3), reader.GetString(4), reader.GetString(5), reader.GetString(6), reader.GetString(7)));
+    var snapshot=await Snapshot(source,ct);
+    if(snapshot is not null)return Results.Ok(snapshot.Lessons.Select(x=>x.Group).Distinct().Order().ToArray());
+    await using var cmd=source.CreateCommand("SELECT DISTINCT group_name FROM published_lessons ORDER BY group_name");
+    await using var reader=await cmd.ExecuteReaderAsync(ct);var groups=new List<string>();
+    while(await reader.ReadAsync(ct))groups.Add(reader.GetString(0));return Results.Ok(groups);
+});
+app.MapGet("/api/public/schedule",async Task<IResult> (string group,NpgsqlDataSource source,CancellationToken ct)=>
+{
+    if(string.IsNullOrWhiteSpace(group)||group.Length>150)return Results.BadRequest();
+    var snapshot=await Snapshot(source,ct);
+    if(snapshot is not null)return Results.Ok(snapshot.Lessons.Where(x=>x.Group==group).OrderBy(x=>x.Date).ThenBy(x=>x.StartsAt).ThenBy(x=>x.Id).ToArray());
+    await using var cmd=source.CreateCommand("SELECT id,group_name,day_label,starts_at,ends_at,subject,teacher,room FROM published_lessons WHERE group_name=$1 ORDER BY day_order,starts_at");cmd.Parameters.AddWithValue(group);
+    await using var reader=await cmd.ExecuteReaderAsync(ct);var lessons=new List<PublicLesson>();
+    while(await reader.ReadAsync(ct))lessons.Add(new(reader.GetInt32(0),reader.GetString(1),reader.GetString(2),reader.GetString(3),reader.GetString(4),reader.GetString(5),reader.GetString(6),reader.GetString(7),""));
     return Results.Ok(lessons);
 });
 app.Run();
-record Lesson(int Id, string Group, string Day, string StartsAt, string EndsAt, string Subject, string Teacher, string Room);

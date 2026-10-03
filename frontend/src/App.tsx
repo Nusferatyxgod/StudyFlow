@@ -21,7 +21,7 @@ function App() {
     const controller = new AbortController()
     getJson<string[]>('/api/public/groups', controller.signal).then(data => {
       setGroups(data); setGroup(data[0] ?? '')
-      if (!data.length) setLoading(false)
+      if (!data.length) { setLessons([]); setLoading(false) }
     }).catch(() => {
       if (!controller.signal.aborted) { setError('Не удалось загрузить группы. Попробуйте ещё раз.'); setLoading(false) }
     })
@@ -39,13 +39,14 @@ function App() {
   }, [group, retry])
   return <div className={large ? 'app large' : 'app'}>
     <a className="skip" href="#schedule">Перейти к содержимому</a>
-    <header><strong>StudyFlow</strong><nav aria-label="Основная навигация"><button aria-pressed={view === 'schedule'} onClick={() => setView('schedule')}>Расписание</button> <button aria-pressed={view === 'catalog'} onClick={() => setView('catalog')}>Справочники и вход</button></nav><button type="button" aria-pressed={large} onClick={() => setLarge(!large)}>Крупный текст</button></header>
+    <header><strong>StudyFlow</strong><nav aria-label="Основная навигация"><button aria-pressed={view === 'schedule'} onClick={() => { setView('schedule'); setError(''); setLoading(true); setRetry(x => x + 1) }}>Расписание</button> <button aria-pressed={view === 'catalog'} onClick={() => setView('catalog')}>Справочники и вход</button></nav><button type="button" aria-pressed={large} onClick={() => setLarge(!large)}>Крупный текст</button></header>
     <main id="schedule" tabIndex={-1}>
       <div hidden={view !== 'catalog'}><CatalogPanel /></div>
       <div hidden={view !== 'schedule'}>
       <p className="eyebrow">Учебное расписание</p>
       <h1>Расписание группы</h1>
-      <p>Учебный прототип. Все группы, преподаватели и занятия вымышлены.</p>
+      <p>Учебный прототип. Время занятий — московское.</p>
+      <button onClick={() => { setError(''); setLoading(true); setRetry(x => x + 1) }}>Обновить расписание</button>
       <label htmlFor="group">Группа</label>
       <select id="group" value={group} onChange={event => { setLoading(true); setError(''); setLessons([]); setGroup(event.target.value) }} disabled={!groups.length}>
         {!groups.length && <option value="">Нет доступных групп</option>}

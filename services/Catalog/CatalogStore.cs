@@ -27,6 +27,21 @@ sealed class CatalogStore(NpgsqlDataSource source)
         while(await reader.ReadAsync(ct)) entries.Add(Read(reader));
         return entries;
     }
+    public async Task<Dictionary<string,List<CatalogEntry>>> SnapshotAsync(CancellationToken ct)
+    {
+        await using var connection=await source.OpenConnectionAsync(ct);
+        await using var tx=await connection.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead,ct);
+        var result=new Dictionary<string,List<CatalogEntry>>();
+        foreach(var kind in Tables.Keys)
+        {
+            await using var cmd=new NpgsqlCommand(Select(kind)+" ORDER BY e.id",connection,tx);
+            await using var reader=await cmd.ExecuteReaderAsync(ct);
+            var entries=new List<CatalogEntry>();
+            while(await reader.ReadAsync(ct))entries.Add(Read(reader));
+            result[kind]=entries;
+        }
+        await tx.CommitAsync(ct);return result;
+    }
     private static string Select(string kind)
     {
         var capacity=kind=="rooms" ? "e.capacity" : "NULL::integer";

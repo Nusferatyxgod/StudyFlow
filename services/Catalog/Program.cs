@@ -14,6 +14,7 @@ app.UseExceptionHandler();
 app.MapDatabaseHealth();
 await app.MigrateAsync(typeof(CatalogStore).Assembly);
 var catalog=app.MapGroup("/api/catalog").AddEndpointFilter<AccessFilter>();
+catalog.MapGet("/snapshot",async (CatalogStore store,CancellationToken ct)=>Results.Ok(await store.SnapshotAsync(ct)));
 catalog.MapGet("/{kind}", async Task<IResult> (string kind, CatalogStore store, CancellationToken ct) =>
     CatalogStore.Known(kind) ? Results.Ok(await store.ListAsync(kind,ct)) : Results.NotFound());
 catalog.MapPost("/{kind}", async Task<IResult> (string kind, CatalogInput input, CatalogStore store, CancellationToken ct) =>

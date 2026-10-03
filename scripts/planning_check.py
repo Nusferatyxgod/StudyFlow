@@ -1,0 +1,116 @@
+"""Real PostgreSQL integration checks for manual planning and immutable publication."""
+import concurrent.futures
+import http.client
+import json
+import os
+import subprocess
+import time
+import urllib.error
+import urllib.request
+BASE = 'http://localhost:8080'
+def request(method, path, data=None, token=None, expected=200, base=BASE, headers=None):
+    fields = {'Content-Type': 'application/json', **(headers or {})}
+    if token: fields['Authorization'] = 'Bearer ' + token
+    req = urllib.request.Request(base + path, data=None if data is None else json.dumps(data).encode(), headers=fields, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=20) as response: status, body = response.status, response.read()
+    except urllib.error.HTTPError as error: status, body = error.code, error.read()
+    if expected is not None: assert status == expected, (method, path, status, expected, body.decode())
+    return (status, json.loads(body) if body else None) if expected is None else json.loads(body) if body else None
+
+def login(name): return request('POST', '/api/auth/login', {'login': name, 'password': os.environ[name.upper() + '_PASSWORD']})['token']
+def compose(*args): subprocess.run(['docker', 'compose', *args], check=True, stdout=subprocess.DEVNULL)
+def wait(path, token=None):
+    for _ in range(60):
+        try:
+            code, _ = request('GET', path, token=token, expected=None)
+            if code == 200: return
+        except (urllib.error.URLError, OSError, http.client.HTTPException): pass
+        time.sleep(1)
+    raise AssertionError('Not ready: ' + path)
+dispatcher, student = login('dispatcher'), login('student')
+request('GET', '/api/planning/lessons', expected=401)
+for method, path, body in [('POST','/lessons',{}), ('PUT','/lessons/1',{}), ('DELETE','/lessons/1',None), ('POST','/publish',None), ('POST','/publications/1/retry',None)]:
+    request(method, '/api/planning'+path, body, student, 403)
+assert request('GET','/api/planning/lessons',token=student) == []
+created=[]
+def entry(kind, name, **fields):
+    value=request('POST','/api/catalog/'+kind,{'name':name,**fields},dispatcher,201)
+    created.append((kind,value['id']));return value['id']
+subject=entry('subjects','Проверка планирования',code='PLANNING-CI')
+equipment=entry('equipment','Оборудование планирования')
+groups=[entry('groups',f'Планирование-{i}',studentCount=25) for i in range(2)]
+teachers=[entry('teachers',f'Преподаватель планирования-{i}',subjectIds=[subject]) for i in range(2)]
+rooms=[entry('rooms',f'Аудитория планирования-{i}',capacity=30,roomType='Лекционная',equipmentIds=[equipment]) for i in range(2)]
+a={'groupId':groups[0],'teacherId':teachers[0],'subjectId':subject,'roomId':rooms[0],'date':'2026-10-05','startsAt':'09:00','endsAt':'10:30','equipmentIds':[equipment]}
+def save(data, expected=200):return request('POST','/api/planning/lessons',data,dispatcher,expected)
+for changes in [{'endsAt':'08:00'},{'date':'1999-10-05'},{'startsAt':'09:00:01'},{'equipmentIds':[-1]}]:save({**a,**changes},400)
+for changes in [{'groupId':999999},{'subjectId':1},{'equipmentIds':[999999]}]:save({**a,**changes},409)
+# Concurrent requests must not both pass the same conflict check.
+with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+    outcomes=list(pool.map(lambda _: request('POST','/api/planning/lessons',a,dispatcher,expected=None),range(2)))
+assert sorted(x[0] for x in outcomes)==[200,409],outcomes
+first=next(x[1] for x in outcomes if x[0]==200)
+# Each resource is checked independently, adjacent times and different dates are allowed.
+for field in ['groupId','teacherId','roomId']:
+    candidate={**a,'groupId':groups[1],'teacherId':teachers[1],'roomId':rooms[1],field:a[field]}
+    result=save(candidate,409);assert 'Пересечение' in result['message']
+second=save({**a,'startsAt':'10:30','endsAt':'12:00'})
+third=save({**a,'date':'2026-10-06'})
+request('PUT',f"/api/planning/lessons/{second['id']}",a,dispatcher,409)
+assert next(x for x in request('GET','/api/planning/lessons',token=dispatcher) if x['id']==second['id'])['input']['startsAt'].startswith('10:30')
+request('PUT','/api/planning/lessons/999999',a,dispatcher,404)
+# Catalogue changes are revalidated at publication; an earlier valid lesson may now be invalid.
+room_payload={'name':'Аудитория планирования-0','capacity':20,'roomType':'Лекционная','equipmentIds':[equipment]}
+request('PUT',f'/api/catalog/rooms/{rooms[0]}',room_payload,dispatcher)
+save({**a,'date':'2026-10-07'},409)
+previous=request('GET','/api/public/version')['revision']
+request('POST','/api/planning/publish',token=dispatcher,expected=409)
+assert request('GET','/api/public/version')['revision']==previous
+request('PUT',f'/api/catalog/rooms/{rooms[0]}',{**room_payload,'capacity':30,'equipmentIds':[]},dispatcher)
+save({**a,'date':'2026-10-07'},409)
+request('POST','/api/planning/publish',token=dispatcher,expected=409)
+request('PUT',f'/api/catalog/rooms/{rooms[0]}',{**room_payload,'capacity':30},dispatcher)
+revision=request('POST','/api/planning/publish',token=dispatcher)['revision']
+assert len(request('GET','/api/public/schedule?group='+urllib.parse.quote('Планирование-0')))==3
+# Editing the draft does not affect the frozen public snapshot.
+request('DELETE',f"/api/planning/lessons/{third['id']}",token=dispatcher,expected=204)
+assert len(request('GET','/api/public/schedule?group='+urllib.parse.quote('Планирование-0')))==3
+request('POST',f'/api/planning/publications/{revision}/retry',token=dispatcher)
+assert request('GET','/api/public/version')['revision']==revision
+request('PUT','/api/internal/snapshot',{'revision':revision,'timeZone':'Europe/Moscow','lessons':[]},base='http://localhost:5103',expected=401)
+request('PUT','/api/internal/snapshot',{'revision':revision,'timeZone':'Europe/Moscow','lessons':[]},base='http://localhost:5103',headers={'X-Publish-Key':os.environ['PUBLICATION_KEY']},expected=409)
+# Failed delivery retains a retryable immutable version and leaves old data intact.
+compose('stop','published')
+failed=request('POST','/api/planning/publish',token=dispatcher,expected=503)['revision']
+assert not request('GET','/api/planning/publications',token=dispatcher)[0]['delivered']
+compose('start','published');wait('/api/public/version')
+assert request('GET','/api/public/version')['revision']==revision
+request('POST',f'/api/planning/publications/{failed}/retry',token=dispatcher)
+assert len(request('GET','/api/public/schedule?group='+urllib.parse.quote('Планирование-0')))==2
+request('POST',f'/api/planning/publications/{revision}/retry',token=dispatcher,expected=409)
+compose('restart','planning','published');wait('/api/planning/lessons',dispatcher);wait('/api/public/version')
+assert len(request('GET','/api/planning/lessons',token=dispatcher))==2
+assert request('GET','/api/public/version')['revision']==failed
+# A deleted reference blocks new publication but cannot invalidate a published snapshot.
+request('DELETE',f'/api/catalog/groups/{groups[0]}',token=dispatcher,expected=204)
+created.remove(('groups',groups[0]))
+request('POST','/api/planning/publish',token=dispatcher,expected=409)
+assert len(request('GET','/api/public/schedule?group='+urllib.parse.quote('Планирование-0')))==2
+for lesson in request('GET','/api/planning/lessons',token=dispatcher):request('DELETE',f"/api/planning/lessons/{lesson['id']}",token=dispatcher,expected=204)
+request('POST','/api/planning/publish',token=dispatcher)
+assert request('GET','/api/public/groups')==[]
+assert request('GET','/api/public/schedule?group='+urllib.parse.quote('ИС-21'))==[]
+# Leave two real published lessons for the final independent-read outage test.
+data=request('GET','/api/catalog/snapshot',token=dispatcher)
+group=next(x for x in data['groups'] if x['name']=='ИС-21')
+room=next(x for x in data['rooms'] if x['capacity']>=group['studentCount'])
+teacher=next(x for x in data['teachers'] if x['subjectIds'] and x['id'] not in teachers)
+base={**a,'groupId':group['id'],'teacherId':teacher['id'],'subjectId':teacher['subjectIds'][0],'roomId':room['id'],'equipmentIds':[]}
+save(base);save({**base,'startsAt':'10:30','endsAt':'12:00'})
+request('POST','/api/planning/publish',token=dispatcher)
+# Remove temporary fixtures in dependency order.
+for kind in ['rooms','teachers','groups','equipment','subjects']:
+    for item_kind, identity in created:
+        if item_kind==kind:request('DELETE',f'/api/catalog/{kind}/{identity}',token=dispatcher,expected=204)
+print('Planning conflicts, races, roles, validation, frozen snapshots, retry, stale delivery, empty publication and restart passed')
