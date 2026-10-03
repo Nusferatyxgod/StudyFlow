@@ -36,6 +36,7 @@ services:
         SERVICE: Catalog
     environment:
       SERVICE: Catalog
+      Identity__BaseUrl: http://identity:8080/
       ConnectionStrings__Database: "Host=catalog-db;Database=catalog;Username=studyflow;Password=${POSTGRES_PASSWORD}"
     ports:
       - "127.0.0.1:5101:8080"
@@ -74,8 +75,27 @@ services:
         SERVICE: Identity
     environment:
       SERVICE: Identity
+      ConnectionStrings__Database: "Host=identity-db;Database=identity;Username=studyflow;Password=${POSTGRES_PASSWORD}"
+      Bootstrap__DispatcherPassword: ${DISPATCHER_PASSWORD:?Add DISPATCHER_PASSWORD to .env}
+      Bootstrap__StudentPassword: ${STUDENT_PASSWORD:?Add STUDENT_PASSWORD to .env}
     ports:
       - "127.0.0.1:5104:8080"
+    depends_on:
+      identity-db:
+        condition: service_healthy
+  identity-db:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: identity
+      POSTGRES_USER: studyflow
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Copy .env.example to .env}
+    volumes:
+      - identity-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U studyflow -d identity"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
   web:
     build:
       context: ./frontend
@@ -84,3 +104,4 @@ services:
 volumes:
   catalog-data:
   published-data:
+  identity-data:

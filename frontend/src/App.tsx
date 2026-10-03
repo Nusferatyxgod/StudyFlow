@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import './App.css'
+import CatalogPanel from './CatalogPanel'
 
 type Lesson = { id: number; day: string; startsAt: string; endsAt: string; subject: string; teacher: string; room: string }
 async function getJson<T>(url: string, signal: AbortSignal): Promise<T> {
@@ -14,6 +15,7 @@ function App() {
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
   const [large, setLarge] = useState(false)
+  const [view, setView] = useState<'schedule' | 'catalog'>('schedule')
   const [retry, setRetry] = useState(0)
   useEffect(() => {
     const controller = new AbortController()
@@ -36,9 +38,11 @@ function App() {
     return () => controller.abort()
   }, [group, retry])
   return <div className={large ? 'app large' : 'app'}>
-    <a className="skip" href="#schedule">Перейти к расписанию</a>
-    <header><strong>StudyFlow</strong><button type="button" aria-pressed={large} onClick={() => setLarge(!large)}>Крупный текст</button></header>
-    <main id="schedule">
+    <a className="skip" href="#schedule">Перейти к содержимому</a>
+    <header><strong>StudyFlow</strong><nav aria-label="Основная навигация"><button aria-pressed={view === 'schedule'} onClick={() => setView('schedule')}>Расписание</button> <button aria-pressed={view === 'catalog'} onClick={() => setView('catalog')}>Справочники и вход</button></nav><button type="button" aria-pressed={large} onClick={() => setLarge(!large)}>Крупный текст</button></header>
+    <main id="schedule" tabIndex={-1}>
+      <div hidden={view !== 'catalog'}><CatalogPanel /></div>
+      <div hidden={view !== 'schedule'}>
       <p className="eyebrow">Учебное расписание</p>
       <h1>Расписание группы</h1>
       <p>Учебный прототип. Все группы, преподаватели и занятия вымышлены.</p>
@@ -53,6 +57,7 @@ function App() {
         <p>{lesson.day} · {lesson.startsAt}–{lesson.endsAt}</p>
         <h2>{lesson.subject}</h2><p>{lesson.teacher} · {lesson.room}</p>
       </li>)}</ul>
+      </div>
     </main>
   </div>
 }

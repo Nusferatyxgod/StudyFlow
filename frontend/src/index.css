@@ -3,3 +3,7 @@ body { margin: 0; color: #162438; background: #f3f5f8; font-family: Arial, sans-
 button, select { font: inherit; min-height: 44px; padding: .6em 1em; border: 1px solid #52657a; border-radius: 8px; color: #162438; background: white; }
 button { cursor: pointer; }
 :focus-visible { outline: 3px solid #075bd8; outline-offset: 4px; }
+
+input { font: inherit; padding: .7em; border: 1px solid #52657a; border-radius: 8px; min-height: 44px; max-width: 100%; width: 100%; background: #fff; color: #162438; }
+button:disabled { cursor: default; opacity: .65; }
+button[aria-pressed="true"] { background: #162438; color: white; }

@@ -11,3 +11,18 @@ select { margin-bottom: 1.5rem; max-width: 100%; }
 .large { font-size: 1.35rem; }
 .skip { position: absolute; top: -100px; padding: 1rem; background: white; color: #162438; }
 .skip:focus { top: 0; }
+
+header { flex-wrap: wrap; }
+.card { background: #fff; border: 1px solid #c5ceda; border-radius: 12px; padding: 1.25rem; margin: 1rem 0; }
+.catalog-list { list-style: none; padding: 0; }
+.catalog-list h3 { margin-top: 0; }
+.tabs, .actions, .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; }
+.toolbar { justify-content: space-between; }
+form input, form select { margin-bottom: .75rem; }
+fieldset { border: 0; padding: 0; margin: 1rem 0; min-width: 0; }
+fieldset fieldset { border: 1px solid #c5ceda; padding: 1rem; }
+legend { font-weight: bold; }
+.check { display: flex; align-items: center; gap: .75rem; margin: .5rem 0; font-weight: normal; }
+.check input { width: 22px; min-height: 22px; margin: 0; }
+.error { border-left: 4px solid #b02020; padding: .75rem; background: #fff; color: #841414; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }

@@ -8,3 +8,7 @@ obj/
 *.tsbuildinfo
 .vs/
 .idea/
+test-results/
+playwright-report/
+__pycache__/
+*.pyc

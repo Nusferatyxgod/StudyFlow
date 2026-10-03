@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 for attempt in $(seq 1 60); do
-  if curl -fsS --max-time 5 http://localhost:5103/health/ready >/dev/null && curl -fsS --max-time 5 http://localhost:5101/health/ready >/dev/null; then break; fi
+  if curl -fsS --max-time 5 http://localhost:5103/health/ready >/dev/null && curl -fsS --max-time 5 http://localhost:5101/health/ready >/dev/null && curl -fsS --max-time 5 http://localhost:5104/health/ready >/dev/null; then break; fi
   if docker compose ps --status exited --services | grep -qE '^(catalog|published|planning|identity)$'; then
     echo 'An API container exited before readiness.' >&2
     exit 1
@@ -9,10 +9,14 @@ for attempt in $(seq 1 60); do
   sleep 2
 done
 curl -fsS http://localhost:5103/health/ready >/dev/null
-curl -fsS http://localhost:5101/api/catalog/rooms | python3 -c 'import json,sys; assert len(json.load(sys.stdin)) == 3'
+python3 scripts/catalog_check.py
+(cd frontend && npm run test:e2e)
 curl -fsS http://localhost:8080/ >/dev/null
 curl -fsS http://localhost:8080/api/public/groups | python3 -c 'import json,sys; assert "ИС-21" in json.load(sys.stdin)'
 curl -fsS --get --data-urlencode 'group=ИС-21' http://localhost:8080/api/public/schedule | python3 -c 'import json,sys; assert len(json.load(sys.stdin)) == 2'
 curl -fsS --get --data-urlencode 'group=UNKNOWN' http://localhost:8080/api/public/schedule | python3 -c 'import json,sys; assert json.load(sys.stdin) == []'
-docker compose stop catalog planning identity
+docker compose stop identity
+code=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $(printf 'A%.0s' {1..64})" http://localhost:5101/api/catalog/rooms)
+test "$code" = 503
+docker compose stop catalog planning
 curl -fsS --get --data-urlencode 'group=ИС-21' http://localhost:8080/api/public/schedule | python3 -c 'import json,sys; assert len(json.load(sys.stdin)) == 2'
