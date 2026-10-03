@@ -16,7 +16,12 @@ def request(method, path, data=None, token=None, expected=200, base=BASE, header
         with urllib.request.urlopen(req, timeout=20) as response: status, body = response.status, response.read()
     except urllib.error.HTTPError as error: status, body = error.code, error.read()
     if expected is not None: assert status == expected, (method, path, status, expected, body.decode())
-    return (status, json.loads(body) if body else None) if expected is None else json.loads(body) if body else None
+    try:
+        value = json.loads(body) if body else None
+    except json.JSONDecodeError:
+        if status < 400: raise
+        value = body.decode()
+    return (status, value) if expected is None else value
 
 def login(name): return request('POST', '/api/auth/login', {'login': name, 'password': os.environ[name.upper() + '_PASSWORD']})['token']
 def compose(*args): subprocess.run(['docker', 'compose', *args], check=True, stdout=subprocess.DEVNULL)
