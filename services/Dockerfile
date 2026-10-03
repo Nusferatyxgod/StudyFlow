@@ -10,4 +10,4 @@ COPY --from=build /app .
 ENV ASPNETCORE_HTTP_PORTS=8080
 USER $APP_UID
 EXPOSE 8080
-ENTRYPOINT ["sh", "-c", "exec dotnet "$SERVICE.dll""]
+ENTRYPOINT ["sh", "-c", "exec dotnet \"$SERVICE.dll\""]
