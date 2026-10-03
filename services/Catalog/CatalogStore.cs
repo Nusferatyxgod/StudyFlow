@@ -57,7 +57,10 @@ sealed class CatalogStore(NpgsqlDataSource source)
             var owner=kind=="rooms"?"room_id":"teacher_id";
             var related=kind=="rooms"?"equipment_id":"subject_id";
             var ids=(kind=="rooms"?input.EquipmentIds:input.SubjectIds)??[];
-            await using var links=new NpgsqlCommand($"DELETE FROM {table} WHERE {owner}=$1; INSERT INTO {table}({owner},{related}) SELECT $1, unnest($2::integer[])",connection,tx);
+            await using var clear=new NpgsqlCommand($"DELETE FROM {table} WHERE {owner}=$1",connection,tx);
+            clear.Parameters.AddWithValue(entryId);
+            await clear.ExecuteNonQueryAsync(ct);
+            await using var links=new NpgsqlCommand($"INSERT INTO {table}({owner},{related}) SELECT $1, unnest($2::integer[])",connection,tx);
             links.Parameters.AddWithValue(entryId); links.Parameters.AddWithValue(NpgsqlDbType.Array|NpgsqlDbType.Integer,ids.Distinct().ToArray());
             await links.ExecuteNonQueryAsync(ct);
         }
