@@ -1,0 +1,13 @@
+header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1.5rem; background: #fff; border-bottom: 1px solid #c5ceda; }
+header strong { font-size: 1.5em; }
+main { max-width: 850px; margin: 0 auto; padding: 2rem 1.5rem; }
+h1 { font-size: 2em; } h2 { font-size: 1.25em; }
+p { line-height: 1.6; }
+.eyebrow { color: #354c68; }
+label { display: block; margin: 1rem 0 .5rem; font-weight: bold; }
+select { margin-bottom: 1.5rem; max-width: 100%; }
+.lessons { list-style: none; padding: 0; }
+.lessons li { background: white; padding: 1rem 1.5rem; margin: 1rem 0; border: 1px solid #c5ceda; border-radius: 12px; }
+.large { font-size: 1.35rem; }
+.skip { position: absolute; top: -100px; padding: 1rem; background: white; color: #162438; }
+.skip:focus { top: 0; }

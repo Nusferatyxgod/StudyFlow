@@ -1,0 +1,59 @@
+import { useEffect, useState } from 'react'
+import './App.css'
+
+type Lesson = { id: number; day: string; startsAt: string; endsAt: string; subject: string; teacher: string; room: string }
+async function getJson<T>(url: string, signal: AbortSignal): Promise<T> {
+  const response = await fetch(url, { signal })
+  if (!response.ok) throw new Error(`HTTP ${response.status}`)
+  return response.json() as Promise<T>
+}
+function App() {
+  const [groups, setGroups] = useState<string[]>([])
+  const [group, setGroup] = useState('')
+  const [lessons, setLessons] = useState<Lesson[]>([])
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [large, setLarge] = useState(false)
+  const [retry, setRetry] = useState(0)
+  useEffect(() => {
+    const controller = new AbortController()
+    getJson<string[]>('/api/public/groups', controller.signal).then(data => {
+      setGroups(data); setGroup(data[0] ?? '')
+      if (!data.length) setLoading(false)
+    }).catch(() => {
+      if (!controller.signal.aborted) { setError('Не удалось загрузить группы. Попробуйте ещё раз.'); setLoading(false) }
+    })
+    return () => controller.abort()
+  }, [retry])
+  useEffect(() => {
+    if (!group) return
+    const controller = new AbortController()
+    getJson<Lesson[]>(`/api/public/schedule?group=${encodeURIComponent(group)}`, controller.signal).then(data => {
+      setLessons(data); setLoading(false)
+    }).catch(() => {
+      if (!controller.signal.aborted) { setError('Расписание временно недоступно. Попробуйте ещё раз.'); setLoading(false) }
+    })
+    return () => controller.abort()
+  }, [group, retry])
+  return <div className={large ? 'app large' : 'app'}>
+    <a className="skip" href="#schedule">Перейти к расписанию</a>
+    <header><strong>StudyFlow</strong><button type="button" aria-pressed={large} onClick={() => setLarge(!large)}>Крупный текст</button></header>
+    <main id="schedule">
+      <p className="eyebrow">Учебное расписание</p>
+      <h1>Расписание группы</h1>
+      <p>Учебный прототип. Все группы, преподаватели и занятия вымышлены.</p>
+      <label htmlFor="group">Группа</label>
+      <select id="group" value={group} onChange={event => { setLoading(true); setError(''); setLessons([]); setGroup(event.target.value) }} disabled={!groups.length}>
+        {!groups.length && <option value="">Нет доступных групп</option>}
+        {groups.map(name => <option key={name}>{name}</option>)}
+      </select>
+      <div role="status" aria-live="polite">{loading ? 'Загружаем расписание…' : !error && !lessons.length ? 'Занятия не опубликованы.' : ''}</div>
+      {error && <div role="alert"><p>{error}</p><button onClick={() => { setLoading(true); setError(''); setLessons([]); setRetry(retry + 1) }}>Повторить</button></div>}
+      <ul className="lessons">{lessons.map(lesson => <li key={lesson.id}>
+        <p>{lesson.day} · {lesson.startsAt}–{lesson.endsAt}</p>
+        <h2>{lesson.subject}</h2><p>{lesson.teacher} · {lesson.room}</p>
+      </li>)}</ul>
+    </main>
+  </div>
+}
+export default App

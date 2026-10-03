@@ -1,0 +1,5 @@
+* { box-sizing: border-box; }
+body { margin: 0; color: #162438; background: #f3f5f8; font-family: Arial, sans-serif; }
+button, select { font: inherit; min-height: 44px; padding: .6em 1em; border: 1px solid #52657a; border-radius: 8px; color: #162438; background: white; }
+button { cursor: pointer; }
+:focus-visible { outline: 3px solid #075bd8; outline-offset: 4px; }

@@ -1,0 +1,86 @@
+name: studyflow
+services:
+  catalog-db:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: catalog
+      POSTGRES_USER: studyflow
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Copy .env.example to .env}
+    volumes:
+      - catalog-data:/var/lib/postgresql/data
+      - ./infra/catalog:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U studyflow -d catalog"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+  published-db:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: published
+      POSTGRES_USER: studyflow
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Copy .env.example to .env}
+    volumes:
+      - published-data:/var/lib/postgresql/data
+      - ./infra/published:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U studyflow -d published"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+  catalog:
+    build:
+      context: .
+      dockerfile: services/Dockerfile
+      args:
+        SERVICE: Catalog
+    environment:
+      SERVICE: Catalog
+      ConnectionStrings__Database: "Host=catalog-db;Database=catalog;Username=studyflow;Password=${POSTGRES_PASSWORD}"
+    ports:
+      - "127.0.0.1:5101:8080"
+    depends_on:
+      catalog-db:
+        condition: service_healthy
+  planning:
+    build:
+      context: .
+      dockerfile: services/Dockerfile
+      args:
+        SERVICE: Planning
+    environment:
+      SERVICE: Planning
+    ports:
+      - "127.0.0.1:5102:8080"
+  published:
+    build:
+      context: .
+      dockerfile: services/Dockerfile
+      args:
+        SERVICE: PublishedSchedule
+    environment:
+      SERVICE: PublishedSchedule
+      ConnectionStrings__Database: "Host=published-db;Database=published;Username=studyflow;Password=${POSTGRES_PASSWORD}"
+    ports:
+      - "127.0.0.1:5103:8080"
+    depends_on:
+      published-db:
+        condition: service_healthy
+  identity:
+    build:
+      context: .
+      dockerfile: services/Dockerfile
+      args:
+        SERVICE: Identity
+    environment:
+      SERVICE: Identity
+    ports:
+      - "127.0.0.1:5104:8080"
+  web:
+    build:
+      context: ./frontend
+    ports:
+      - "127.0.0.1:8080:80"
+volumes:
+  catalog-data:
+  published-data:
