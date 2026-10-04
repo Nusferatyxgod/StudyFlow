@@ -2,8 +2,18 @@ import { expect, test } from '@playwright/test'
 
 test('Публикация снимка: просмотр, подтверждение и публичные учебные поля', async ({ page, request }) => {
   test.skip(process.env.RUN_PUBLICATION_TEST !== '1', 'Выполняется после проверки API публикации')
-  const login = await request.post('/api/auth/login', { data: { login: 'dispatcher', password: process.env.DISPATCHER_PASSWORD } })
-  const { token } = await login.json()
+  test.setTimeout(90000)
+  let token = ''
+  const loginDeadline = Date.now() + 65000
+  while (!token) {
+    const login = await request.post('/api/auth/login', { data: { login: 'dispatcher', password: process.env.DISPATCHER_PASSWORD } })
+    if (login.status() === 429 && Date.now() < loginDeadline) {
+      await new Promise(resolve => setTimeout(resolve, 2000))
+      continue
+    }
+    expect(login.status(), 'Вход должен пройти после окончания окна лимита').toBe(200)
+    token = (await login.json()).token
+  }
   const headers = { Authorization: `Bearer ${token}` }
   const list = await (await request.get('/api/planning/imports', { headers })).json()
   const draft = list.find((d: { name: string }) => d.name === 'Публикация API проверка')
