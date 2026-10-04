@@ -62,6 +62,10 @@ for _ in range(60):
         probe = urllib.request.Request(BASE + "/api/auth/session", headers={"Authorization": "Bearer " + dispatcher})
         with urllib.request.urlopen(probe, timeout=5) as response:
             assert json.load(response)["role"] == "dispatcher"
+        # Готовность Identity не гарантирует обновление DNS другого маршрута nginx.
+        catalog_probe = urllib.request.Request(BASE + "/api/catalog/groups", headers={"Authorization": "Bearer " + dispatcher})
+        with urllib.request.urlopen(catalog_probe, timeout=5) as response:
+            assert any(x["id"] == group["id"] for x in json.load(response))
         break
     except urllib.error.HTTPError as error:
         if error.code not in (404, 502, 503): raise
