@@ -46,6 +46,7 @@ Check(DgtuImport.Report(explicitStream, data).ConflictCount == 0, "Общая п
 var separate = DgtuImport.Parse(Archive([Row(101, 1, [1]), Row(102, 2, [2])]));
 Check(separate.Lessons.Length == 2 && DgtuImport.Candidates(separate).Length == 1, "Разные коды не должны автоматически объединяться.");
 var merged = DgtuImport.Merge(separate, [DgtuImport.Candidates(separate)[0].Key]);
+PublicationChecks.Run(merged);
 Check(merged.Lessons.Length == 1 && merged.Lessons[0].Participants.Length == 2, "Подтверждённый поток не объединён.");
 var subgroup = DgtuImport.Parse(Archive([Row(101, 1, [1], 1, 11, "А"), Row(101, 2, [2], 2, 12, "Б")]));
 Check(subgroup.Lessons[0].Subject == "Базы данных" && subgroup.Lessons[0].Kind == "лаб", "Дисциплина и вид занятия не разобраны.");

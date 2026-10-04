@@ -1,0 +1,46 @@
+using System.Globalization;
+using System.Text.Json;
+using StudyFlow.Shared;
+
+record ImportPublicationChange(string Action, PublicLesson? Before, PublicLesson? After);
+record ImportPublicationPlan(Guid Id, Guid DraftId, int SourceVersion, long BaseRevision, ScheduleSnapshot Snapshot,
+    int Added, int Changed, int Removed, int Unchanged, ImportPublicationChange[] Changes, bool ChangesTruncated);
+static class ImportPublicationModel
+{
+    public const string Notice = "Опубликован снимок источника с возможными ошибками. Вместимость, оснащение, квалификация и все пересечения не подтверждены. Это не результат автоматического составления расписания.";
+    public static ImportPublicationPlan Build(Guid draftId, int version, ImportDocument document, ScheduleSnapshot current)
+    {
+        if (document.Lessons.Any(l => !DgtuImport.ValidTime(l))) throw new InvalidDataException("Есть занятия с некорректными датой или временем. Исправьте их в черновике до публикации; строки не удаляются автоматически.");
+        var prefix = $"import:{draftId}:";
+        var owned = current.Lessons.Where(l => l.OriginKey?.StartsWith(prefix, StringComparison.Ordinal) == true).ToDictionary(l => l.OriginKey!);
+        var retained = current.Lessons.Where(l => !owned.ContainsKey(l.OriginKey ?? "")).ToArray();
+        var maxId = current.Lessons.Select(l => l.Id).DefaultIfEmpty().Max();
+        var imported = new List<PublicLesson>();
+        var changes = new List<ImportPublicationChange>();
+        int added = 0, changed = 0, removed = 0, unchanged = 0;
+        foreach (var l in document.Lessons)
+        {
+            var key = prefix + l.Id;
+            owned.TryGetValue(key, out var old);
+            var participants = l.Participants.Select(p => new PublicParticipant(p.Name, p.Subgroup)).Distinct().ToArray();
+            if (participants.Length == 0) throw new InvalidDataException("Нет участников занятия.");
+            if (participants.Length > 500 || participants.Any(p => string.IsNullOrWhiteSpace(p.Group) || p.Group.Length > 150 || p.Subgroup < 0) || new[] { l.Subject, l.Teacher, l.Room }.Any(x => x.Length > 2000))
+                throw new InvalidDataException("Занятие превышает допустимые размеры публичной модели: до 500 участников, названия групп до 150 и остальные подписи до 2000 символов.");
+            var lesson = new PublicLesson(old?.Id ?? checked(++maxId), participants[0].Group,
+                DateOnly.ParseExact(l.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture).ToString("dd.MM.yyyy"), l.StartsAt, l.EndsAt,
+                l.Subject, l.Teacher, l.Room, l.Date, participants, l.Kind, l.WeekTypeName ?? $"Тип недели источника №{l.WeekTypeId}",
+                l.LessonNumber, l.IsReplacement, key, l.Source?.GetProperty("replacement").GetProperty("status").GetString());
+            imported.Add(lesson);
+            if (old is null) { added++; changes.Add(new("added", null, lesson)); }
+            else if (JsonSerializer.Serialize(old, DgtuImport.Json) != JsonSerializer.Serialize(lesson, DgtuImport.Json)) { changed++; changes.Add(new("changed", old, lesson)); }
+            else unchanged++;
+            owned.Remove(key);
+        }
+        foreach (var old in owned.Values) { removed++; changes.Add(new("removed", old, null)); }
+        var rows = retained.Concat(imported).OrderBy(l => l.Id).ToArray();
+        if (rows.Length > 100000) throw new InvalidDataException("Публичный снимок не должен превышать 100000 занятий.");
+        var groups = (current.Groups ?? []).Concat(retained.SelectMany(l => l.Participants?.Select(p => p.Group) ?? [l.Group])).Concat(document.Groups.Select(g => g.Name)).Distinct().Order().ToArray();
+        if (groups.Length > 5000) throw new InvalidDataException("Публичный снимок не должен превышать 5000 групп.");
+        return new(Guid.NewGuid(), draftId, version, current.Revision, new(0, "Europe/Moscow", rows, current.Revision, groups, Notice), added, changed, removed, unchanged, changes.Take(100).ToArray(), changes.Count > 100);
+    }
+}

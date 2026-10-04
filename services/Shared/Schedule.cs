@@ -1,7 +1,19 @@
 namespace StudyFlow.Shared;
+using System.Text.Json.Serialization;
 public record LessonInput(int GroupId, int TeacherId, int SubjectId, int RoomId,
     DateOnly Date, TimeOnly StartsAt, TimeOnly EndsAt, int[]? EquipmentIds = null);
 public record DraftLesson(int Id, LessonInput Input);
 public record PublicLesson(int Id, string Group, string Day, string StartsAt, string EndsAt,
-    string Subject, string Teacher, string Room, string Date);
-public record ScheduleSnapshot(long Revision, string TimeZone, PublicLesson[] Lessons);
+    string Subject, string Teacher, string Room, string Date,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PublicParticipant[]? Participants = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Kind = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? WeekType = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? PairNumber = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? IsReplacement = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? OriginKey = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ReplacementStatus = null);
+public record PublicParticipant(string Group, int Subgroup);
+public record ScheduleSnapshot(long Revision, string TimeZone, PublicLesson[] Lessons,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? BaseRevision = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Groups = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Notice = null);

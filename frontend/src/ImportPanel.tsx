@@ -14,6 +14,9 @@ type Slot = { startsAt: string; endsAt: string }
 type Calculation = { id: string; sourceVersion: number; placed: Lesson[]; unplaced: { id: number; reason: string }[]; notice: string }
 type View = Summary & { hash: string; metadata: { academicYear: string; sourceFormat?: string; referenceCounts?: Record<string, number>; dateRange: { from: string | null; to: string | null } }; groups: { id: number; name: string }[]; report: Report; availability: Block[]; workload: { notice: string; invalidTimes: number; teachers: { teacher: string; subject: string; kind: string; lessons: number; minutes: number }[]; groups: { group: string; subgroup: number; lessons: number; minutes: number }[] } }
 type Page = { version: number; total: number; lessons: Lesson[] }
+type PublishedLesson = { day: string; startsAt: string; endsAt: string; subject: string; teacher: string; room: string; kind?: string; weekType?: string; replacementStatus?: string; participants?: { group: string; subgroup: number }[] }
+type PublicationPlan = { id: string; sourceVersion: number; baseRevision: number; added: number; changed: number; removed: number; unchanged: number; changesTruncated: boolean; notice: string; changes: { action: string; before: PublishedLesson | null; after: PublishedLesson | null }[] }
+function describePublication(l: PublishedLesson | null) { return l ? `${l.day} ${l.startsAt}–${l.endsAt} · ${l.subject || 'Дисциплина не указана'} · ${l.teacher || 'Преподаватель не указан'} · ${l.room || 'Аудитория не указана'} · ${l.kind ?? ''} · ${l.weekType ?? ''}${l.replacementStatus === 'cancelled' ? ' · отменено' : ''} · ${l.participants?.map(p => `${p.group}${p.subgroup ? ` п/г ${p.subgroup}` : ''}`).join(', ') ?? ''}` : '—' }
 const kinds: Record<string, string> = { groups: 'Группы', teachers: 'Преподаватели', subjects: 'Дисциплины', rooms: 'Аудитории' }
 const statuses: Record<string, string> = { matched: 'Точное совпадение', manual: 'Выбрано вручную', unmapped: 'Не сопоставлено', ambiguous: 'Несколько совпадений', missing: 'Запись удалена' }
 
@@ -44,6 +47,8 @@ export default function ImportPanel({ session, data }: { session: Session; data:
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
+  const [publication, setPublication] = useState<PublicationPlan | null>(null)
+  const [acknowledged, setAcknowledged] = useState(false)
   const canEdit = ['dispatcher', 'admin'].includes(session.user.role)
   useEffect(() => {
     const controller = new AbortController()
@@ -60,7 +65,7 @@ export default function ImportPanel({ session, data }: { session: Session; data:
       .catch(e => { if (!controller.signal.aborted) { setError(errorMessage(e)); setRows({ version: view.version, total: 0, lessons: [] }) } })
     return () => controller.abort()
   }, [view, group, from, to, page, session.token])
-  function show(result: View) { setView(result); setRows(null); setName(result.name); setSelected([]); setEditing(null); setCalculation(null) }
+  function show(result: View) { setView(result); setRows(null); setName(result.name); setSelected([]); setEditing(null); setCalculation(null); setPublication(null); setAcknowledged(false) }
   const loadingRows = !!view && rows === null
   async function action(work: () => Promise<View>, success: string) {
     setBusy(true); setError(''); setMessage('')
@@ -108,6 +113,20 @@ export default function ImportPanel({ session, data }: { session: Session; data:
     try { setCalculation(await api<Calculation>(`/api/planning/imports/${view.id}/calculate`, { method: 'POST', body: JSON.stringify({ version: view.version, slots }) }, session.token)); setMessage('Расчёт сохранён отдельно. Просмотрите результат перед применением.') }
     catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
   }
+  async function previewPublication() {
+    if (!view) return
+    setBusy(true); setError(''); setMessage(''); setPublication(null); setAcknowledged(false)
+    try { setPublication(await api<PublicationPlan>(`/api/planning/imports/${view.id}/publication-preview`, { method: 'POST', body: JSON.stringify({ version: view.version }) }, session.token)) }
+    catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
+  }
+  async function confirmPublication() {
+    if (!view || !publication || !acknowledged) return
+    setBusy(true); setError(''); setMessage('')
+    try {
+      const result = await api<{ revision: number; message: string }>(`/api/planning/imports/${view.id}/publication-plans/${publication.id}/confirm`, { method: 'POST', body: JSON.stringify({ acknowledgeSourceWarnings: acknowledged }) }, session.token)
+      setMessage(`${result.message} Версия №${result.revision}. Обновите расписание в соседнем окне.`); setPublication(null); setAcknowledged(false)
+    } catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
+  }
   return <section aria-labelledby="import-title" className="import-panel">
     <h3 id="import-title">Импорт данных расписания</h3>
     <p>Выберите папку с JSON 0.1, проверьте сопоставления и создайте отдельный черновик. Публикация, справочники и общий ручной черновик не меняются. Неизвестные сведения не заполняются автоматически.</p>
@@ -143,6 +162,22 @@ export default function ImportPanel({ session, data }: { session: Session; data:
         <p>Несопоставленные строки сохранятся. Только отмеченные ниже кандидаты будут объединены в общие занятия.</p>
         <button disabled={busy} type="submit">Подтвердить импорт в отдельный черновик</button>
       </form>}
+      {canEdit && view.state === 'draft' && <section aria-label="Публикация импортированного снимка">
+        <h4>Публикация импортированного снимка</h4>
+        <p>Обновляются занятия этого черновика. Остальные опубликованные занятия сохраняются. Другой импорт считается отдельным черновиком: публикация второго снимка тех же групп может добавить дубликаты.</p>
+        <p>Общие пары объединяются только после вашего подтверждения кандидатов. Необъединённые строки сохраняются как в источнике.</p>
+        <a href="/" target="_blank" rel="noopener noreferrer">Открыть опубликованное расписание в новом окне</a>
+        <p><button disabled={busy} onClick={() => void previewPublication()}>Посмотреть изменения публикации</button></p>
+        {publication && <>
+          <p>Черновик №{publication.sourceVersion}; опубликованная версия №{publication.baseRevision}. Добавлено: {publication.added}; изменено: {publication.changed}; удалено: {publication.removed}; без изменений: {publication.unchanged}.</p>
+          <p role="alert" className="error">{publication.notice}</p>
+          <details><summary>Изменения занятий{publication.changesTruncated ? ' (первые 100)' : ''}</summary>
+            <ul>{publication.changes.map((c, i) => <li key={i}><strong>{({ added: 'Добавление', changed: 'Изменение', removed: 'Удаление' } as Record<string, string>)[c.action]}</strong><p>Было: {describePublication(c.before)}</p><p>Будет: {describePublication(c.after)}</p></li>)}</ul>
+          </details>
+          <label><input type="checkbox" checked={acknowledged} disabled={busy} onChange={e => setAcknowledged(e.target.checked)} />Я проверил изменения и понимаю, что ограничения этого снимка не подтверждены.</label>
+          <button disabled={busy || !acknowledged || publication.added + publication.changed + publication.removed === 0} onClick={() => void confirmPublication()}>Подтвердить публикацию снимка</button>
+        </>}
+      </section>}
       <details><summary>Сопоставление со справочниками ({view.report.mappings.length})</summary>
         <label>Поиск сопоставления<input value={search} onChange={e => { setSearch(e.target.value); setMappingPage(1) }} /></label>
         <p>Совпадение по полному названию — предложение. Проверьте его, особенно при смешении учебных годов.</p>

@@ -6,7 +6,7 @@ builder.Services.AddProblemDetails();builder.AddDatabase();
 if((builder.Configuration["Publication:Key"]?.Length??0)<32)throw new InvalidOperationException("Publication__Key must contain at least 32 characters.");
 foreach(var (name,key,fallback) in new[]{("identity","Identity:BaseUrl","http://localhost:5104/"),("catalog","Catalog:BaseUrl","http://localhost:5101/"),("published","Published:BaseUrl","http://localhost:5103/")})
     builder.Services.AddHttpClient(name,client=>{client.BaseAddress=new Uri(builder.Configuration[key]??fallback);client.Timeout=TimeSpan.FromSeconds(5);});
-builder.Services.AddSingleton<CatalogClient>();builder.Services.AddSingleton<PlanningStore>();builder.Services.AddSingleton<ImportStore>();
+builder.Services.AddSingleton<CatalogClient>();builder.Services.AddSingleton<PlanningStore>();builder.Services.AddSingleton<ImportStore>();builder.Services.AddSingleton<ImportPublisher>();
 var app=builder.Build();app.UseExceptionHandler();app.MapDatabaseHealth();
 await app.MigrateAsync(typeof(PlanningStore).Assembly);
 var routes=app.MapGroup("/api/planning").AddEndpointFilter<AccessFilter>();
@@ -16,7 +16,7 @@ routes.AddEndpointFilter(async (context,next)=>
     catch(Exception ex) when(context.HttpContext.Request.Path.StartsWithSegments("/api/planning/imports") && ex is InvalidDataException or System.Text.Json.JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
     {return Results.BadRequest(new {message=ex is InvalidDataException ? ex.Message : "Некорректная структура архива или запроса."});}
     catch(Exception ex) when(ex is HttpRequestException || ex is TaskCanceledException && !context.HttpContext.RequestAborted.IsCancellationRequested)
-    {return Results.Json(new {message="Справочники временно недоступны. Изменения не сохранены."},statusCode:503);}
+    {return Results.Json(new {message="Зависимый сервис временно недоступен. Повторите запрос."},statusCode:503);}
 });
 routes.MapGet("/lessons",async (PlanningStore store,CancellationToken ct)=>Results.Ok(await store.List(ct)));
 routes.MapPost("/lessons",(LessonInput input,PlanningStore store,HttpContext http,CancellationToken ct)=>store.Save(null,input,http,ct));
@@ -32,6 +32,8 @@ routes.MapGet("/imports/{id:guid}",(Guid id,ImportStore store,HttpContext http,C
 routes.MapGet("/imports/{id:guid}/lessons",(Guid id,string? group,string? from,string? to,int? page,ImportStore store,CancellationToken ct)=>store.Lessons(id,group,from,to,page,ct));
 routes.MapGet("/imports/{id:guid}/archive",(Guid id,ImportStore store,CancellationToken ct)=>store.Archive(id,ct));
 routes.MapPost("/imports/{id:guid}/confirm",(Guid id,ConfirmImport input,ImportStore store,HttpContext http,CancellationToken ct)=>store.Confirm(id,input,http,ct));
+routes.MapPost("/imports/{id:guid}/publication-preview",(Guid id,PublicationPreviewInput input,ImportPublisher store,CancellationToken ct)=>store.Preview(id,input,ct));
+routes.MapPost("/imports/{id:guid}/publication-plans/{planId:guid}/confirm",(Guid id,Guid planId,PublicationConfirmation input,ImportPublisher store,CancellationToken ct)=>store.Confirm(id,planId,input,ct));
 routes.MapPut("/imports/{id:guid}/mapping",(Guid id,MappingChange input,ImportStore store,HttpContext http,CancellationToken ct)=>store.Mapping(id,input,http,ct));
 routes.MapPost("/imports/{id:guid}/merge",(Guid id,MergeChange input,ImportStore store,HttpContext http,CancellationToken ct)=>store.Merge(id,input,http,ct));
 routes.MapPut("/imports/{id:guid}/lessons/{lessonId:int}",(Guid id,int lessonId,LessonChange input,ImportStore store,HttpContext http,CancellationToken ct)=>store.Lesson(id,lessonId,input,http,ct));

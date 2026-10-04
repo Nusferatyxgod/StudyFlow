@@ -9,7 +9,7 @@ sealed class PlanningStore(NpgsqlDataSource source,IHttpClientFactory clients,IC
         i.Date.Year<2000 || i.Date.Year>2100 || i.StartsAt>=i.EndsAt || i.StartsAt.Second!=0 || i.EndsAt.Second!=0 || i.StartsAt.Ticks%TimeSpan.TicksPerMinute!=0 || i.EndsAt.Ticks%TimeSpan.TicksPerMinute!=0
             ? "Укажите дату 2000–2100 и время в пределах одного дня, с точностью до минуты. Начало должно быть раньше окончания."
             : (i.EquipmentIds?.Length??0)>100 || (i.EquipmentIds??[]).Any(id=>id<=0) ? "Некорректное оборудование." : null;
-    private static async Task Lock(NpgsqlConnection connection,NpgsqlTransaction tx,CancellationToken ct)
+    internal static async Task Lock(NpgsqlConnection connection,NpgsqlTransaction tx,CancellationToken ct)
     {
         await using var cmd=new NpgsqlCommand("SELECT pg_advisory_xact_lock(402001)",connection,tx);
         await cmd.ExecuteNonQueryAsync(ct);
@@ -73,6 +73,9 @@ sealed class PlanningStore(NpgsqlDataSource source,IHttpClientFactory clients,IC
         await using(var tx=await connection.BeginTransactionAsync(ct))
         {
             await Lock(connection,tx,ct);
+            await using (var latest = new NpgsqlCommand("SELECT payload::text FROM publications ORDER BY revision DESC LIMIT 1", connection, tx))
+                if (await latest.ExecuteScalarAsync(ct) is string saved && JsonSerializer.Deserialize<ScheduleSnapshot>(saved, Json)?.Lessons.Any(l => l.OriginKey?.StartsWith("import:", StringComparison.Ordinal) == true) == true)
+                    return Results.Conflict(new { message = "Опубликовано импортированное расписание. Полная замена общим ручным черновиком заблокирована, чтобы не удалить остальные занятия. Публикуйте изменения из импортированного черновика." });
             var lessons=await Read(connection,tx,ct);
             var data=await catalog.ReadAsync(http,ct);
             foreach(var lesson in lessons)
@@ -103,7 +106,7 @@ sealed class PlanningStore(NpgsqlDataSource source,IHttpClientFactory clients,IC
         while(await reader.ReadAsync(ct))rows.Add(new {revision=reader.GetInt64(0),delivered=reader.GetBoolean(1),createdAt=reader.GetDateTime(2)});
         return rows;
     }
-    private async Task<IResult> Deliver(ScheduleSnapshot snapshot,CancellationToken ct)
+    internal async Task<IResult> Deliver(ScheduleSnapshot snapshot,CancellationToken ct)
     {
         try
         {

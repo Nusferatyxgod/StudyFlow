@@ -3,6 +3,7 @@
   <ItemGroup>
     <Compile Include="../Planning/DgtuImport.cs" Link="DgtuImport.cs" />
     <Compile Include="../Planning/JsonDatasetImport.cs" Link="JsonDatasetImport.cs" />
+    <Compile Include="../Planning/ImportPublicationModel.cs" Link="ImportPublicationModel.cs" />
     <Compile Include="../Planning/CatalogClient.cs" Link="CatalogClient.cs" />
     <Compile Include="../Planning/DraftScheduler.cs" Link="DraftScheduler.cs" />
     <ProjectReference Include="../Shared/Shared.csproj" />

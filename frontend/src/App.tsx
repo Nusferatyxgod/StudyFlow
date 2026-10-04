@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import './App.css'
 import CatalogPanel from './CatalogPanel'
 
-type Lesson = { id: number; day: string; startsAt: string; endsAt: string; subject: string; teacher: string; room: string }
+type Lesson = { id: number; day: string; startsAt: string; endsAt: string; subject: string; teacher: string; room: string; participants?: { group: string; subgroup: number }[]; kind?: string; weekType?: string; pairNumber?: number; isReplacement?: boolean; replacementStatus?: string }
 async function getJson<T>(url: string, signal: AbortSignal): Promise<T> {
   const response = await fetch(url, { signal })
   if (!response.ok) throw new Error(`HTTP ${response.status}`)
@@ -17,8 +17,10 @@ function App() {
   const [large, setLarge] = useState(false)
   const [view, setView] = useState<'schedule' | 'catalog'>('schedule')
   const [retry, setRetry] = useState(0)
+  const [notice, setNotice] = useState<string | null>(null)
   useEffect(() => {
     const controller = new AbortController()
+    getJson<{ notice: string | null }>('/api/public/notice', controller.signal).then(data => setNotice(data.notice)).catch(() => { if (!controller.signal.aborted) setNotice('Сведения о проверке опубликованного расписания временно недоступны.') })
     getJson<string[]>('/api/public/groups', controller.signal).then(data => {
       setGroups(data); setGroup(data[0] ?? '')
       if (!data.length) { setLessons([]); setLoading(false) }
@@ -46,6 +48,7 @@ function App() {
       <p className="eyebrow">Учебное расписание</p>
       <h1>Расписание группы</h1>
       <p>Учебный прототип. Время занятий — московское.</p>
+      {notice && <p role="note" className="error">{notice}</p>}
       <button onClick={() => { setError(''); setLoading(true); setRetry(x => x + 1) }}>Обновить расписание</button>
       <label htmlFor="group">Группа</label>
       <select id="group" value={group} onChange={event => { setLoading(true); setError(''); setLessons([]); setGroup(event.target.value) }} disabled={!groups.length}>
@@ -56,7 +59,11 @@ function App() {
       {error && <div role="alert"><p>{error}</p><button onClick={() => { setLoading(true); setError(''); setLessons([]); setRetry(retry + 1) }}>Повторить</button></div>}
       <ul className="lessons">{lessons.map(lesson => <li key={lesson.id}>
         <p>{lesson.day} · {lesson.startsAt}–{lesson.endsAt}</p>
-        <h2>{lesson.subject}</h2><p>{lesson.teacher} · {lesson.room}</p>
+        {lesson.replacementStatus === 'cancelled' && <p><strong>Занятие отменено по данным источника</strong></p>}
+        <h2>{lesson.subject || 'Дисциплина не указана'}</h2><p>{lesson.teacher || 'Преподаватель не указан'} · {lesson.room || 'Аудитория не указана'}</p>
+        {lesson.participants && <p>{lesson.participants.map(p => `${p.group}${p.subgroup ? ` · п/г ${p.subgroup}` : ''}`).join('; ')}</p>}
+        {lesson.kind && <p>Вид занятия: {lesson.kind}</p>}
+        {lesson.weekType && <p>{lesson.weekType}{lesson.pairNumber ? ` · пара №${lesson.pairNumber}` : ''}{lesson.isReplacement ? ' · замена' : ''}</p>}
       </li>)}</ul>
       </div>
     </main>
