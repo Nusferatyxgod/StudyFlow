@@ -15,3 +15,7 @@ __pycache__/
 .playwright-cli/
 output/playwright/
 output/test-data/
+backups/**/*.dump
+backups/**/*.zip
+backups/**/*.key
+StudyFlow_Ключ_бэкапа_*
