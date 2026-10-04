@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -14,10 +15,17 @@ def call(method, path, body=None, token=None, kind='application/json', expected=
     headers = {'Content-Type': kind}
     if token: headers['Authorization'] = 'Bearer ' + token
     if body is not None and not isinstance(body, bytes): body = json.dumps(body).encode()
-    try:
-        with urllib.request.urlopen(urllib.request.Request(base + path, body, headers, method=method), timeout=180) as response:
-            status, data = response.status, response.read()
-    except urllib.error.HTTPError as error: status, data = error.code, error.read()
+    deadline = time.monotonic() + 65
+    while True:
+        try:
+            with urllib.request.urlopen(urllib.request.Request(base + path, body, headers, method=method), timeout=180) as response:
+                status, data = response.status, response.read()
+        except urllib.error.HTTPError as error: status, data = error.code, error.read()
+        # В общей CI-последовательности много входов; рабочий лимит Identity сохраняется.
+        if path == '/api/auth/login' and status == 429 and time.monotonic() < deadline:
+            time.sleep(2)
+            continue
+        break
     assert status == expected, (path, status, data[:1000])
     return json.loads(data) if data else None
 token = call('POST', '/api/auth/login', {'login': 'dispatcher', 'password': os.environ['DISPATCHER_PASSWORD']})['token']
