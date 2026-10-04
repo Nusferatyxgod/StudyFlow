@@ -196,7 +196,10 @@ static partial class DgtuImport
         return labels.OrderBy(x => x.Value.Kind).ThenBy(x => x.Value.Label).Select(pair =>
         {
             var (kind, label) = pair.Value;
-            var candidates = catalog[kind].Where(x => x.Name.Trim() == label.Trim() && label.Trim().Length > 0).Select(x => x.Id).ToArray();
+            var externalId = kind == "groups" ? document.Groups.FirstOrDefault(g => pair.Key == $"groups:{g.Id}")?.ExternalId
+                : pair.Key.StartsWith(kind + ":source:", StringComparison.Ordinal) ? pair.Key[(kind.Length + 8)..] : null;
+            var candidates = externalId is null ? [] : catalog[kind].Where(x => x.SourceIds?.Contains(externalId) == true).Select(x => x.Id).ToArray();
+            if (candidates.Length == 0) candidates = catalog[kind].Where(x => x.Name.Trim() == label.Trim() && label.Trim().Length > 0).Select(x => x.Id).ToArray();
             if (saved.TryGetValue(pair.Key, out var previous) && previous.Status is "manual" or "missing")
                 return previous with { Status = previous.CatalogId is null || catalog[kind].Any(x => x.Id == previous.CatalogId) ? "manual" : "missing", Candidates = candidates };
             return new ImportMapping(pair.Key, kind, label, candidates.Length == 1 ? candidates[0] : null,

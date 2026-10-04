@@ -117,6 +117,25 @@ sealed class ImportStore(NpgsqlDataSource source, CatalogClient catalog)
         cmd.Parameters.AddWithValue(id);
         return await cmd.ExecuteScalarAsync(ct) is byte[] bytes ? Results.File(bytes, "application/zip", $"StudyFlow-source-{id}.zip") : Results.NotFound();
     }
+    public async Task<IResult> CatalogFiles(Guid id, CancellationToken ct)
+    {
+        await using var cmd = source.CreateCommand("SELECT archive FROM imported_drafts WHERE id=$1");
+        cmd.Parameters.AddWithValue(id);
+        if (await cmd.ExecuteScalarAsync(ct) is not byte[] bytes) return Results.NotFound();
+        using var buffer = new MemoryStream(bytes, false);
+        using var zip = new System.IO.Compression.ZipArchive(buffer);
+        var entries = zip.Entries.Where(e => new[] { "groups.json", "teachers.json", "subjects.json", "rooms.json", "equipment.json" }.Contains(e.FullName)).ToArray();
+        if (entries.Length == 0) return Results.BadRequest(new { message = "В прежнем ZIP нет справочников JSON 0.1. Выберите отдельные JSON справочников." });
+        if (entries.Sum(e => e.Length) > 16 * 1024 * 1024) return Results.BadRequest(new { message = "Справочники превышают 16 МиБ. Импортируйте файлы отдельно." });
+        var files = new List<object>();
+        foreach (var entry in entries)
+        {
+            using var input = entry.Open(); using var output = new MemoryStream();
+            await input.CopyToAsync(output, ct);
+            files.Add(new { name = entry.FullName, content = Convert.ToBase64String(output.ToArray()) });
+        }
+        return Results.Ok(files);
+    }
     private async Task<IResult> Change(Guid id, int version, HttpContext http, CancellationToken ct,
         Func<Saved, Dictionary<string, CatalogItem[]>, Saved> change)
     {

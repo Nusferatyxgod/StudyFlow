@@ -51,7 +51,9 @@ plan=preview(choices);assert plan['conflicts']==0 and plan['created']==5 and pla
 call('POST','/api/catalog/imports/'+plan['id']+'/confirm',token=token)
 call('POST','/api/catalog/imports/'+plan['id']+'/confirm',token=token)
 after=call('GET','/api/catalog/snapshot',token=token)
-assert next(g for g in after['groups'] if g['id']==group['id'])==group
+linked_group=next(g for g in after['groups'] if g['id']==group['id'])
+assert {k:v for k,v in linked_group.items() if k!='sourceIds'}=={k:v for k,v in group.items() if k!='sourceIds'}
+assert 'group:existing' in linked_group['sourceIds']
 new_group=next(g for g in after['groups'] if g['name']=='JSON группа')
 room=next(g for g in after['rooms'] if g['name']=='JSON аудитория')
 subject=next(g for g in after['subjects'] if g['name']=='JSON дисциплина')

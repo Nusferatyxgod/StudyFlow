@@ -24,5 +24,6 @@ test('Импорт ZIP: просмотр, отдельный черновик, �
   await page.getByLabel('Окончание импортированного занятия', { exact: true }).fill('12:30')
   await page.getByRole('button', { name: 'Сохранить импортированное занятие', exact: true }).click()
   await expect(page.getByText('2026-10-05 · 11:00–12:30', { exact: false })).toBeVisible()
+  await page.getByText('Создание занятий вручную', { exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Занятия в черновике: 0', exact: true })).toBeVisible()
 })

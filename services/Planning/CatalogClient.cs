@@ -1,7 +1,7 @@
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using StudyFlow.Shared;
-record CatalogItem(int Id,string Name,int? Capacity,int? StudentCount,int[] EquipmentIds,int[] SubjectIds,bool EquipmentKnown=true);
+record CatalogItem(int Id,string Name,int? Capacity,int? StudentCount,int[] EquipmentIds,int[] SubjectIds,bool EquipmentKnown=true,string[]? SourceIds=null);
 sealed class CatalogClient(IHttpClientFactory clients)
 {
     public async Task<Dictionary<string,CatalogItem[]>> ReadAsync(HttpContext http,CancellationToken ct)

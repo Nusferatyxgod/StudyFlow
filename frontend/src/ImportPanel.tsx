@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, errorMessage } from './api'
+import CatalogImportPanel from './CatalogImportPanel'
 import type { Data, Session } from './CatalogPanel'
 
 type Participant = { sourceGroupId: number | null; name: string; subgroup: number }
@@ -25,7 +26,7 @@ function download(blob: Blob, filename: string) {
   const link = document.createElement('a'); link.href = url; link.download = filename; link.click()
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
-export default function ImportPanel({ session, data }: { session: Session; data: Data }) {
+export default function ImportPanel({ session, data, onCatalogApplied }: { session: Session; data: Data; onCatalogApplied: () => void }) {
   const [list, setList] = useState<Summary[]>([])
   const [view, setView] = useState<View | null>(null)
   const [file, setFile] = useState<File | null>(null)
@@ -129,7 +130,8 @@ export default function ImportPanel({ session, data }: { session: Session; data:
   }
   return <section aria-labelledby="import-title" className="import-panel">
     <h3 id="import-title">Импорт данных расписания</h3>
-    <p>Выберите папку с JSON 0.1, проверьте сопоставления и создайте отдельный черновик. Публикация, справочники и общий ручной черновик не меняются. Неизвестные сведения не заполняются автоматически.</p>
+    <p>Загрузите снимок расписания или отдельные справочники. Группы, преподаватели, дисциплины и аудитории сохраняются в общем справочнике после просмотра и подтверждения ниже. Публикация требует отдельного подтверждения.</p>
+    {canEdit && <CatalogImportPanel key={view?.id ?? 'standalone'} session={session} data={data} sourceDraftId={view?.id} onApplied={() => { onCatalogApplied(); if (view) open(view.id) }} />}
     {error && <p role="alert" className="error">{error}</p>}
     <p role="status">{busy ? 'Обрабатываем архив или черновик…' : message}</p>
     {canEdit && <form onSubmit={previewJson}>

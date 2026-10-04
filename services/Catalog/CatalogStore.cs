@@ -1,7 +1,7 @@
 using Npgsql;
 using NpgsqlTypes;
 record CatalogInput(string? Name,int? Capacity=null,string? RoomType=null,int? StudentCount=null,string? Code=null,int[]? EquipmentIds=null,int[]? SubjectIds=null,bool EquipmentKnown=true);
-record CatalogEntry(int Id,string Name,int? Capacity,string? RoomType,int? StudentCount,string? Code,int[] EquipmentIds,int[] SubjectIds,bool EquipmentKnown=true);
+record CatalogEntry(int Id,string Name,int? Capacity,string? RoomType,int? StudentCount,string? Code,int[] EquipmentIds,int[] SubjectIds,bool EquipmentKnown=true,string[]? SourceIds=null);
 sealed class CatalogStore(NpgsqlDataSource source)
 {
     private static readonly Dictionary<string,string> Tables=new() { ["rooms"]="rooms",["groups"]="student_groups",["teachers"]="teachers",["subjects"]="subjects",["equipment"]="equipment" };
@@ -39,6 +39,18 @@ sealed class CatalogStore(NpgsqlDataSource source)
             var entries=new List<CatalogEntry>();
             while(await reader.ReadAsync(ct))entries.Add(Read(reader));
             result[kind]=entries;
+        }
+        await using(var cmd=new NpgsqlCommand("SELECT kind,catalog_id,external_id FROM catalog_source_bindings ORDER BY kind,catalog_id,external_id",connection,tx))
+        await using(var reader=await cmd.ExecuteReaderAsync(ct))
+        {
+            var ids=new Dictionary<(string,int),List<string>>();
+            while(await reader.ReadAsync(ct))
+            {
+                var key=(reader.GetString(0),reader.GetInt32(1));
+                if(!ids.TryGetValue(key,out var list)) ids[key]=list=[];
+                list.Add(reader.GetString(2));
+            }
+            foreach(var kind in result.Keys.ToArray()) result[kind]=result[kind].Select(e=>e with { SourceIds=ids.GetValueOrDefault((kind,e.Id))?.Distinct().ToArray() ?? [] }).ToList();
         }
         await tx.CommitAsync(ct);return result;
     }

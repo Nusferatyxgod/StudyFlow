@@ -20,7 +20,8 @@ python3 scripts/import_check.py
 python3 scripts/json_import_check.py
 python3 scripts/catalog_import_check.py
 python3 scripts/publication_check.py
-(cd frontend && RUN_PUBLICATION_TEST=1 npm run test:e2e -- tests/publication.spec.ts)
+(cd frontend && RUN_PUBLICATION_TEST=1 npm run test:e2e -- tests/publication.spec.ts tests/public-search.spec.ts)
+python3 scripts/resource_catalog_check.py
 docker compose stop identity
 code=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $(printf 'A%.0s' {1..64})" http://localhost:5101/api/catalog/rooms)
 test "$code" = 503
@@ -28,3 +29,4 @@ code=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $(print
 test "$code" = 503
 docker compose stop catalog planning
 curl -fsS --get --data-urlencode 'group=ИС-21' http://localhost:8080/api/public/schedule | python3 -c 'import json,sys; assert len(json.load(sys.stdin)) == 2'
+curl -fsS --get --data-urlencode 'kind=teachers' --data-urlencode 'q=Иванова' http://localhost:8080/api/public/search | python3 -c 'import json,sys; assert json.load(sys.stdin)["total"] > 0'

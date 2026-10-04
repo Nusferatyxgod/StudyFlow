@@ -31,6 +31,7 @@ routes.MapGet("/imports",(ImportStore store,CancellationToken ct)=>store.List(ct
 routes.MapGet("/imports/{id:guid}",(Guid id,ImportStore store,HttpContext http,CancellationToken ct)=>store.Get(id,http,ct));
 routes.MapGet("/imports/{id:guid}/lessons",(Guid id,string? group,string? from,string? to,int? page,ImportStore store,CancellationToken ct)=>store.Lessons(id,group,from,to,page,ct));
 routes.MapGet("/imports/{id:guid}/archive",(Guid id,ImportStore store,CancellationToken ct)=>store.Archive(id,ct));
+routes.MapPost("/imports/{id:guid}/catalog-files",(Guid id,ImportStore store,CancellationToken ct)=>store.CatalogFiles(id,ct));
 routes.MapPost("/imports/{id:guid}/confirm",(Guid id,ConfirmImport input,ImportStore store,HttpContext http,CancellationToken ct)=>store.Confirm(id,input,http,ct));
 routes.MapPost("/imports/{id:guid}/publication-preview",(Guid id,PublicationPreviewInput input,ImportPublisher store,CancellationToken ct)=>store.Preview(id,input,ct));
 routes.MapPost("/imports/{id:guid}/publication-plans/{planId:guid}/confirm",(Guid id,Guid planId,PublicationConfirmation input,ImportPublisher store,CancellationToken ct)=>store.Confirm(id,planId,input,ct));

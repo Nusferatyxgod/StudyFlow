@@ -7,7 +7,7 @@ type Input = { groupId: number; teacherId: number; subjectId: number; roomId: nu
 type Lesson = { id: number; input: Input }
 type Publication = { revision: number; delivered: boolean; createdAt: string }
 const blank = (): Input => ({ groupId: 0, teacherId: 0, subjectId: 0, roomId: 0, date: '', startsAt: '09:00', endsAt: '10:30', equipmentIds: [] })
-export default function PlanningPanel({ session, data, loadingCatalog }: { session: Session; data: Data; loadingCatalog: boolean }) {
+export default function PlanningPanel({ session, data, loadingCatalog, onCatalogApplied }: { session: Session; data: Data; loadingCatalog: boolean; onCatalogApplied: () => void }) {
   const [lessons, setLessons] = useState<Lesson[]>([])
   const [publications, setPublications] = useState<Publication[]>([])
   const [input, setInput] = useState<Input>(blank)
@@ -45,7 +45,8 @@ export default function PlanningPanel({ session, data, loadingCatalog }: { sessi
   ]
   return <section aria-labelledby="planning-title">
     <h2 id="planning-title">Планирование расписания</h2>
-    <ImportPanel session={session} data={data} />
+    <ImportPanel session={session} data={data} onCatalogApplied={onCatalogApplied} />
+    <details className="card"><summary>Создание занятий вручную</summary>
     <p>Ручной редактор ниже работает с общим черновиком. Импорты хранятся отдельно и публикуются через просмотр изменений выше. Даты и время — по Москве. В ручном редакторе проверяются пересечения, вместимость, дисциплины преподавателя и оборудование. Публикация общего черновика заменяет расписание всех групп целиком; после публикации импортированных занятий эта операция заблокирована для защиты остальных пар.</p>
     {error && <p role="alert" className="error">{error}</p>}
     <p role="status" aria-live="polite">{loading ? 'Загружаем черновик…' : message}</p>
@@ -70,5 +71,6 @@ export default function PlanningPanel({ session, data, loadingCatalog }: { sessi
       {confirmPublish && <div><p>Заменить публичное расписание всех групп на {lessons.length} занятий?{!lessons.length && ' Это очистит публичное расписание.'}</p><button disabled={busy || loading} onClick={() => void action(() => api('/api/planning/publish', { method: 'POST' }, session.token), 'Расписание опубликовано. Откройте вкладку «Расписание».')}>Подтвердить публикацию</button> <button disabled={busy} onClick={() => setConfirmPublish(false)}>Отмена</button></div>}
     </div>}
     <h3>Последние версии</h3><ul>{publications.map(version => <li key={version.revision}>Версия №{version.revision} · {version.delivered ? 'Доставка подтверждена' : 'Доставка не подтверждена'} · {new Date(version.createdAt).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' })}{canEdit && !version.delivered && <button disabled={busy} onClick={() => void action(() => api(`/api/planning/publications/${version.revision}/retry`, { method: 'POST' }, session.token), `Доставка версии №${version.revision} подтверждена.`)}>Повторить доставку №{version.revision}</button>}</li>)}</ul>
+    </details>
   </section>
 }

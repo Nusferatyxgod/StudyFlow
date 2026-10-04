@@ -12,8 +12,9 @@ function describe(kind: keyof Data, entry: Input | null) {
   if (!entry) return 'Нет записи'
   return `${entry.name}${kind === 'rooms' ? ` · мест: ${entry.capacity ?? 'неизвестно'} · тип: ${entry.roomType ?? 'неизвестен'} · оснащение ${entry.equipmentKnown ? 'подтверждено' : 'неизвестно'}` : kind === 'groups' ? ` · студентов: ${entry.studentCount ?? 'неизвестно'}` : kind === 'subjects' ? ` · код: ${entry.code ?? 'неизвестен'}` : ''}`
 }
-export default function CatalogImportPanel({ session, data, onApplied }: { session: Session; data: Data; onApplied: () => void }) {
+export default function CatalogImportPanel({ session, data, onApplied, sourceDraftId }: { session: Session; data: Data; onApplied: () => void; sourceDraftId?: string }) {
   const [files, setFiles] = useState<File[]>([])
+  const [selectedFiles, setSelectedFiles] = useState<string[]>([])
   const [namespace, setNamespace] = useState('dgtu')
   const [choices, setChoices] = useState<Record<string, number>>({})
   const [plan, setPlan] = useState<Plan | null>(null)
@@ -24,12 +25,25 @@ export default function CatalogImportPanel({ session, data, onApplied }: { sessi
   const [message, setMessage] = useState('')
   const [page, setPage] = useState(1)
   const [search, setSearch] = useState('')
+  async function loadSavedSource() {
+    if (!sourceDraftId) return
+    setBusy(true); setError(''); setMessage('')
+    try {
+      const source = await api<{ name: string; content: string }[]>(`/api/planning/imports/${sourceDraftId}/catalog-files`, { method: 'POST' }, session.token)
+      setFiles(source.map(f => new File([Uint8Array.from(atob(f.content), c => c.charCodeAt(0))], f.name, { type: 'application/json' })))
+      setSelectedFiles(source.map(f => f.name))
+      setChoices({}); setPlan(null); setApplied(false); setChanged(false)
+      setMessage('Справочники взяты из сохранённого снимка. Посмотрите изменения и подтвердите сохранение в общую БД.')
+    } catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
+  }
   async function preview(event: FormEvent) {
     event.preventDefault(); setError(''); setMessage('')
-    if (files.length < 1 || files.length > 5 || files.reduce((sum, f) => sum + f.size, 0) > 16 * 1024 * 1024) { setError('Выберите 1–5 справочников, до 16 МиБ.'); return }
+    const selected = files.filter(f => selectedFiles.includes(f.name))
+    if (selected.length < 1 || selected.length > 5 || selected.reduce((sum, f) => sum + f.size, 0) > 16 * 1024 * 1024) { setError('Выберите 1–5 справочников, до 16 МиБ.'); return }
     setBusy(true)
-    const body = new FormData(); body.append('namespace', namespace); body.append('choices', JSON.stringify(choices))
-    for (const file of files) body.append('files', file, file.name)
+    const selectedKinds = selected.map(f => f.name.replace('.json', ''))
+    const body = new FormData(); body.append('namespace', namespace); body.append('choices', JSON.stringify(Object.fromEntries(Object.entries(choices).filter(([key]) => selectedKinds.some(kind => key.startsWith(`${kind}:`))))))
+    for (const file of selected) body.append('files', file, file.name)
     try { setPlan(await api<Plan>('/api/catalog/imports/preview', { method: 'POST', body }, session.token)); setChanged(false); setApplied(false); setPage(1) }
     catch (e) { setError(errorMessage(e)); setPlan(null) } finally { setBusy(false) }
   }
@@ -55,11 +69,14 @@ export default function CatalogImportPanel({ session, data, onApplied }: { sessi
     <p>Выберите groups.json, teachers.json, subjects.json, rooms.json или equipment.json схемы 0.1. Можно загрузить один файл или несколько. Занятия не нужны. Связи оборудования и дисциплин преподавателей пока задаются вручную.</p>
     {error && <p role="alert" className="error">{error}</p>}
     <p role="status">{busy ? 'Обрабатываем справочники…' : message}</p>
+    {sourceDraftId && <button disabled={busy} onClick={() => void loadSavedSource()}>Взять справочники из выбранного снимка</button>}
     <form onSubmit={preview}>
       <label>Постоянное название источника<input value={namespace} required maxLength={80} disabled={busy} onChange={e => { setNamespace(e.target.value); setChanged(true) }} /></label>
       <p>Для повторного импорта оставьте то же название, например dgtu: записи связываются по нему и исходным ID, а не по имени или дате выгрузки.</p>
-      <label>JSON справочников<input type="file" multiple accept=".json,application/json" disabled={busy} onChange={e => { setFiles(Array.from(e.target.files ?? [])); setChoices({}); setPlan(null); setApplied(false) }} /></label>
-      <button type="submit" disabled={busy || !files.length}>Посмотреть изменения справочников</button>
+      <label>JSON справочников<input type="file" multiple accept=".json,application/json" disabled={busy} onChange={e => { const chosen = Array.from(e.target.files ?? []); setFiles(chosen); setSelectedFiles(chosen.map(f => f.name)); setChoices({}); setPlan(null); setApplied(false) }} /></label>
+      {!!files.length && <p>Выбраны: {files.map(f => f.name).join(', ')}.</p>}
+      {files.length > 1 && <fieldset disabled={busy}><legend>Что сохранить в справочниках</legend><label className="check"><input type="checkbox" checked={selectedFiles.length === files.length} onChange={e => { setSelectedFiles(e.target.checked ? files.map(f => f.name) : []); setChanged(true) }} />Все справочники</label>{files.map(f => <label className="check" key={f.name}><input type="checkbox" checked={selectedFiles.includes(f.name)} onChange={e => { setSelectedFiles(old => e.target.checked ? [...old, f.name] : old.filter(n => n !== f.name)); setChanged(true) }} />{labels[f.name.replace('.json', '') as keyof Data]}</label>)}</fieldset>}
+      <button type="submit" disabled={busy || !selectedFiles.length}>Посмотреть изменения справочников</button>
     </form>
     {plan && <>
       <p>Создать: {plan.created}; обновить: {plan.updated}; без изменений: {plan.unchanged}; требуют решения: {plan.conflicts}; пропустить: {plan.skipped}.</p>

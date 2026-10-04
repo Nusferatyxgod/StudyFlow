@@ -6,6 +6,7 @@ test('Ручное занятие, конфликт, публикация и п�
   await page.getByLabel('Пароль', { exact: true }).fill(process.env.DISPATCHER_PASSWORD!)
   await page.getByRole('button', { name: 'Войти', exact: true }).click()
   await page.getByRole('button', { name: 'Планирование', exact: true }).click()
+  await page.getByText('Создание занятий вручную', { exact: true }).click()
   async function fill() {
     await page.getByLabel('Группа занятия').selectOption({ label: 'ИС-21' })
     await page.getByLabel('Преподаватель занятия').selectOption({ label: 'Иванова А. В.' })
@@ -32,6 +33,7 @@ test('Ручное занятие, конфликт, публикация и п�
   await page.getByLabel('Пароль', { exact: true }).fill(process.env.DISPATCHER_PASSWORD!)
   await page.getByRole('button', { name: 'Войти', exact: true }).click()
   await page.getByRole('button', { name: 'Планирование', exact: true }).click()
+  await page.getByText('Создание занятий вручную', { exact: true }).click()
   await page.getByRole('button', { name: /Удалить занятие №/ }).click()
   await page.getByRole('button', { name: 'Подтвердить удаление занятия' }).click()
   await expect(page.getByRole('heading', { name: 'Занятия в черновике: 0' })).toBeVisible()

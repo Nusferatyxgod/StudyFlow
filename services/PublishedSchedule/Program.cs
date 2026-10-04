@@ -80,4 +80,39 @@ app.MapGet("/api/public/schedule",async Task<IResult> (string group,NpgsqlDataSo
     return Results.Ok(lessons);
 });
 app.MapGet("/api/public/notice", async (NpgsqlDataSource source, CancellationToken ct) => Results.Ok(new { notice = (await Snapshot(source, ct))?.Notice }));
+async Task<PublicLesson[]> AllLessons(NpgsqlDataSource source,CancellationToken ct)
+{
+    if(await Snapshot(source,ct) is { } snapshot) return snapshot.Lessons;
+    await using var cmd=source.CreateCommand("SELECT id,group_name,day_label,starts_at,ends_at,subject,teacher,room FROM published_lessons ORDER BY day_order,starts_at");
+    await using var reader=await cmd.ExecuteReaderAsync(ct);var lessons=new List<PublicLesson>();
+    while(await reader.ReadAsync(ct)) lessons.Add(new(reader.GetInt32(0),reader.GetString(1),reader.GetString(2),reader.GetString(3),reader.GetString(4),reader.GetString(5),reader.GetString(6),reader.GetString(7),""));
+    return lessons.ToArray();
+}
+string[] Names(PublicLesson lesson,string kind) => kind switch {
+    "groups" => lesson.Participants?.Select(p=>p.Group).ToArray() ?? [lesson.Group],
+    "teachers" => [lesson.Teacher], "rooms" => [lesson.Room], _ => []
+};
+app.MapGet("/api/public/resources",async Task<IResult> (string kind,NpgsqlDataSource source,CancellationToken ct)=>
+{
+    if(kind is not ("groups" or "teachers" or "rooms")) return Results.BadRequest();
+    var snapshot=await Snapshot(source,ct);
+    var lessons=snapshot?.Lessons ?? await AllLessons(source,ct);
+    return Results.Ok(lessons.SelectMany(l=>Names(l,kind)).Concat(kind=="groups" ? snapshot?.Groups ?? [] : []).Where(n=>!string.IsNullOrWhiteSpace(n)).Distinct().Order().ToArray());
+});
+app.MapGet("/api/public/search",async Task<IResult> (HttpContext http,NpgsqlDataSource source,CancellationToken ct)=>
+{
+    var kind=http.Request.Query["kind"].ToString();var query=http.Request.Query["q"].ToString().Trim();
+    var selected=http.Request.Query["resource"].Select(x=>x ?? "").ToHashSet(StringComparer.Ordinal);
+    var from=http.Request.Query["from"].ToString();var to=http.Request.Query["to"].ToString();
+    var pageText=http.Request.Query["page"].ToString();
+    if(kind is not ("groups" or "teachers" or "rooms") || query.Length>200 || selected.Count>5000 || selected.Any(n=>n.Length>2000)
+        || from!="" && !DateOnly.TryParseExact(from,"yyyy-MM-dd",out _) || to!="" && !DateOnly.TryParseExact(to,"yyyy-MM-dd",out _)
+        || from!="" && to!="" && string.CompareOrdinal(from,to)>0
+        || !int.TryParse(pageText=="" ? "1" : pageText,out var page) || page<1 || page>10000) return Results.BadRequest();
+    var rows=(await AllLessons(source,ct)).Where(l=>(selected.Count==0 || Names(l,kind).Any(selected.Contains))
+        && (from=="" || string.CompareOrdinal(l.Date,from)>=0) && (to=="" || string.CompareOrdinal(l.Date,to)<=0)
+        && (query=="" || new[]{l.Subject,l.Teacher,l.Room}.Concat(Names(l,"groups")).Any(n=>n.Contains(query,StringComparison.OrdinalIgnoreCase))))
+        .OrderBy(l=>l.Date).ThenBy(l=>l.StartsAt).ThenBy(l=>l.Id).ToArray();
+    return Results.Ok(new {total=rows.Length,page,pageSize=50,lessons=rows.Skip((page-1)*50).Take(50)});
+});
 app.Run();
