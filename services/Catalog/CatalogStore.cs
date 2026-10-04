@@ -1,7 +1,7 @@
 using Npgsql;
 using NpgsqlTypes;
-record CatalogInput(string? Name,int? Capacity=null,string? RoomType=null,int? StudentCount=null,string? Code=null,int[]? EquipmentIds=null,int[]? SubjectIds=null);
-record CatalogEntry(int Id,string Name,int? Capacity,string? RoomType,int? StudentCount,string? Code,int[] EquipmentIds,int[] SubjectIds);
+record CatalogInput(string? Name,int? Capacity=null,string? RoomType=null,int? StudentCount=null,string? Code=null,int[]? EquipmentIds=null,int[]? SubjectIds=null,bool EquipmentKnown=true);
+record CatalogEntry(int Id,string Name,int? Capacity,string? RoomType,int? StudentCount,string? Code,int[] EquipmentIds,int[] SubjectIds,bool EquipmentKnown=true);
 sealed class CatalogStore(NpgsqlDataSource source)
 {
     private static readonly Dictionary<string,string> Tables=new() { ["rooms"]="rooms",["groups"]="student_groups",["teachers"]="teachers",["subjects"]="subjects",["equipment"]="equipment" };
@@ -9,9 +9,9 @@ sealed class CatalogStore(NpgsqlDataSource source)
     public static string? Validate(string kind,CatalogInput input)
     {
         if(string.IsNullOrWhiteSpace(input.Name) || input.Name.Trim().Length>150) return "Название должно содержать от 1 до 150 символов.";
-        if(kind=="rooms" && (input.Capacity is null or <1 or >10000 || input.RoomType is not ("Лекционная" or "Компьютерная" or "Лаборатория"))) return "Укажите вместимость 1–10000 и тип аудитории.";
-        if(kind=="groups" && input.StudentCount is null or <1 or >10000) return "Численность группы должна быть от 1 до 10000.";
-        if(kind=="subjects" && (string.IsNullOrWhiteSpace(input.Code) || input.Code.Trim().Length>50)) return "Код дисциплины должен содержать от 1 до 50 символов.";
+        if(kind=="rooms" && (input.Capacity is <1 or >10000 || input.RoomType is not (null or "Лекционная" or "Компьютерная" or "Лаборатория"))) return "Вместимость — 1–10000 или неизвестна; тип аудитории — из списка или неизвестен.";
+        if(kind=="groups" && input.StudentCount is <1 or >10000) return "Численность группы — 1–10000 или неизвестна.";
+        if(kind=="subjects" && input.Code is not null && (string.IsNullOrWhiteSpace(input.Code) || input.Code.Trim().Length>50)) return "Код дисциплины — 1–50 символов или неизвестен.";
         if((input.EquipmentIds?.Length??0)>100 || (input.SubjectIds?.Length??0)>100 || (input.EquipmentIds??[]).Concat(input.SubjectIds??[]).Any(x=>x<=0)) return "Некорректные идентификаторы связанных записей.";
         if(kind!="rooms" && (input.Capacity is not null || input.RoomType is not null || (input.EquipmentIds?.Length??0)>0)) return "Параметры аудитории допустимы только для аудиторий.";
         if(kind!="groups" && input.StudentCount is not null) return "Численность допустима только для групп.";
@@ -42,7 +42,7 @@ sealed class CatalogStore(NpgsqlDataSource source)
         }
         await tx.CommitAsync(ct);return result;
     }
-    private static string Select(string kind)
+    internal static string Select(string kind)
     {
         var capacity=kind=="rooms" ? "e.capacity" : "NULL::integer";
         var roomType=kind=="rooms" ? "e.room_type" : "NULL::text";
@@ -50,20 +50,29 @@ sealed class CatalogStore(NpgsqlDataSource source)
         var code=kind=="subjects" ? "e.code" : "NULL::text";
         var equipment=kind=="rooms" ? "ARRAY(SELECT equipment_id FROM room_equipment WHERE room_id=e.id ORDER BY equipment_id)" : "ARRAY[]::integer[]";
         var subjects=kind=="teachers" ? "ARRAY(SELECT subject_id FROM teacher_subjects WHERE teacher_id=e.id ORDER BY subject_id)" : "ARRAY[]::integer[]";
-        return $"SELECT e.id,e.name,{capacity},{roomType},{count},{code},{equipment},{subjects} FROM {Tables[kind]} e";
+        var known=kind=="rooms" ? "e.equipment_known" : "true";
+        return $"SELECT e.id,e.name,{capacity},{roomType},{count},{code},{equipment},{subjects},{known} FROM {Tables[kind]} e";
     }
-    private static CatalogEntry Read(NpgsqlDataReader r)=>new(r.GetInt32(0),r.GetString(1),r.IsDBNull(2)?null:r.GetInt32(2),r.IsDBNull(3)?null:r.GetString(3),r.IsDBNull(4)?null:r.GetInt32(4),r.IsDBNull(5)?null:r.GetString(5),r.GetFieldValue<int[]>(6),r.GetFieldValue<int[]>(7));
+    internal static CatalogEntry Read(NpgsqlDataReader r)=>new(r.GetInt32(0),r.GetString(1),r.IsDBNull(2)?null:r.GetInt32(2),r.IsDBNull(3)?null:r.GetString(3),r.IsDBNull(4)?null:r.GetInt32(4),r.IsDBNull(5)?null:r.GetString(5),r.GetFieldValue<int[]>(6),r.GetFieldValue<int[]>(7),r.GetBoolean(8));
+    internal static async Task Lock(NpgsqlConnection connection,NpgsqlTransaction tx,CancellationToken ct)
+    { await using var command=new NpgsqlCommand("SELECT pg_advisory_xact_lock(402003)",connection,tx);await command.ExecuteNonQueryAsync(ct); }
     public async Task<CatalogEntry?> SaveAsync(string kind,int? id,CatalogInput input,CancellationToken ct)
     {
         await using var connection=await source.OpenConnectionAsync(ct);
         await using var tx=await connection.BeginTransactionAsync(ct);
-        var columns=new List<string>{"name"}; var values=new List<object>{input.Name!.Trim()};
-        if(kind=="rooms") { columns.AddRange(["capacity","room_type"]); values.AddRange([input.Capacity!.Value,input.RoomType!]); }
-        if(kind=="groups") { columns.Add("student_count"); values.Add(input.StudentCount!.Value); }
-        if(kind=="subjects") { columns.Add("code"); values.Add(input.Code!.Trim()); }
+        await Lock(connection,tx,ct);
+        var result=await SaveInTransaction(kind,id,input,connection,tx,ct);
+        await tx.CommitAsync(ct);return result;
+    }
+    internal static async Task<CatalogEntry?> SaveInTransaction(string kind,int? id,CatalogInput input,NpgsqlConnection connection,NpgsqlTransaction tx,CancellationToken ct)
+    {
+        var columns=new List<string>{"name"}; var values=new List<(object Value,NpgsqlDbType Type)>{(input.Name!.Trim(),NpgsqlDbType.Text)};
+        if(kind=="rooms") { columns.AddRange(["capacity","room_type","equipment_known"]); values.AddRange([(input.Capacity is {} capacity?capacity:DBNull.Value,NpgsqlDbType.Integer),(input.RoomType is {} type?type:DBNull.Value,NpgsqlDbType.Text),(input.EquipmentKnown,NpgsqlDbType.Boolean)]); }
+        if(kind=="groups") { columns.Add("student_count"); values.Add((input.StudentCount is {} count?count:DBNull.Value,NpgsqlDbType.Integer)); }
+        if(kind=="subjects") { columns.Add("code"); values.Add((input.Code is {} code?code.Trim():DBNull.Value,NpgsqlDbType.Text)); }
         var sql=id is null ? $"INSERT INTO {Tables[kind]}({string.Join(',',columns)}) VALUES ({string.Join(',',Enumerable.Range(1,values.Count).Select(x=>$"${x}"))}) RETURNING id" : $"UPDATE {Tables[kind]} SET {string.Join(',',columns.Select((name,index)=>$"{name}=${index+1}"))} WHERE id=${values.Count+1} RETURNING id";
         await using var save=new NpgsqlCommand(sql,connection,tx);
-        foreach(var value in values) save.Parameters.AddWithValue(value);
+        foreach(var value in values) save.Parameters.AddWithValue(value.Type,value.Value);
         if(id is not null) save.Parameters.AddWithValue(id.Value);
         var saved=await save.ExecuteScalarAsync(ct); if(saved is not int entryId) return null;
         if(kind is "rooms" or "teachers")
@@ -83,12 +92,13 @@ sealed class CatalogStore(NpgsqlDataSource source)
         read.Parameters.AddWithValue(entryId);
         CatalogEntry entry;
         await using(var reader=await read.ExecuteReaderAsync(ct)) { await reader.ReadAsync(ct); entry=Read(reader); }
-        await tx.CommitAsync(ct);
         return entry;
     }
     public async Task<bool> DeleteAsync(string kind,int id,CancellationToken ct)
     {
-        await using var cmd=source.CreateCommand($"DELETE FROM {Tables[kind]} WHERE id=$1");
-        cmd.Parameters.AddWithValue(id); return await cmd.ExecuteNonQueryAsync(ct)>0;
+        await using var connection=await source.OpenConnectionAsync(ct);
+        await using var tx=await connection.BeginTransactionAsync(ct);await Lock(connection,tx,ct);
+        await using var cmd=new NpgsqlCommand($"DELETE FROM {Tables[kind]} WHERE id=$1",connection,tx);
+        cmd.Parameters.AddWithValue(id);var result=await cmd.ExecuteNonQueryAsync(ct)>0;await tx.CommitAsync(ct);return result;
     }
 }

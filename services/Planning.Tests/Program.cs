@@ -104,6 +104,10 @@ if (args.Length == 2 && args[0] == "--fixture")
         var target = Path.Combine(args[1] + ".json-browser-folder", path);
         Directory.CreateDirectory(Path.GetDirectoryName(target)!); File.WriteAllBytes(target, bytes);
     }
+    foreach(var (path,bytes) in CatalogImportChecks.Fixture())
+    {
+        var target=Path.Combine(args[1]+".catalog-folder",path);Directory.CreateDirectory(Path.GetDirectoryName(target)!);File.WriteAllBytes(target,bytes);
+    }
 }
 if (args.Length == 2 && args[0] == "--archive")
 {
@@ -114,6 +118,7 @@ if (args.Length == 2 && args[0] == "--archive")
 }
 Console.WriteLine("Проверки импорта, потоков, подгрупп, сопоставлений и повреждений ZIP прошли.");
 JsonImportChecks.Run();
+CatalogImportChecks.Run();
 if (args.Length == 2 && args[0] == "--json-folder")
 {
     var folder = Path.GetFullPath(args[1]);

@@ -2,17 +2,18 @@ import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, ApiError, errorMessage } from './api'
 import PlanningPanel from './PlanningPanel'
+import CatalogImportPanel from './CatalogImportPanel'
 
 type Kind = 'rooms' | 'groups' | 'teachers' | 'subjects' | 'equipment'
-type Entry = { id: number; name: string; capacity: number | null; roomType: string | null; studentCount: number | null; code: string | null; equipmentIds: number[]; subjectIds: number[] }
+type Entry = { id: number; name: string; capacity: number | null; roomType: string | null; studentCount: number | null; code: string | null; equipmentIds: number[]; subjectIds: number[]; equipmentKnown: boolean }
 export type Data = Record<Kind, Entry[]>
 type User = { id: number; login: string; displayName: string; role: string; expiresAt: string }
 export type Session = { token: string; user: User }
-type Draft = { name: string; capacity: string; roomType: string; studentCount: string; code: string; equipmentIds: number[]; subjectIds: number[] }
+type Draft = { name: string; capacity: string; roomType: string; studentCount: string; code: string; equipmentIds: number[]; subjectIds: number[]; equipmentKnown: boolean }
 const kinds: Kind[] = ['rooms', 'groups', 'teachers', 'subjects', 'equipment']
 const labels: Record<Kind, string> = { rooms: 'Аудитории', groups: 'Группы', teachers: 'Преподаватели', subjects: 'Дисциплины', equipment: 'Оборудование' }
 const emptyData: Data = { rooms: [], groups: [], teachers: [], subjects: [], equipment: [] }
-function blank(): Draft { return { name: '', capacity: '30', roomType: 'Лекционная', studentCount: '20', code: '', equipmentIds: [], subjectIds: [] } }
+function blank(): Draft { return { name: '', capacity: '30', roomType: 'Лекционная', studentCount: '20', code: '', equipmentIds: [], subjectIds: [], equipmentKnown: true } }
 
 export default function CatalogPanel() {
   const [session, setSession] = useState<Session | null>(null)
@@ -29,6 +30,8 @@ export default function CatalogPanel() {
   const [editing, setEditing] = useState<number | null>(null)
   const [deleting, setDeleting] = useState<Entry | null>(null)
   const [refresh, setRefresh] = useState(0)
+  const [search, setSearch] = useState('')
+  const [page, setPage] = useState(1)
   const canEdit = session?.user.role === 'dispatcher' || session?.user.role === 'admin'
   useEffect(() => {
     if (!session) return
@@ -52,7 +55,7 @@ export default function CatalogPanel() {
     event.preventDefault(); setBusy(true); setError(''); setMessage('')
     try {
       const result = await api<Session>('/api/auth/login', { method: 'POST', body: JSON.stringify({ login, password }) })
-      setPassword(''); setLoading(true); setSession(result); reset()
+      setPassword(''); setLoading(true); setSession(result); reset(); setSearch(''); setPage(1)
     } catch (e) { failure(e) }
     finally { setBusy(false) }
   }
@@ -70,14 +73,14 @@ export default function CatalogPanel() {
     setBusy(true); setError(''); setMessage('')
     const input = {
       name: draft.name,
-      ...(kind === 'rooms' ? { capacity: Number(draft.capacity), roomType: draft.roomType, equipmentIds: draft.equipmentIds } : {}),
-      ...(kind === 'groups' ? { studentCount: Number(draft.studentCount) } : {}),
-      ...(kind === 'subjects' ? { code: draft.code } : {}),
+      ...(kind === 'rooms' ? { capacity: draft.capacity === '' ? null : Number(draft.capacity), roomType: draft.roomType || null, equipmentIds: draft.equipmentIds, equipmentKnown: draft.equipmentKnown } : {}),
+      ...(kind === 'groups' ? { studentCount: draft.studentCount === '' ? null : Number(draft.studentCount) } : {}),
+      ...(kind === 'subjects' ? { code: draft.code || null } : {}),
       ...(kind === 'teachers' ? { subjectIds: draft.subjectIds } : {}),
     }
     try {
       await api(`/api/catalog/${kind}${editing === null ? '' : `/${editing}`}`, { method: editing === null ? 'POST' : 'PUT', body: JSON.stringify(input) }, session.token)
-      setMessage(editing === null ? 'Запись добавлена.' : 'Изменения сохранены.'); reset(); reload()
+      setMessage(editing === null ? 'Запись добавлена.' : 'Изменения сохранены.'); setSearch(draft.name); setPage(1); reset(); reload()
     } catch (e) { failure(e) }
     finally { setBusy(false) }
   }
@@ -92,11 +95,14 @@ export default function CatalogPanel() {
   }
   function edit(entry: Entry) {
     setEditing(entry.id); setDeleting(null); setMessage(''); setError('')
-    setDraft({ name: entry.name, capacity: String(entry.capacity ?? 30), roomType: entry.roomType ?? 'Лекционная', studentCount: String(entry.studentCount ?? 20), code: entry.code ?? '', equipmentIds: entry.equipmentIds, subjectIds: entry.subjectIds })
+    setDraft({ name: entry.name, capacity: entry.capacity === null ? '' : String(entry.capacity), roomType: entry.roomType ?? '', studentCount: entry.studentCount === null ? '' : String(entry.studentCount), code: entry.code ?? '', equipmentIds: entry.equipmentIds, subjectIds: entry.subjectIds, equipmentKnown: entry.equipmentKnown })
   }
   function toggle(field: 'equipmentIds' | 'subjectIds', id: number) {
     setDraft(value => ({ ...value, [field]: value[field].includes(id) ? value[field].filter(x => x !== id) : [...value[field], id] }))
   }
+  const filtered = data[kind].filter(entry => `${entry.name} ${entry.code ?? ''}`.toLocaleLowerCase('ru').includes(search.toLocaleLowerCase('ru')))
+  const pages = Math.max(1, Math.ceil(filtered.length / 25))
+  const visiblePage = Math.min(page, pages)
   return <section aria-labelledby="catalog-title" className="catalog">
     <h1 id="catalog-title">Справочники</h1>
     <p>Для управления данными войдите в учётную запись. Просмотр опубликованного расписания доступен без входа.</p>
@@ -112,30 +118,34 @@ export default function CatalogPanel() {
       <nav aria-label="Управление"><button aria-pressed={section === 'catalog'} onClick={() => setSection('catalog')}>Управление справочниками</button> <button aria-pressed={section === 'planning'} onClick={() => setSection('planning')}>Планирование</button></nav>
       <div hidden={section !== 'planning'}>{section === 'planning' && <PlanningPanel session={session} data={data} loadingCatalog={loading} />}</div>
       <div hidden={section !== 'catalog'}>
-      <nav aria-label="Справочники" className="tabs">{kinds.map(k => <button key={k} aria-pressed={kind === k} disabled={busy} onClick={() => { setKind(k); reset(); setError(''); setMessage('') }}>{labels[k]}</button>)}</nav>
+      {canEdit && <CatalogImportPanel session={session} data={data} onApplied={reload} />}
+      <nav aria-label="Справочники" className="tabs">{kinds.map(k => <button key={k} aria-pressed={kind === k} disabled={busy} onClick={() => { setKind(k); reset(); setSearch(''); setPage(1); setError(''); setMessage('') }}>{labels[k]}</button>)}</nav>
       <div className="toolbar"><h2>{labels[kind]}</h2><button onClick={reload} disabled={busy || loading}>Обновить справочники</button></div>
       <p role="status">{loading ? 'Загружаем справочники…' : ''}</p>
-      {!loading && <ul className="catalog-list">{data[kind].map(entry => <li key={entry.id} className="card">
+      <label>Поиск в справочнике<input value={search} onChange={e => { setSearch(e.target.value); setPage(1) }} /></label>
+      {!loading && <ul className="catalog-list">{filtered.slice((visiblePage - 1) * 25, visiblePage * 25).map(entry => <li key={entry.id} className="card">
         <h3>{entry.name}</h3>
-        {kind === 'rooms' && <><p>{entry.roomType} · мест: {entry.capacity}</p><p>Оборудование: {entry.equipmentIds.map(id => data.equipment.find(x => x.id === id)?.name ?? `№${id}`).join(', ') || 'Не указано'}</p></>}
-        {kind === 'groups' && <p>Студентов: {entry.studentCount}</p>}
-        {kind === 'subjects' && <p>Код: {entry.code}</p>}
+        {kind === 'rooms' && <><p>{entry.roomType ?? 'Тип неизвестен'} · мест: {entry.capacity ?? 'неизвестно'}</p><p>Оборудование: {entry.equipmentKnown ? entry.equipmentIds.map(id => data.equipment.find(x => x.id === id)?.name ?? `№${id}`).join(', ') || 'Нет' : 'Неизвестно'}</p></>}
+        {kind === 'groups' && <p>Студентов: {entry.studentCount ?? 'неизвестно'}</p>}
+        {kind === 'subjects' && <p>Код: {entry.code ?? 'неизвестен'}</p>}
         {kind === 'teachers' && <p>Дисциплины: {entry.subjectIds.map(id => data.subjects.find(x => x.id === id)?.name ?? `№${id}`).join(', ') || 'Не указаны'}</p>}
         {canEdit && <div className="actions"><button onClick={() => edit(entry)} disabled={busy}>Изменить <span className="sr-only">{entry.name}</span></button><button onClick={() => { setDeleting(entry); setError('') }} disabled={busy}>Удалить <span className="sr-only">{entry.name}</span></button></div>}
       </li>)}</ul>}
       {!loading && !data[kind].length && <p>В этом справочнике пока нет записей.</p>}
+      {!loading && <><p>Найдено: {filtered.length} из {data[kind].length} · страница {visiblePage} из {pages}.</p><button disabled={busy || visiblePage <= 1} onClick={() => setPage(visiblePage - 1)}>Предыдущие записи справочника</button> <button disabled={busy || visiblePage >= pages} onClick={() => setPage(visiblePage + 1)}>Следующие записи справочника</button></>}
       {deleting && <div className="card" role="group" aria-label="Подтверждение удаления"><p>Удалить «{deleting.name}»?</p><button onClick={remove} disabled={busy}>Подтвердить удаление</button> <button onClick={() => setDeleting(null)} disabled={busy}>Отмена</button></div>}
       {canEdit && <form onSubmit={save} className="card">
         <h2>{editing === null ? 'Новая запись' : 'Изменение записи'}</h2>
         <fieldset disabled={busy || loading}>
           <label htmlFor="entry-name">{kind === 'teachers' ? 'ФИО преподавателя' : 'Название'}</label><input id="entry-name" value={draft.name} onChange={e => setDraft({ ...draft, name: e.target.value })} required maxLength={150} />
           {kind === 'rooms' && <>
-            <label htmlFor="capacity">Вместимость</label><input id="capacity" type="number" min={1} max={10000} step={1} value={draft.capacity} onChange={e => setDraft({ ...draft, capacity: e.target.value })} required />
-            <label htmlFor="room-type">Тип аудитории</label><select id="room-type" value={draft.roomType} onChange={e => setDraft({ ...draft, roomType: e.target.value })}><option>Лекционная</option><option>Компьютерная</option><option>Лаборатория</option></select>
+            <label htmlFor="capacity">Вместимость (пусто — неизвестна)</label><input id="capacity" type="number" min={1} max={10000} step={1} value={draft.capacity} onChange={e => setDraft({ ...draft, capacity: e.target.value })} />
+            <label htmlFor="room-type">Тип аудитории</label><select id="room-type" value={draft.roomType} onChange={e => setDraft({ ...draft, roomType: e.target.value })}><option value="">Неизвестен</option><option>Лекционная</option><option>Компьютерная</option><option>Лаборатория</option></select>
+            <label><input type="checkbox" checked={draft.equipmentKnown} onChange={e => setDraft({ ...draft, equipmentKnown: e.target.checked })} />Оснащение аудитории проверено</label>
             <fieldset><legend>Оборудование</legend>{data.equipment.map(entry => <label className="check" key={entry.id}><input type="checkbox" checked={draft.equipmentIds.includes(entry.id)} onChange={() => toggle('equipmentIds', entry.id)} />{entry.name}</label>)}{!data.equipment.length && <p>Сначала добавьте оборудование.</p>}</fieldset>
           </>}
-          {kind === 'groups' && <><label htmlFor="student-count">Численность группы</label><input id="student-count" type="number" min={1} max={10000} step={1} value={draft.studentCount} onChange={e => setDraft({ ...draft, studentCount: e.target.value })} required /></>}
-          {kind === 'subjects' && <><label htmlFor="subject-code">Код дисциплины</label><input id="subject-code" value={draft.code} onChange={e => setDraft({ ...draft, code: e.target.value })} required maxLength={50} /></>}
+          {kind === 'groups' && <><label htmlFor="student-count">Численность группы (пусто — неизвестна)</label><input id="student-count" type="number" min={1} max={10000} step={1} value={draft.studentCount} onChange={e => setDraft({ ...draft, studentCount: e.target.value })} /></>}
+          {kind === 'subjects' && <><label htmlFor="subject-code">Код дисциплины (пусто — неизвестен)</label><input id="subject-code" value={draft.code} onChange={e => setDraft({ ...draft, code: e.target.value })} maxLength={50} /></>}
           {kind === 'teachers' && <fieldset><legend>Дисциплины преподавателя</legend>{data.subjects.map(entry => <label className="check" key={entry.id}><input type="checkbox" checked={draft.subjectIds.includes(entry.id)} onChange={() => toggle('subjectIds', entry.id)} />{entry.name}</label>)}{!data.subjects.length && <p>Сначала добавьте дисциплины.</p>}</fieldset>}
           <div className="actions"><button type="submit">{busy ? 'Сохраняем…' : 'Сохранить'}</button>{editing !== null && <button type="button" onClick={reset}>Отменить изменение</button>}</div>
         </fieldset>

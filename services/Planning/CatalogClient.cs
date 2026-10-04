@@ -1,7 +1,7 @@
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using StudyFlow.Shared;
-record CatalogItem(int Id,string Name,int? Capacity,int? StudentCount,int[] EquipmentIds,int[] SubjectIds);
+record CatalogItem(int Id,string Name,int? Capacity,int? StudentCount,int[] EquipmentIds,int[] SubjectIds,bool EquipmentKnown=true);
 sealed class CatalogClient(IHttpClientFactory clients)
 {
     public async Task<Dictionary<string,CatalogItem[]>> ReadAsync(HttpContext http,CancellationToken ct)
@@ -20,7 +20,9 @@ sealed class CatalogClient(IHttpClientFactory clients)
         var subject=Find("subjects",input.SubjectId); var room=Find("rooms",input.RoomId);
         if(group is null || teacher is null || subject is null || room is null) return "Связанная запись удалена или не существует. Обновите справочники.";
         if(!teacher.SubjectIds.Contains(input.SubjectId)) return "Преподаватель не ведёт выбранную дисциплину.";
+        if(room.Capacity is null || group.StudentCount is null) return "Вместимость аудитории или численность группы неизвестна. Проверка вместимости невозможна; уточните справочники.";
         if(room.Capacity<group.StudentCount) return "В аудитории недостаточно мест для группы.";
+        if((input.EquipmentIds?.Length??0)>0 && !room.EquipmentKnown) return "Оснащение аудитории неизвестно. Уточните его перед проверкой требований к оборудованию.";
         if((input.EquipmentIds??[]).Any(id=>Find("equipment",id) is null || !room.EquipmentIds.Contains(id))) return "В аудитории нет необходимого оборудования.";
         return null;
     }
