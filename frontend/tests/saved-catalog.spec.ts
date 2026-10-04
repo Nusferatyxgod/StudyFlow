@@ -14,6 +14,7 @@ test('Справочники сохранённого снимка доступ�
   await page.getByRole('button', { name: 'Войти', exact: true }).click()
   await page.getByRole('button', { name: 'Планирование', exact: true }).click()
   await page.getByLabel('Сохранённые импорты').selectOption(draft.id)
+  await expect(page.getByRole('heading', { name: `${draft.name} · Отдельный черновик`, exact: true })).toBeVisible()
   await page.getByText('Импорт справочников JSON', { exact: true }).click()
   await page.getByRole('button', { name: 'Взять справочники из выбранного снимка', exact: true }).click()
   await expect(page.getByText('Выбраны: groups.json', { exact: false })).toBeVisible()
