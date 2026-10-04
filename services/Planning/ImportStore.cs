@@ -29,6 +29,27 @@ sealed class ImportStore(NpgsqlDataSource source, CatalogClient catalog)
         }
         var bytes = buffer.ToArray();
         var document = DgtuImport.Parse(bytes, ct);
+        return await SavePreview(bytes, document, http, ct);
+    }
+    public async Task<IResult> JsonPreview(HttpContext http, CancellationToken ct)
+    {
+        if (!http.Request.HasFormContentType) return Results.BadRequest(new { message = "Выберите папку с JSON и исходными ответами." });
+        var form = await http.Request.ReadFormAsync(ct);
+        if (form.Files.Count is < 1 or > 2000 || form.Files.Sum(x => x.Length) > DgtuImport.MaxArchiveBytes)
+            return Results.BadRequest(new { message = "Набор должен содержать до 2000 файлов и занимать до 128 МиБ." });
+        var files = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+        foreach (var file in form.Files)
+        {
+            JsonDatasetImport.ValidatePath(file.FileName);
+            using var buffer = new MemoryStream();
+            await file.CopyToAsync(buffer, ct);
+            if (!files.TryAdd(file.FileName, buffer.ToArray())) throw new InvalidDataException($"Повтор файла {file.FileName}.");
+        }
+        var document = JsonDatasetImport.Parse(files, ct);
+        return await SavePreview(JsonDatasetImport.Pack(files), document, http, ct);
+    }
+    private async Task<IResult> SavePreview(byte[] bytes, ImportDocument document, HttpContext http, CancellationToken ct)
+    {
         var data = await catalog.ReadAsync(http, ct);
         var hash = Convert.ToHexString(SHA256.HashData(bytes));
         var id = Guid.NewGuid();

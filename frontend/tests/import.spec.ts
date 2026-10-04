@@ -6,6 +6,7 @@ test('Импорт ZIP: просмотр, отдельный черновик, �
   await page.getByLabel('Пароль', { exact: true }).fill(process.env.DISPATCHER_PASSWORD!)
   await page.getByRole('button', { name: 'Войти', exact: true }).click()
   await page.getByRole('button', { name: 'Планирование', exact: true }).click()
+  await page.getByText('Импорт прежнего ZIP снимка ДГТУ', { exact: true }).click()
   await page.getByLabel('Архив расписания ДГТУ (ZIP, до 128 МиБ)').setInputFiles('/tmp/studyflow-import-test.zip.browser.zip')
   await page.getByRole('button', { name: 'Предварительный просмотр архива', exact: true }).click()
   await expect(page.getByText('Исходных строк: 3;', { exact: false })).toBeVisible()

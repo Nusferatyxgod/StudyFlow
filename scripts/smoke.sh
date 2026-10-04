@@ -17,6 +17,7 @@ curl -fsS --get --data-urlencode 'group=UNKNOWN' http://localhost:8080/api/publi
 (cd frontend && npm run test:e2e)
 python3 scripts/planning_check.py
 python3 scripts/import_check.py
+python3 scripts/json_import_check.py
 docker compose stop identity
 code=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $(printf 'A%.0s' {1..64})" http://localhost:5101/api/catalog/rooms)
 test "$code" = 503

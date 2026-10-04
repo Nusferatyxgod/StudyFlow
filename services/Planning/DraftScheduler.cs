@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 
 record AvailabilityBlock(Guid Id, string Key, string Date, string StartsAt, string EndsAt, string Reason);
 record TimeSlot(string StartsAt, string EndsAt);
@@ -67,7 +68,14 @@ static class DraftScheduler
             string? problem = null;
             var keys = l.Participants.Select(DgtuImport.GroupKey).Concat([DgtuImport.TeacherKey(l), DgtuImport.SubjectKey(l), DgtuImport.RoomKey(l)]).ToArray();
             if (!DgtuImport.ValidTime(l)) problem = "Некорректны дата или время источника.";
+            else if (l.Source is { } original && (original.GetProperty("replacement").GetProperty("status").GetString() == "cancelled" ||
+                original.GetProperty("teacherIds").ValueKind == JsonValueKind.Array && original.GetProperty("teacherIds").GetArrayLength() > 1 ||
+                !l.StreamConfirmed && l.Participants.Select(p => p.SourceGroupId).Distinct().Count() > 1 && original.GetProperty("sharedLesson").GetProperty("status").GetString() != "sourceConfirmed"))
+                problem = "Отменённое занятие или несколько преподавателей: исходные данные сохранены, требуется отдельная адаптация перед расчётом.";
             else if (uncertainStreams.Contains(l.Id)) problem = "Сначала подтвердите или уточните возможную общую пару нескольких групп.";
+            else if (l.Source is { } kindSource && kindSource.GetProperty("lessonType").GetProperty("code").ValueKind == JsonValueKind.Null &&
+                kindSource.GetProperty("lessonType").GetProperty("label").GetString() == l.Kind)
+                problem = "Уточните неизвестный вид занятия источника перед расчётом.";
             else if (l.Kind == "Не определён" || string.IsNullOrWhiteSpace(l.Subject) || l.Teacher.Contains(',')) problem = "Уточните вид занятия, дисциплину и полный состав преподавателей.";
             else if (keys.Any(key => !mappings.TryGetValue(key, out var m) || m.CatalogId is null || m.Status == "missing")) problem = "Сначала сопоставьте все группы, преподавателя, дисциплину и аудиторию с Catalog.";
             else

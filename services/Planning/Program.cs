@@ -1,6 +1,7 @@
 using StudyFlow.Shared;
 var builder=WebApplication.CreateBuilder(args);
 builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = DgtuImport.MaxArchiveBytes + 1L);
+builder.Services.Configure<Microsoft.AspNetCore.Http.Features.FormOptions>(options => options.MultipartBodyLengthLimit = DgtuImport.MaxArchiveBytes);
 builder.Services.AddProblemDetails();builder.AddDatabase();
 if((builder.Configuration["Publication:Key"]?.Length??0)<32)throw new InvalidOperationException("Publication__Key must contain at least 32 characters.");
 foreach(var (name,key,fallback) in new[]{("identity","Identity:BaseUrl","http://localhost:5104/"),("catalog","Catalog:BaseUrl","http://localhost:5101/"),("published","Published:BaseUrl","http://localhost:5103/")})
@@ -25,6 +26,7 @@ routes.MapGet("/publications",async (PlanningStore store,CancellationToken ct)=>
 routes.MapPost("/publish",(PlanningStore store,HttpContext http,CancellationToken ct)=>store.Publish(http,ct));
 routes.MapPost("/publications/{revision:long}/retry",(long revision,PlanningStore store,CancellationToken ct)=>store.Retry(revision,ct));
 routes.MapPost("/imports/preview",(ImportStore store,HttpContext http,CancellationToken ct)=>store.Preview(http,ct));
+routes.MapPost("/imports/json/preview",(ImportStore store,HttpContext http,CancellationToken ct)=>store.JsonPreview(http,ct));
 routes.MapGet("/imports",(ImportStore store,CancellationToken ct)=>store.List(ct));
 routes.MapGet("/imports/{id:guid}",(Guid id,ImportStore store,HttpContext http,CancellationToken ct)=>store.Get(id,http,ct));
 routes.MapGet("/imports/{id:guid}/lessons",(Guid id,string? group,string? from,string? to,int? page,ImportStore store,CancellationToken ct)=>store.Lessons(id,group,from,to,page,ct));

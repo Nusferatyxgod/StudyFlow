@@ -5,7 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
-record SourceGroup(int Id, string Name, int Kurs, string Facul, string YearName, int FacultyId);
+record SourceGroup(int Id, string Name, int Kurs, string Facul, string YearName, int FacultyId, string? ExternalId = null);
 record SourceRow(int SourceGroupId, string SourceGroupName, long SourceLessonId, int SourceIndex,
     string GroupLabel, string Date, string StartsAt, string EndsAt, string SubjectLabel,
     int? TeacherId, string TeacherLabel, string RoomLabel, int WeekTypeId, string? WeekTypeName,
@@ -16,12 +16,13 @@ record Participant(int? SourceGroupId, string Name, int Subgroup);
 record ImportedLesson(int Id, string Date, string StartsAt, string EndsAt, string SubjectLabel,
     string Subject, string Kind, int? SourceTeacherId, string Teacher, string Room,
     int WeekTypeId, string? WeekTypeName, int LessonNumber, bool IsReplacement,
-    Participant[] Participants, int[] SourceIndices, long[] SourceRowIds);
+    Participant[] Participants, int[] SourceIndices, long[] SourceRowIds,
+    string? ExternalTeacherKey = null, string? ExternalRoomKey = null, string? ExternalSubjectKey = null, JsonElement? Source = null, bool StreamConfirmed = false);
 record ImportMapping(string Key, string Kind, string Label, int? CatalogId, string Status, int[] Candidates);
 record StreamCandidate(string Key, int[] LessonIds, string Date, string Subject, string[] Groups);
 record ImportIssue(string Code, string Message, int[] LessonIds);
 record ImportDocument(JsonElement Metadata, SourceGroup[] Groups, ImportedLesson[] Lessons,
-    ImportMapping[] Mappings, string[] Warnings, AvailabilityBlock[]? Availability = null);
+    ImportMapping[] Mappings, string[] Warnings, AvailabilityBlock[]? Availability = null, ImportMapping[]? SourceMappings = null);
 record ImportReport(int SourceRows, int Lessons, int Groups, int EmptyGroups, int SubgroupRows,
     int Replacements, int Unmapped, int Ambiguous, int ConflictCount, bool IssuesTruncated,
     ImportMapping[] Mappings, StreamCandidate[] StreamCandidates, ImportIssue[] Issues, string[] Warnings, Dictionary<string, int> IssueCounts, bool ConflictScanIncomplete);
@@ -147,10 +148,11 @@ static partial class DgtuImport
 
     private static string Signature(ImportedLesson l) => JsonSerializer.Serialize(new {
         l.Date, l.StartsAt, l.EndsAt, l.SubjectLabel, l.Subject, l.Kind, l.SourceTeacherId, l.Teacher, l.Room,
-        l.WeekTypeId, l.WeekTypeName, l.LessonNumber, l.IsReplacement
+        l.WeekTypeId, l.WeekTypeName, l.LessonNumber, l.IsReplacement, l.ExternalTeacherKey, l.ExternalRoomKey, l.ExternalSubjectKey
     }, Json);
     private static ImportedLesson Combine(ImportedLesson[] lessons) => lessons[0] with {
         Participants = lessons.SelectMany(x => x.Participants).Distinct().ToArray(),
+        StreamConfirmed = true,
         SourceIndices = lessons.SelectMany(x => x.SourceIndices).Distinct().Order().ToArray(),
         SourceRowIds = lessons.SelectMany(x => x.SourceRowIds).Distinct().Order().ToArray()
     };
@@ -175,12 +177,13 @@ static partial class DgtuImport
     }
 
     public static string GroupKey(Participant p) => p.SourceGroupId is { } id ? $"groups:{id}" : $"groups:label:{p.Name}";
-    public static string TeacherKey(ImportedLesson l) => $"teachers:{l.SourceTeacherId?.ToString() ?? "null"}:{l.Teacher}";
-    public static string SubjectKey(ImportedLesson l) => $"subjects:{l.Subject}";
-    public static string RoomKey(ImportedLesson l) => $"rooms:{l.Room}";
+    public static string TeacherKey(ImportedLesson l) => l.ExternalTeacherKey is { } key ? $"teachers:source:{key}" : $"teachers:{l.SourceTeacherId?.ToString() ?? "null"}:{l.Teacher}";
+    public static string SubjectKey(ImportedLesson l) => l.ExternalSubjectKey is { } key ? $"subjects:source:{key}" : $"subjects:{l.Subject}";
+    public static string RoomKey(ImportedLesson l) => l.ExternalRoomKey is { } key ? $"rooms:source:{key}" : $"rooms:{l.Room}";
     public static ImportMapping[] Map(ImportDocument document, Dictionary<string, CatalogItem[]> catalog)
     {
         var labels = new Dictionary<string, (string Kind, string Label)>();
+        foreach (var mapping in document.SourceMappings ?? []) labels[mapping.Key] = (mapping.Kind, mapping.Label);
         foreach (var group in document.Groups) labels[$"groups:{group.Id}"] = ("groups", group.Name);
         foreach (var lesson in document.Lessons)
         {
@@ -225,6 +228,10 @@ static partial class DgtuImport
             if (!ValidTime(l)) Issue("time", "Некорректные дата или время; исходная запись сохранена.", l.Id);
             if (l.WeekTypeName is null) Issue("week", $"Неизвестный тип недели источника: {l.WeekTypeId}.", l.Id);
             if (l.Kind == "Не определён") Issue("kind", "Вид занятия требует уточнения.", l.Id);
+            if (l.Source is { } sourceKind && sourceKind.GetProperty("lessonType").GetProperty("code").ValueKind == JsonValueKind.Null && l.Kind != "Не определён")
+                Issue("kind", "Вид занятия источника не нормализован; подпись сохранена для уточнения.", l.Id);
+            if (l.Source is { } original && original.TryGetProperty("teacherIds", out var teachers) && teachers.ValueKind == JsonValueKind.Array && teachers.GetArrayLength() > 1)
+                Issue("teachers", "Источник содержит нескольких преподавателей. Все исходные ID сохранены; перед расчётом требуется уточнение назначения.", l.Id);
             if (l.Teacher.Contains(',')) Issue("teachers", "В строке перечислено несколько преподавателей: одно сопоставление не описывает их всех.", l.Id);
             if (l.Participants.Any(x => x.SourceGroupId is null)) Issue("participants", "В названии есть группа вне однозначного каталога архива.", l.Id);
             int? Bound(string key) => lookup[key].Status == "missing" ? null : lookup[key].CatalogId;
@@ -254,8 +261,8 @@ static partial class DgtuImport
             var teacherMapping = lookup[TeacherKey(l)].CatalogId;
             var roomMapping = lookup[RoomKey(l)].CatalogId;
             var resources = l.Participants.Select(p => $"g:{lookup[GroupKey(p)].CatalogId?.ToString() ?? GroupKey(p)}").ToList();
-            if (teacherMapping is not null || l.SourceTeacherId > 0) resources.Add($"t:{(teacherMapping is not null ? $"catalog:{teacherMapping}" : $"source:{l.SourceTeacherId}")}");
-            if (!string.IsNullOrWhiteSpace(l.Room)) resources.Add($"r:{roomMapping?.ToString() ?? l.Room}");
+            if (teacherMapping is not null || l.ExternalTeacherKey is not null || l.SourceTeacherId > 0) resources.Add($"t:{(teacherMapping is not null ? $"catalog:{teacherMapping}" : l.ExternalTeacherKey is not null ? TeacherKey(l) : $"source:{l.SourceTeacherId}")}");
+            if (!string.IsNullOrWhiteSpace(l.Room)) resources.Add($"r:{roomMapping?.ToString() ?? (l.ExternalRoomKey is not null ? RoomKey(l) : l.Room)}");
             foreach (var resource in resources.Distinct())
             {
                 var key = l.Date + ":" + resource;

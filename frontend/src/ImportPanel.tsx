@@ -4,7 +4,7 @@ import { api, errorMessage } from './api'
 import type { Data, Session } from './CatalogPanel'
 
 type Participant = { sourceGroupId: number | null; name: string; subgroup: number }
-type Lesson = { id: number; date: string; startsAt: string; endsAt: string; subjectLabel: string; subject: string; kind: string; teacher: string; room: string; weekTypeId: number; weekTypeName: string | null; lessonNumber: number; isReplacement: boolean; participants: Participant[]; sourceIndices: number[]; sourceRowIds: number[] }
+type Lesson = { id: number; date: string; startsAt: string; endsAt: string; subjectLabel: string; subject: string; kind: string; teacher: string; room: string; weekTypeId: number; weekTypeName: string | null; lessonNumber: number; isReplacement: boolean; participants: Participant[]; sourceIndices: number[]; sourceRowIds: number[]; source?: Record<string, unknown> }
 type Mapping = { key: string; kind: keyof Data; label: string; catalogId: number | null; status: string; candidates: number[] }
 type Candidate = { key: string; lessonIds: number[]; date: string; subject: string; groups: string[] }
 type Report = { sourceRows: number; lessons: number; groups: number; emptyGroups: number; subgroupRows: number; replacements: number; unmapped: number; ambiguous: number; conflictCount: number; conflictScanIncomplete: boolean; issuesTruncated: boolean; mappings: Mapping[]; streamCandidates: Candidate[]; issues: { code: string; message: string; lessonIds: number[] }[]; warnings: string[] }
@@ -12,7 +12,7 @@ type Summary = { id: string; name: string; state: string; version: number }
 type Block = { id: string; key: string; date: string; startsAt: string; endsAt: string; reason: string }
 type Slot = { startsAt: string; endsAt: string }
 type Calculation = { id: string; sourceVersion: number; placed: Lesson[]; unplaced: { id: number; reason: string }[]; notice: string }
-type View = Summary & { hash: string; metadata: { academicYear: string; dateRange: { from: string; to: string } }; groups: { id: number; name: string }[]; report: Report; availability: Block[]; workload: { notice: string; invalidTimes: number; teachers: { teacher: string; subject: string; kind: string; lessons: number; minutes: number }[]; groups: { group: string; subgroup: number; lessons: number; minutes: number }[] } }
+type View = Summary & { hash: string; metadata: { academicYear: string; sourceFormat?: string; referenceCounts?: Record<string, number>; dateRange: { from: string | null; to: string | null } }; groups: { id: number; name: string }[]; report: Report; availability: Block[]; workload: { notice: string; invalidTimes: number; teachers: { teacher: string; subject: string; kind: string; lessons: number; minutes: number }[]; groups: { group: string; subgroup: number; lessons: number; minutes: number }[] } }
 type Page = { version: number; total: number; lessons: Lesson[] }
 const kinds: Record<string, string> = { groups: 'Группы', teachers: 'Преподаватели', subjects: 'Дисциплины', rooms: 'Аудитории' }
 const statuses: Record<string, string> = { matched: 'Точное совпадение', manual: 'Выбрано вручную', unmapped: 'Не сопоставлено', ambiguous: 'Несколько совпадений', missing: 'Запись удалена' }
@@ -26,6 +26,7 @@ export default function ImportPanel({ session, data }: { session: Session; data:
   const [list, setList] = useState<Summary[]>([])
   const [view, setView] = useState<View | null>(null)
   const [file, setFile] = useState<File | null>(null)
+  const [folderFiles, setFolderFiles] = useState<File[]>([])
   const [name, setName] = useState('')
   const [page, setPage] = useState(1)
   const [group, setGroup] = useState('')
@@ -77,6 +78,15 @@ export default function ImportPanel({ session, data }: { session: Session; data:
     setGroup(''); setFrom(''); setTo(''); setPage(1); setMappingPage(1); setCandidatePage(1)
     void action(() => api<View>('/api/planning/imports/preview', { method: 'POST', headers: { 'Content-Type': 'application/zip' }, body: file }, session.token), 'Архив проверен. Просмотрите отчёт и подтвердите создание отдельного черновика.')
   }
+  function previewJson(event: FormEvent) {
+    event.preventDefault()
+    if (!folderFiles.length) return
+    if (folderFiles.length > 2000 || folderFiles.reduce((sum, f) => sum + f.size, 0) > 128 * 1024 * 1024) { setError('Папка должна содержать до 2000 файлов и занимать до 128 МиБ.'); return }
+    const body = new FormData()
+    for (const f of folderFiles) body.append('files', f, f.webkitRelativePath.split('/').slice(1).join('/') || f.name)
+    setGroup(''); setFrom(''); setTo(''); setPage(1); setMappingPage(1); setCandidatePage(1)
+    void action(() => api<View>('/api/planning/imports/json/preview', { method: 'POST', body }, session.token), 'JSON проверены. Просмотрите сопоставления и подтвердите отдельный черновик. Расписание не опубликовано.')
+  }
   const mappings = view?.report.mappings.filter(m => `${kinds[m.kind]} ${m.label} ${statuses[m.status]}`.toLocaleLowerCase('ru').includes(search.toLocaleLowerCase('ru'))) ?? []
   function saveLesson(event: FormEvent) {
     event.preventDefault()
@@ -99,20 +109,26 @@ export default function ImportPanel({ session, data }: { session: Session; data:
     catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
   }
   return <section aria-labelledby="import-title" className="import-panel">
-    <h3 id="import-title">Импорт архива ДГТУ</h3>
-    <p>ZIP → предварительный просмотр → отдельный черновик. Публикация и общий ручной черновик не меняются. Вместимость, численность и оборудование из архива неизвестны.</p>
+    <h3 id="import-title">Импорт данных расписания</h3>
+    <p>Выберите папку с JSON 0.1, проверьте сопоставления и создайте отдельный черновик. Публикация, справочники и общий ручной черновик не меняются. Неизвестные сведения не заполняются автоматически.</p>
     {error && <p role="alert" className="error">{error}</p>}
     <p role="status">{busy ? 'Обрабатываем архив или черновик…' : message}</p>
-    {canEdit && <form onSubmit={preview}>
+    {canEdit && <form onSubmit={previewJson}>
+      <label>Папка снимка JSON 0.1<input aria-label="Папка снимка JSON 0.1" type="file" multiple ref={input => { input?.setAttribute('webkitdirectory', '') }} disabled={busy} onChange={e => setFolderFiles(Array.from(e.target.files ?? []))} /></label>
+      <p>Выберите папку, внутри которой лежат manifest.json, справочники, lessons.json, sources.json, collection-report.json и raw. ZIP готовить не нужно. Выбрано файлов: {folderFiles.length}.</p>
+      <button type="submit" disabled={busy || !folderFiles.length}>Предварительный просмотр JSON</button>
+    </form>}
+    {canEdit && <details><summary>Импорт прежнего ZIP снимка ДГТУ</summary><form onSubmit={preview}>
       <label>Архив расписания ДГТУ (ZIP, до 128 МиБ)<input type="file" accept=".zip,application/zip" required disabled={busy} onChange={e => setFile(e.target.files?.[0] ?? null)} /></label>
       <button type="submit" disabled={busy || !file}>Предварительный просмотр архива</button>
-    </form>}
+    </form></details>}
     <label>Сохранённые импорты<select aria-label="Сохранённые импорты" value={view?.id ?? ''} disabled={busy} onChange={e => { if (e.target.value) open(e.target.value) }}>
       <option value="">Выберите импорт</option>{list.map(item => <option key={item.id} value={item.id}>{item.name} · {item.state === 'draft' ? 'Черновик' : 'Предпросмотр'}</option>)}
     </select></label>
     {view && <>
       <h4>{view.name} · {view.state === 'draft' ? 'Отдельный черновик' : 'Предварительный просмотр'}</h4>
-      <p>Учебный год {view.metadata.academicYear} · {view.metadata.dateRange.from}–{view.metadata.dateRange.to}</p>
+      <p>Учебный год {view.metadata.academicYear} · {view.metadata.dateRange.from ?? 'Дата не указана'}–{view.metadata.dateRange.to ?? 'Дата не указана'}</p>
+      {view.metadata.referenceCounts && <p>Исходные справочники: групп {view.metadata.referenceCounts.groups}, преподавателей {view.metadata.referenceCounts.teachers}, дисциплин {view.metadata.referenceCounts.subjects}, аудиторий {view.metadata.referenceCounts.rooms}. Полные исходные поля сохранены в наборе; справочники Catalog заполняются отдельно.</p>}
       <p>Исходных строк: {view.report.sourceRows}; занятий: {view.report.lessons}; групп: {view.report.groups}; пустых групп: {view.report.emptyGroups}; строк с подгруппами: {view.report.subgroupRows}; замен: {view.report.replacements}.</p>
       <p>Не сопоставлено: {view.report.unmapped}; неоднозначных сопоставлений: {view.report.ambiguous}; пересечений: {view.report.conflictCount}; кандидатов на общие пары: {view.report.streamCandidates.length}.</p>
       {view.report.conflictScanIncomplete && <p role="alert" className="error">Проверка пересечений ограничена после 1 000 000 сравнений. Число найденных пересечений и их счётчики неполные; требуется проверка этого чрезмерно плотного набора.</p>}
@@ -198,7 +214,7 @@ export default function ImportPanel({ session, data }: { session: Session; data:
         <h4>№{l.id}: {l.subject} · {l.kind}</h4>
         <p>{l.date} · {l.startsAt}–{l.endsAt} · пара {l.lessonNumber} · {l.weekTypeName ?? `Неизвестный тип недели №${l.weekTypeId}`}{l.isReplacement ? ' · Замена' : ''}</p>
         <p>{l.participants.map(p => `${p.name}${p.subgroup ? ` п/г ${p.subgroup}` : ''}`).join(', ')} · {l.teacher || 'Преподаватель не указан'} · {l.room || 'Аудитория не указана'}</p>
-        <details><summary>Сведения источника занятия №{l.id}</summary><p>{l.subjectLabel}</p><p>Исходные коды: {l.sourceRowIds.join(', ')}; индексы normalized-schedule: {l.sourceIndices.join(', ')}. Полные исходные поля доступны в сохранённом ZIP.</p></details>
+        <details><summary>Сведения источника занятия №{l.id}</summary><p>{l.subjectLabel}</p><p>Индексы исходных записей: {l.sourceIndices.join(', ')}. Полные исходные файлы доступны в сохранённом наборе.</p>{l.source ? <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{JSON.stringify(l.source, null, 2)}</pre> : <p>Исходные коды: {l.sourceRowIds.join(', ')}.</p>}</details>
         {canEdit && view.state === 'draft' && <button disabled={busy} onClick={() => setEditing(l)}>Изменить импортированное занятие №{l.id}</button>}
       </li>)}</ul>
       <button disabled={page === 1 || loadingRows || busy} onClick={() => { setRows(null); setPage(p => p - 1) }}>Предыдущие занятия импорта</button><span> Страница {page} </span><button disabled={!rows || page * 100 >= rows.total || loadingRows || busy} onClick={() => { setRows(null); setPage(p => p + 1) }}>Следующие занятия импорта</button>

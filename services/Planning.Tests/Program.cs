@@ -92,6 +92,17 @@ if (args.Length == 2 && args[0] == "--fixture")
     SourceRow[] fixture = [Row(101, 1, [1]), Row(102, 2, [2]), Row(101, 3, [3], 1) with { Date = "2026-10-06", IsReplacement = true }];
     File.WriteAllBytes(args[1], Archive(fixture));
     File.WriteAllBytes(args[1] + ".browser.zip", Archive(fixture, additionalPath: "browser.txt"));
+    Directory.CreateDirectory(args[1] + ".json-folder");
+    foreach (var (path, bytes) in JsonImportChecks.Fixture())
+    {
+        var target = Path.Combine(args[1] + ".json-folder", path);
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!); File.WriteAllBytes(target, bytes);
+    }
+    foreach (var (path, bytes) in JsonImportChecks.Fixture("test-json-browser"))
+    {
+        var target = Path.Combine(args[1] + ".json-browser-folder", path);
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!); File.WriteAllBytes(target, bytes);
+    }
 }
 if (args.Length == 2 && args[0] == "--archive")
 {
@@ -101,3 +112,13 @@ if (args.Length == 2 && args[0] == "--archive")
     Console.WriteLine(JsonSerializer.Serialize(new { report.SourceRows, report.Lessons, report.Groups, report.EmptyGroups, report.SubgroupRows, report.Replacements, report.ConflictCount, candidates = report.StreamCandidates.Length, report.IssuesTruncated }, DgtuImport.Json));
 }
 Console.WriteLine("Проверки импорта, потоков, подгрупп, сопоставлений и повреждений ZIP прошли.");
+JsonImportChecks.Run();
+if (args.Length == 2 && args[0] == "--json-folder")
+{
+    var folder = Path.GetFullPath(args[1]);
+    var files = Directory.GetFiles(folder, "*", SearchOption.AllDirectories).ToDictionary(x => Path.GetRelativePath(folder, x).Replace('\\', '/'), File.ReadAllBytes);
+    var document = JsonDatasetImport.Parse(files);
+    var report = DgtuImport.Report(document, emptyCatalog);
+    Check(report.SourceRows == 29684 && report.Groups == 319 && report.SubgroupRows == 3174 && !report.ConflictScanIncomplete, "Реальный JSON снимок обработан с потерями.");
+    Console.WriteLine(JsonSerializer.Serialize(new { report.SourceRows, report.Groups, report.SubgroupRows, report.EmptyGroups, report.ConflictCount }, DgtuImport.Json));
+}
