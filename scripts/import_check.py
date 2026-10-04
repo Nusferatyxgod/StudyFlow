@@ -12,10 +12,10 @@ import urllib.parse
 import urllib.request
 import zipfile
 
-BASE = 'http://localhost:8080'
+BASE = os.environ.get('STUDYFLOW_URL', 'http://localhost:8080')
 
-def request(method, path, data=None, token=None, expected=200, binary=False):
-    headers = {'Content-Type': 'application/zip' if binary else 'application/json'}
+def request(method, path, data=None, token=None, expected=200, binary=False, content_type=None):
+    headers = {'Content-Type': content_type or ('application/zip' if binary else 'application/json')}
     if token:
         headers['Authorization'] = 'Bearer ' + token
     body = data if binary else None if data is None else json.dumps(data).encode()
@@ -32,27 +32,45 @@ def login(name):
     return request('POST', '/api/auth/login', {'login': name, 'password': os.environ[name.upper() + '_PASSWORD']})['token']
 
 dispatcher, student = login('dispatcher'), login('student')
-archive = Path('/tmp/studyflow-import-test.zip').read_bytes()
+folder = Path(os.environ.get('DRAFT_IMPORT_FOLDER', '/tmp/studyflow-import-test.zip.json-draft-api'))
+files = {p.relative_to(folder).as_posix():p.read_bytes() for p in folder.rglob('*') if p.is_file()}
+import uuid
+dataset_id='draft-api-'+str(uuid.uuid4())
+for name in files:
+    if not name.startswith('raw/'):
+        value=json.loads(files[name]);value['datasetId']=dataset_id
+        files[name]=json.dumps(value).encode()
+manifest=json.loads(files['manifest.json'])
+manifest['datasetId']=dataset_id
+for entry in manifest['files']:entry['sha256']=hashlib.sha256(files[entry['path']]).hexdigest()
+files['manifest.json']=json.dumps(manifest).encode()
+
+def preview_files(files, token, expected=200):
+    boundary='StudyFlowDraftJson'
+    body=bytearray()
+    for name,data in sorted(files.items()):
+        body.extend(f'--{boundary}\r\nContent-Disposition: form-data; name="files"; filename="{name}"\r\n\r\n'.encode());body.extend(data);body.extend(b'\r\n')
+    body.extend(f'--{boundary}--\r\n'.encode())
+    result=request('POST','/api/planning/imports/json/preview',bytes(body),token,expected,binary=True,content_type='multipart/form-data; boundary='+boundary)
+    return json.loads(result) if result else None
 request('GET', '/api/planning/imports', expected=401)
-request('POST', '/api/planning/imports/preview', archive, student, 403, binary=True)
-request('POST', '/api/planning/imports/preview', b'not a zip', dispatcher, 400, binary=True)
-damaged = io.BytesIO()
-with zipfile.ZipFile(io.BytesIO(archive)) as original, zipfile.ZipFile(damaged, 'w') as output:
-    for name in original.namelist():
-        output.writestr(name, b'{}' if name == 'sources.json' else original.read(name))
-request('POST', '/api/planning/imports/preview', damaged.getvalue(), dispatcher, 400, binary=True)
+request('POST', '/api/planning/imports/preview', b'old zip', dispatcher, 410, binary=True)
+preview_files(files, student, 403)
+bad=files.copy();bad['raw/test.json']=b'{}';preview_files(bad,dispatcher,400)
 manual_before = request('GET', '/api/planning/lessons', token=dispatcher)
 public_before = request('GET', '/api/public/version')
 catalog_before = request('GET', '/api/catalog/snapshot', token=dispatcher)
-preview = request('POST', '/api/planning/imports/preview', archive, dispatcher, binary=True)
-preview = json.loads(preview)
+preview = preview_files(files,dispatcher)
 assert preview['state'] == 'preview' and preview['report']['sourceRows'] == 3
 assert preview['report']['subgroupRows'] == 1 and preview['report']['replacements'] == 1
 assert len(preview['report']['streamCandidates']) == 1
 root = '/api/planning/imports/' + preview['id']
-repeat = json.loads(request('POST', '/api/planning/imports/preview', archive, dispatcher, binary=True))
+repeat = preview_files(files,dispatcher)
 assert repeat['id'] == preview['id'], 'Повтор загрузки создал второй импорт'
-assert hashlib.sha256(request('GET', root + '/archive', token=student, binary=True)).hexdigest().upper() == preview['hash']
+archive = request('GET', root + '/archive', token=student, binary=True)
+assert hashlib.sha256(archive).hexdigest().upper() == preview['hash']
+with zipfile.ZipFile(io.BytesIO(archive)) as z:
+    for name,data in files.items():assert z.read(name)==data
 request('POST', root + '/confirm', {'version': preview['version'], 'name': 'Недопустимо', 'streamKeys': []}, student, 403)
 confirmed = request('POST', root + '/confirm', {'version': preview['version'], 'name': 'Проверка импорта', 'streamKeys': [preview['report']['streamCandidates'][0]['key']]}, dispatcher)
 assert confirmed['state'] == 'draft' and confirmed['report']['lessons'] == 2
@@ -89,7 +107,7 @@ original_mapping = next(x for x in confirmed['report']['mappings'] if x['key'] =
 current = request('PUT', root + '/mapping', {'version': current['version'], 'key': mapping['key'], 'catalogId': original_mapping['catalogId']}, dispatcher)
 room = catalog_before['rooms'][0]
 request('PUT', '/api/catalog/rooms/' + str(room['id']), {'name': room['name'], 'capacity': 60, 'roomType': room['roomType'], 'equipmentIds': room['equipmentIds']}, dispatcher)
-teacher_key = next(x['key'] for x in current['report']['mappings'] if x['kind'] == 'teachers')
+teacher_key = next(x['key'] for x in current['report']['mappings'] if x['kind'] == 'teachers' and x['label'] == lesson['teacher'])
 import uuid
 block = {'id': str(uuid.uuid4()), 'key': teacher_key, 'date': '2026-10-05', 'startsAt': '11:00', 'endsAt': '12:30', 'reason': 'Проверка недоступности'}
 current = request('PUT', root + '/availability', {'version': current['version'], 'blocks': [block]}, dispatcher)
@@ -130,4 +148,4 @@ else:
     raise AssertionError('Planning не восстановился')
 assert restored['version'] == current['version'] and restored['state'] == 'draft'
 assert request('GET', root + '/archive', token=dispatcher, binary=True) == archive
-print('Импорт: права, ZIP/SHA-256, потоки, подгруппы, фильтры, сопоставления, конкурентные правки, изоляция и перезапуск — успешно.')
+print('Импорт: права, JSON/SHA-256, потоки, подгруппы, фильтры, сопоставления, конкурентные правки, изоляция и перезапуск — успешно.')

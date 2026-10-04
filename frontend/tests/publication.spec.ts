@@ -39,7 +39,8 @@ test('Публикация снимка: просмотр, подтвержде�
   const popupPromise = page.waitForEvent('popup')
   await page.getByRole('link', { name: 'Открыть опубликованное расписание в новом окне' }).click()
   const publicPage = await popupPromise
-  await publicPage.getByLabel('Группа', { exact: true }).selectOption('Импорт-группа-1')
+  await publicPage.getByLabel('Группа', { exact: true }).fill('Импорт-группа-1')
+  await publicPage.getByRole('button', { name: 'Выбрать Импорт-группа-1', exact: true }).click()
   await expect(publicPage.getByRole('note')).toContainText('Опубликован снимок источника')
   await expect(publicPage.getByText('05.10.2026 · 13:00–14:30', { exact: true })).toBeVisible()
   await expect(publicPage.getByText('Вид занятия: Лек', { exact: true })).toHaveCount(2)

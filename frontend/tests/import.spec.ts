@@ -1,14 +1,14 @@
 import { expect, test } from '@playwright/test'
-test('Импорт ZIP: просмотр, отдельный черновик, подгруппы и общие пары', async ({ page }) => {
+test('Импорт JSON: просмотр, отдельный черновик, подгруппы и общие пары', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('button', { name: 'Справочники и вход' }).click()
   await page.getByLabel('Логин', { exact: true }).fill('dispatcher')
   await page.getByLabel('Пароль', { exact: true }).fill(process.env.DISPATCHER_PASSWORD!)
   await page.getByRole('button', { name: 'Войти', exact: true }).click()
   await page.getByRole('button', { name: 'Планирование', exact: true }).click()
-  await page.getByText('Импорт прежнего ZIP снимка ДГТУ', { exact: true }).click()
-  await page.getByLabel('Архив расписания ДГТУ (ZIP, до 128 МиБ)').setInputFiles(process.env.IMPORT_FIXTURE ?? '/tmp/studyflow-import-test.zip.browser.zip')
-  await page.getByRole('button', { name: 'Предварительный просмотр архива', exact: true }).click()
+  await expect(page.getByLabel('Архив расписания ДГТУ (ZIP, до 128 МиБ)')).toHaveCount(0)
+  await page.getByLabel('Папка снимка JSON 0.1', { exact: true }).setInputFiles(process.env.DRAFT_IMPORT_FOLDER ?? '/tmp/studyflow-import-test.zip.json-draft-browser')
+  await page.getByRole('button', { name: 'Предварительный просмотр JSON', exact: true }).click()
   await expect(page.getByText('Исходных строк: 3;', { exact: false })).toBeVisible()
   await expect(page.getByText('Неизвестный тип недели №3', { exact: false }).first()).toBeVisible()
   await page.getByText('Общие пары: требуется подтверждение (1)', { exact: true }).click()

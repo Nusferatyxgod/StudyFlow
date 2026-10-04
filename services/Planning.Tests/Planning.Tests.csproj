@@ -6,6 +6,7 @@
     <Compile Include="../Planning/ImportPublicationModel.cs" Link="ImportPublicationModel.cs" />
     <Compile Include="../Planning/CatalogClient.cs" Link="CatalogClient.cs" />
     <Compile Include="../Catalog/CatalogStore.cs" Link="CatalogStore.cs" />
+    <Compile Include="../Catalog/Characteristics.cs" Link="Characteristics.cs" />
     <Compile Include="../Catalog/CatalogImportModel.cs" Link="CatalogImportModel.cs" />
     <Compile Include="../Planning/DraftScheduler.cs" Link="DraftScheduler.cs" />
     <ProjectReference Include="../Shared/Shared.csproj" />

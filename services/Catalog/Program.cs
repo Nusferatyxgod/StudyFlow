@@ -29,6 +29,7 @@ catalog.MapPost("/imports/preview",(CatalogImportStore store,HttpContext http,Ca
 catalog.MapPost("/imports/{id:guid}/confirm",(Guid id,CatalogImportStore store,CancellationToken ct)=>store.Confirm(id,ct));
 catalog.MapPost("/imports/{id:guid}/source",(Guid id,CatalogImportStore store,CancellationToken ct)=>store.Archive(id,ct));
 catalog.MapGet("/snapshot",async (CatalogStore store,CancellationToken ct)=>Results.Ok(await store.SnapshotAsync(ct)));
+CharacteristicRoutes.Map(catalog);
 catalog.MapGet("/{kind}", async Task<IResult> (string kind, CatalogStore store, CancellationToken ct) =>
     CatalogStore.Known(kind) ? Results.Ok(await store.ListAsync(kind,ct)) : Results.NotFound());
 catalog.MapPost("/{kind}", async Task<IResult> (string kind, CatalogInput input, CatalogStore store, CancellationToken ct) =>

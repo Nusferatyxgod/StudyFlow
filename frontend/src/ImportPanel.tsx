@@ -29,7 +29,6 @@ function download(blob: Blob, filename: string) {
 export default function ImportPanel({ session, data, onCatalogApplied }: { session: Session; data: Data; onCatalogApplied: () => void }) {
   const [list, setList] = useState<Summary[]>([])
   const [view, setView] = useState<View | null>(null)
-  const [file, setFile] = useState<File | null>(null)
   const [folderFiles, setFolderFiles] = useState<File[]>([])
   const [name, setName] = useState('')
   const [page, setPage] = useState(1)
@@ -76,13 +75,6 @@ export default function ImportPanel({ session, data, onCatalogApplied }: { sessi
   function open(id: string) {
     setGroup(''); setFrom(''); setTo(''); setPage(1); setMappingPage(1); setCandidatePage(1)
     void action(() => api<View>(`/api/planning/imports/${id}`, {}, session.token), 'Отчёт пересчитан по текущим справочникам.')
-  }
-  function preview(event: FormEvent) {
-    event.preventDefault()
-    if (!file) return
-    if (file.size > 128 * 1024 * 1024) { setError('ZIP должен быть не больше 128 МиБ.'); return }
-    setGroup(''); setFrom(''); setTo(''); setPage(1); setMappingPage(1); setCandidatePage(1)
-    void action(() => api<View>('/api/planning/imports/preview', { method: 'POST', headers: { 'Content-Type': 'application/zip' }, body: file }, session.token), 'Архив проверен. Просмотрите отчёт и подтвердите создание отдельного черновика.')
   }
   function previewJson(event: FormEvent) {
     event.preventDefault()
@@ -136,13 +128,9 @@ export default function ImportPanel({ session, data, onCatalogApplied }: { sessi
     <p role="status">{busy ? 'Обрабатываем архив или черновик…' : message}</p>
     {canEdit && <form onSubmit={previewJson}>
       <label>Папка снимка JSON 0.1<input aria-label="Папка снимка JSON 0.1" type="file" multiple ref={input => { input?.setAttribute('webkitdirectory', '') }} disabled={busy} onChange={e => setFolderFiles(Array.from(e.target.files ?? []))} /></label>
-      <p>Выберите папку, внутри которой лежат manifest.json, справочники, lessons.json, sources.json, collection-report.json и raw. ZIP готовить не нужно. Выбрано файлов: {folderFiles.length}.</p>
+      <p>Выберите папку, внутри которой лежат manifest.json, справочники, lessons.json, sources.json, collection-report.json и raw. Выбрано файлов: {folderFiles.length}.</p>
       <button type="submit" disabled={busy || !folderFiles.length}>Предварительный просмотр JSON</button>
     </form>}
-    {canEdit && <details><summary>Импорт прежнего ZIP снимка ДГТУ</summary><form onSubmit={preview}>
-      <label>Архив расписания ДГТУ (ZIP, до 128 МиБ)<input type="file" accept=".zip,application/zip" required disabled={busy} onChange={e => setFile(e.target.files?.[0] ?? null)} /></label>
-      <button type="submit" disabled={busy || !file}>Предварительный просмотр архива</button>
-    </form></details>}
     <label>Сохранённые импорты<select aria-label="Сохранённые импорты" value={view?.id ?? ''} disabled={busy} onChange={e => { if (e.target.value) open(e.target.value) }}>
       <option value="">Выберите импорт</option>{list.map(item => <option key={item.id} value={item.id}>{item.name} · {item.state === 'draft' ? 'Черновик' : 'Предпросмотр'}</option>)}
     </select></label>
@@ -157,7 +145,7 @@ export default function ImportPanel({ session, data, onCatalogApplied }: { sessi
       <div className="actions">
         <button disabled={busy} onClick={() => open(view.id)}>Обновить отчёт импорта</button>
         <button disabled={busy} onClick={() => download(new Blob([JSON.stringify(view, null, 2)], { type: 'application/json' }), `StudyFlow-report-${view.id}.json`)}>Скачать отчёт сопоставления</button>
-        <button disabled={busy} onClick={() => void archive()}>Скачать исходный ZIP</button>
+        <button disabled={busy} onClick={() => void archive()}>Скачать исходные файлы</button>
       </div>
       {canEdit && view.state === 'preview' && <form onSubmit={e => { e.preventDefault(); void action(() => api<View>(`/api/planning/imports/${view.id}/confirm`, { method: 'POST', body: JSON.stringify({ version: view.version, name, streamKeys: selected }) }, session.token), 'Создан отдельный черновик. Расписание не опубликовано.') }}>
         <label>Название импортированного черновика<input value={name} maxLength={150} required disabled={busy} onChange={e => setName(e.target.value)} /></label>

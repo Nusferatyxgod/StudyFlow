@@ -62,18 +62,13 @@ function App() {
       <button onClick={() => { setError(''); setLoading(true); setRetry(x => x + 1) }}>Обновить расписание</button>
       <div className="schedule-filters">
       <label>Смотреть по<select aria-label="Смотреть по" value={kind} onChange={e => { const next = e.target.value as typeof kind; if (next !== kind) changeFilter(() => { setKind(next); setSelected([]); setGroups([]); setResourceSearch('') }) }}><option value="groups">Группам</option><option value="teachers">Преподавателям</option><option value="rooms">Аудиториям</option></select></label>
-      <label htmlFor="group">{label}
-      <select id="group" aria-label={label} value={selected.length > 1 ? '__multiple' : selected[0] ?? ''} onChange={event => changeFilter(() => setSelected(event.target.value ? [event.target.value] : []))}>
-        <option value="">{kind === 'groups' ? 'Все группы' : kind === 'teachers' ? 'Все преподаватели' : 'Все аудитории'}</option>
-        {selected.length > 1 && <option value="__multiple">Выбрано: {selected.length}</option>}
-        {groups.map(name => <option key={name}>{name}</option>)}
-      </select>
-      </label>
-      <details className="resource-picker"><summary>Выбрать несколько · {selected.length ? selected.length : 'все'}</summary>
-        <label>Найти в списке<input value={resourceSearch} onChange={e => setResourceSearch(e.target.value)} /></label>
-        <label className="check"><input type="checkbox" checked={!selected.length} onChange={() => changeFilter(() => setSelected([]))} />Все</label>
-        <div className="resource-options">{groups.filter(n => n.toLocaleLowerCase('ru').includes(resourceSearch.toLocaleLowerCase('ru'))).map(name => <label className="check" key={name}><input type="checkbox" checked={selected.includes(name)} onChange={() => changeFilter(() => setSelected(current => current.includes(name) ? current.filter(n => n !== name) : [...current, name]))} />{name}</label>)}</div>
-      </details>
+      <div className="resource-picker">
+        <label>{label}<input type="search" aria-label={label} placeholder={`Введите ${kind === 'groups' ? 'название группы' : kind === 'teachers' ? 'ФИО преподавателя' : 'название аудитории'}`} value={resourceSearch} onChange={e => setResourceSearch(e.target.value)} /></label>
+        {resourceSearch.trim() && <ul className="resource-suggestions" aria-label="Подсказки поиска">{groups.filter(n => !selected.includes(n) && n.toLocaleLowerCase('ru').includes(resourceSearch.trim().toLocaleLowerCase('ru'))).slice(0, 10).map(name => <li key={name}><button onClick={() => changeFilter(() => { setSelected(current => [...current, name]); setResourceSearch('') })}>Выбрать {name}</button></li>)}</ul>}
+        {resourceSearch.trim() && !groups.some(n => !selected.includes(n) && n.toLocaleLowerCase('ru').includes(resourceSearch.trim().toLocaleLowerCase('ru'))) && <p role="status">Совпадений нет.</p>}
+        <div className="selected-resources">{selected.map(name => <button key={name} aria-label={`Убрать ${name}`} onClick={() => changeFilter(() => setSelected(current => current.filter(n => n !== name)))}>{name} ×</button>)}</div>
+        {selected.length ? <button onClick={() => changeFilter(() => { setSelected([]); setResourceSearch('') })}>Показать все</button> : <small>Показаны все. Начните вводить название для выбора.</small>}
+      </div>
       <label className="schedule-query">Поиск в расписании<input type="search" placeholder="Группа, преподаватель, аудитория или предмет" value={query} onChange={e => changeFilter(() => setQuery(e.target.value))} /></label>
       <details><summary>Период</summary><div className="toolbar"><label>С даты<input type="date" value={from} onChange={e => changeFilter(() => setFrom(e.target.value))} /></label><label>По дату<input type="date" value={to} min={from || undefined} onChange={e => changeFilter(() => setTo(e.target.value))} /></label></div></details>
       </div>

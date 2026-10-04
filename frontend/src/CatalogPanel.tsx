@@ -4,7 +4,7 @@ import { api, ApiError, errorMessage } from './api'
 import PlanningPanel from './PlanningPanel'
 
 type Kind = 'rooms' | 'groups' | 'teachers' | 'subjects' | 'equipment'
-type Entry = { id: number; name: string; capacity: number | null; roomType: string | null; studentCount: number | null; code: string | null; equipmentIds: number[]; subjectIds: number[]; equipmentKnown: boolean }
+type Entry = { id: number; name: string; capacity: number | null; roomType: string | null; studentCount: number | null; code: string | null; equipmentIds: number[]; subjectIds: number[]; equipmentKnown: boolean; characteristics?: { status: string; reason: string; fields: string[]; computerCount: number | null; profile: string | null; requirements: { kind: string; equipment: string[]; software: string | null }[] | null } | null }
 export type Data = Record<Kind, Entry[]>
 type User = { id: number; login: string; displayName: string; role: string; expiresAt: string }
 export type Session = { token: string; user: User }
@@ -127,6 +127,7 @@ export default function CatalogPanel() {
         {kind === 'groups' && <p>Студентов: {entry.studentCount ?? 'неизвестно'}</p>}
         {kind === 'subjects' && <p>Код: {entry.code ?? 'неизвестен'}</p>}
         {kind === 'teachers' && <p>Дисциплины: {entry.subjectIds.map(id => data.subjects.find(x => x.id === id)?.name ?? `№${id}`).join(', ') || 'Не указаны'}</p>}
+        {entry.characteristics && <details><summary>{entry.characteristics.status === 'test' ? 'Тестовые характеристики' : entry.characteristics.status === 'observed' ? 'Сведения из расписания' : 'Подтверждённые характеристики'}</summary><p>{entry.characteristics.reason}</p><p>Поля: {entry.characteristics.fields.join(', ')}</p>{entry.characteristics.profile && <p>Профиль: {entry.characteristics.profile}</p>}{entry.characteristics.computerCount != null && <p>ПК: {entry.characteristics.computerCount}</p>}{entry.characteristics.requirements?.map(r => <p key={r.kind}>{({ lecture: 'Лекция', practice: 'Практика', laboratory: 'Лабораторная' } as Record<string, string>)[r.kind]}: {r.equipment.join(', ') || 'Без специального оборудования'}{r.software ? ` · ${r.software}` : ''}</p>)}</details>}
         {canEdit && <div className="actions"><button onClick={() => edit(entry)} disabled={busy}>Изменить <span className="sr-only">{entry.name}</span></button><button onClick={() => { setDeleting(entry); setError('') }} disabled={busy}>Удалить <span className="sr-only">{entry.name}</span></button></div>}
       </li>)}</ul>}
       {!loading && !data[kind].length && <p>В этом справочнике пока нет записей.</p>}

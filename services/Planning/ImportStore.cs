@@ -12,25 +12,6 @@ sealed class ImportStore(NpgsqlDataSource source, CatalogClient catalog)
 {
     private record Saved(Guid Id, string Name, string State, int Version, string Hash, DateTime CreatedAt, ImportDocument Document);
     private static readonly JsonSerializerOptions Json = DgtuImport.Json;
-    public async Task<IResult> Preview(HttpContext http, CancellationToken ct)
-    {
-        if (http.Request.ContentType != "application/zip" && http.Request.ContentType != "application/octet-stream")
-            return Results.BadRequest(new { message = "Загрузите ZIP как application/zip." });
-        if (http.Request.ContentLength is > DgtuImport.MaxArchiveBytes)
-            return Results.Json(new { message = "ZIP должен быть не больше 128 МиБ." }, statusCode: 413);
-        using var buffer = new MemoryStream();
-        var chunk = new byte[64 * 1024];
-        int count;
-        while ((count = await http.Request.Body.ReadAsync(chunk, ct)) > 0)
-        {
-            if (buffer.Length + count > DgtuImport.MaxArchiveBytes)
-                return Results.Json(new { message = "ZIP должен быть не больше 128 МиБ." }, statusCode: 413);
-            await buffer.WriteAsync(chunk.AsMemory(0, count), ct);
-        }
-        var bytes = buffer.ToArray();
-        var document = DgtuImport.Parse(bytes, ct);
-        return await SavePreview(bytes, document, http, ct);
-    }
     public async Task<IResult> JsonPreview(HttpContext http, CancellationToken ct)
     {
         if (!http.Request.HasFormContentType) return Results.BadRequest(new { message = "Выберите папку с JSON и исходными ответами." });

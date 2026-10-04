@@ -4,7 +4,7 @@ using System.Text.Json.Nodes;
 
 static class JsonImportChecks
 {
-    public static Dictionary<string, byte[]> Fixture(string datasetId = "test-json")
+    public static Dictionary<string, byte[]> Fixture(string datasetId = "test-json", bool replacement = false)
     {
         var files = new Dictionary<string, byte[]> { ["raw/test.json"] = "{\"data\":[{}, {}, {}]}"u8.ToArray() };
         JsonNode Node(string json) => JsonNode.Parse(json)!;
@@ -27,6 +27,7 @@ static class JsonImportChecks
         lessons.Add(second);
         var third = lessons[0]!.DeepClone(); third["id"] = "lesson:three"; third["date"] = "2026-10-06";
         third["participants"]![0]!["subgroupId"] = "subgroup:one"; third["participants"]![0]!["subgroupFromLabel"] = "1"; third["participants"]![0]!["effectiveSubgroupNumber"] = "1";
+        if (replacement) third["replacement"]!["status"] = "replaced";
         lessons.Add(third); Add("lessons", lessons);
         files["collection-report.json"] = "{\"schemaVersion\":\"0.1\",\"datasetId\":\"test-json\",\"completeForRequestedScope\":true,\"issues\":[]}"u8.ToArray();
         if (datasetId != "test-json") foreach (var key in files.Keys.Where(x => !x.StartsWith("raw/")).ToArray())

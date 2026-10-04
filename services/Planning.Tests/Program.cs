@@ -93,6 +93,11 @@ if (args.Length == 2 && args[0] == "--fixture")
     SourceRow[] fixture = [Row(101, 1, [1]), Row(102, 2, [2]), Row(101, 3, [3], 1) with { Date = "2026-10-06", IsReplacement = true }];
     File.WriteAllBytes(args[1], Archive(fixture));
     File.WriteAllBytes(args[1] + ".browser.zip", Archive(fixture, additionalPath: "browser.txt"));
+    foreach(var suffix in new[] { ".json-draft-api", ".json-draft-browser" })
+    foreach(var (path,bytes) in JsonImportChecks.Fixture("test"+suffix, replacement:true))
+    {
+        var target=Path.Combine(args[1]+suffix,path);Directory.CreateDirectory(Path.GetDirectoryName(target)!);File.WriteAllBytes(target,bytes);
+    }
     Directory.CreateDirectory(args[1] + ".json-folder");
     foreach (var (path, bytes) in JsonImportChecks.Fixture())
     {

@@ -36,3 +36,7 @@ legend { font-weight: bold; }
 .resource-options { max-height: 240px; overflow-y: auto; margin-block: .5rem; }
 .resource-options .check { display: flex; align-items: center; gap: .5rem; }
 .source-notice { color: #65511b; background: #fff9e8; border-left: 3px solid #d1ad4c; padding: .65rem .8rem; font-size: .9em; }
+
+.resource-suggestions { list-style: none; padding: 0; max-height: 240px; overflow-y: auto; }
+.resource-suggestions button { width: 100%; text-align: left; margin-block: .2rem; }
+.selected-resources { display: flex; flex-wrap: wrap; gap: .4rem; margin-block: .5rem; }

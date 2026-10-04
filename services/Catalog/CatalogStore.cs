@@ -1,7 +1,7 @@
 using Npgsql;
 using NpgsqlTypes;
 record CatalogInput(string? Name,int? Capacity=null,string? RoomType=null,int? StudentCount=null,string? Code=null,int[]? EquipmentIds=null,int[]? SubjectIds=null,bool EquipmentKnown=true);
-record CatalogEntry(int Id,string Name,int? Capacity,string? RoomType,int? StudentCount,string? Code,int[] EquipmentIds,int[] SubjectIds,bool EquipmentKnown=true,string[]? SourceIds=null);
+record CatalogEntry(int Id,string Name,int? Capacity,string? RoomType,int? StudentCount,string? Code,int[] EquipmentIds,int[] SubjectIds,bool EquipmentKnown=true,string[]? SourceIds=null,Characteristics? Characteristics=null);
 sealed class CatalogStore(NpgsqlDataSource source)
 {
     private static readonly Dictionary<string,string> Tables=new() { ["rooms"]="rooms",["groups"]="student_groups",["teachers"]="teachers",["subjects"]="subjects",["equipment"]="equipment" };
@@ -63,9 +63,9 @@ sealed class CatalogStore(NpgsqlDataSource source)
         var equipment=kind=="rooms" ? "ARRAY(SELECT equipment_id FROM room_equipment WHERE room_id=e.id ORDER BY equipment_id)" : "ARRAY[]::integer[]";
         var subjects=kind=="teachers" ? "ARRAY(SELECT subject_id FROM teacher_subjects WHERE teacher_id=e.id ORDER BY subject_id)" : "ARRAY[]::integer[]";
         var known=kind=="rooms" ? "e.equipment_known" : "true";
-        return $"SELECT e.id,e.name,{capacity},{roomType},{count},{code},{equipment},{subjects},{known} FROM {Tables[kind]} e";
+        return $"SELECT e.id,e.name,{capacity},{roomType},{count},{code},{equipment},{subjects},{known},(SELECT payload::text FROM catalog_characteristics WHERE kind='{kind}' AND catalog_id=e.id) FROM {Tables[kind]} e";
     }
-    internal static CatalogEntry Read(NpgsqlDataReader r)=>new(r.GetInt32(0),r.GetString(1),r.IsDBNull(2)?null:r.GetInt32(2),r.IsDBNull(3)?null:r.GetString(3),r.IsDBNull(4)?null:r.GetInt32(4),r.IsDBNull(5)?null:r.GetString(5),r.GetFieldValue<int[]>(6),r.GetFieldValue<int[]>(7),r.GetBoolean(8));
+    internal static CatalogEntry Read(NpgsqlDataReader r)=>new(r.GetInt32(0),r.GetString(1),r.IsDBNull(2)?null:r.GetInt32(2),r.IsDBNull(3)?null:r.GetString(3),r.IsDBNull(4)?null:r.GetInt32(4),r.IsDBNull(5)?null:r.GetString(5),r.GetFieldValue<int[]>(6),r.GetFieldValue<int[]>(7),r.GetBoolean(8),Characteristics:r.IsDBNull(9)?null:System.Text.Json.JsonSerializer.Deserialize<Characteristics>(r.GetString(9),CatalogImportModel.Json));
     internal static async Task Lock(NpgsqlConnection connection,NpgsqlTransaction tx,CancellationToken ct)
     { await using var command=new NpgsqlCommand("SELECT pg_advisory_xact_lock(402003)",connection,tx);await command.ExecuteNonQueryAsync(ct); }
     public async Task<CatalogEntry?> SaveAsync(string kind,int? id,CatalogInput input,CancellationToken ct)
@@ -111,6 +111,9 @@ sealed class CatalogStore(NpgsqlDataSource source)
         await using var connection=await source.OpenConnectionAsync(ct);
         await using var tx=await connection.BeginTransactionAsync(ct);await Lock(connection,tx,ct);
         await using var cmd=new NpgsqlCommand($"DELETE FROM {Tables[kind]} WHERE id=$1",connection,tx);
-        cmd.Parameters.AddWithValue(id);var result=await cmd.ExecuteNonQueryAsync(ct)>0;await tx.CommitAsync(ct);return result;
+        cmd.Parameters.AddWithValue(id);var result=await cmd.ExecuteNonQueryAsync(ct)>0;
+        await using var clear=new NpgsqlCommand("DELETE FROM catalog_characteristics WHERE kind=$1 AND catalog_id=$2",connection,tx);
+        clear.Parameters.AddWithValue(kind);clear.Parameters.AddWithValue(id);await clear.ExecuteNonQueryAsync(ct);
+        await tx.CommitAsync(ct);return result;
     }
 }
