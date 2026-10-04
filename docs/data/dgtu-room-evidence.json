@@ -1,0 +1,36 @@
+{
+  "checkedOn": "2026-10-04",
+  "city": "Ростов-на-Дону",
+  "address": "пл. Гагарина, 1",
+  "coverage": "Выборка проверенных строк. Полнота перечня оборудования и вместимость не подтверждены.",
+  "sources": {
+    "inventory": "https://donstu.ru/sveden/objects/cabinets/study_rooms.html",
+    "electrical": "https://donstu.ru/university/faculties/automation-mechatronic/electrical-and-electronics/",
+    "software": "https://www.donstu.ru/university/faculties/informatics/po-vychislitelnoy-tekhniki/"
+  },
+  "rooms": [
+    {"name": "1-490", "source": "inventory", "equipment": ["Проектор"]},
+    {"name": "1-492", "source": "inventory", "equipment": ["Интерактивная панель"]},
+    {"name": "1-470", "source": "inventory", "equipment": ["Интерактивная панель", "Проектор"]},
+    {"name": "1-485", "source": "inventory", "equipment": ["Интерактивная панель", "Проектор"]},
+    {"name": "1-484", "source": "inventory", "equipment": ["Интерактивная панель"]},
+    {"name": "1-498", "source": "inventory", "equipment": ["Интерактивная панель"], "profile": "Киберполигон"},
+    {"name": "1-413", "source": "inventory", "equipment": ["Проектор"], "profile": "Физическая", "roomType": "Лаборатория"},
+    {"name": "1-427", "source": "inventory", "equipment": [], "profile": "Физическая", "roomType": "Лаборатория"},
+    {"name": "1-427а", "source": "inventory", "equipment": ["Проектор"], "profile": "Физическая", "roomType": "Лаборатория"},
+    {"name": "1-430", "source": "inventory", "equipment": [], "profile": "Физическая", "roomType": "Лаборатория"},
+    {"name": "1-433", "source": "inventory", "equipment": [], "profile": "Физическая", "roomType": "Лаборатория"},
+    {"name": "1-438", "source": "inventory", "equipment": ["Проектор"], "profile": "Физическая", "roomType": "Лаборатория"},
+    {"name": "1-480б", "source": "inventory", "equipment": ["Интерактивная панель"], "profile": "Химическая", "roomType": "Лаборатория"},
+    {"name": "1-481", "source": "inventory", "equipment": [], "profile": "Химическая", "roomType": "Лаборатория"},
+    {"name": "1-483", "source": "inventory", "equipment": [], "profile": "Химическая", "roomType": "Лаборатория"},
+    {"name": "1-488", "source": "inventory", "equipment": [], "profile": "Химическая", "roomType": "Лаборатория"},
+    {"name": "1-257", "source": "electrical", "equipment": ["Инженерные лабораторные стенды"], "profile": "Электротехника и электроника", "roomType": "Лаборатория"},
+    {"name": "1-257а", "source": "electrical", "equipment": [], "profile": "Электротехника и аналоговая электроника", "roomType": "Лаборатория"},
+    {"name": "1-261", "source": "electrical", "equipment": [], "profile": "Электротехника и аналоговая электроника", "roomType": "Лаборатория"},
+    {"name": "1-262", "source": "electrical", "equipment": [], "profile": "Электрические цепи и машины", "roomType": "Лаборатория"},
+    {"name": "1-289", "source": "electrical", "equipment": [], "profile": "Электрические цепи и машины", "roomType": "Лаборатория"},
+    {"name": "1-290", "source": "electrical", "equipment": [], "profile": "Электрические цепи и электроника", "roomType": "Лаборатория"},
+    {"name": "1-397", "source": "software", "equipment": ["Компьютеры"], "profile": "Компьютерная лаборатория для исследовательской работы", "roomType": "Компьютерная"}
+  ]
+}

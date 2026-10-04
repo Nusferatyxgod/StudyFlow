@@ -105,7 +105,7 @@ for name in sorted({n for p in profiles.values() for n in p[2]}):
     if name not in equipment: equipment[name] = call('POST', '/api/catalog/equipment', {'name': name})['id']
 
 def annotate(kind, entry, status, fields, reason, **extra):
-    value = dict(status=status, fields=fields, reason=reason, computerCount=None, profile=None, requirements=None)
+    value = dict(status=status, fields=fields, reason=reason, computerCount=None, profile=None, requirements=None, evidence=None)
     value.update(extra)
     if value['requirements'] is not None:
         value['requirements'] = [dict(software=None, **r) for r in value['requirements']]
@@ -121,6 +121,7 @@ for e in {e['id']:e for e in groups.values()}.values():
         changes['groupsFilled'] += 1
 
 for e in {e['id']:e for e in subjects.values()}.values():
+    if (e.get('characteristics') or {}).get('status') == 'confirmed' or (e.get('characteristics') or {}).get('evidence'): continue
     profile = subject_profile(e['name'])
     practice = profiles[profile][2]
     if profile == 'computer': practice = ['Компьютеры']
@@ -155,6 +156,7 @@ for e in {e['id']:e for e in teachers.values()}.values():
 
 review = []
 for e in {e['id']:e for e in rooms.values()}.values():
+    if (e.get('characteristics') or {}).get('evidence'): continue
     votes = room_votes[e['id']]
     profile = votes.most_common(1)[0][0] if votes else 'ordinary'
     if re.search(r'манеж|спортзал|стадион', e['name'], re.I): profile = 'sport'

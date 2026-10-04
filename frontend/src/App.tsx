@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import './App.css'
 import CatalogPanel from './CatalogPanel'
+import { lessonKindLabel } from './lessonKind'
 
 type Lesson = { id: number; group: string; day: string; startsAt: string; endsAt: string; subject: string; teacher: string; room: string; participants?: { group: string; subgroup: number }[]; kind?: string; weekType?: string; pairNumber?: number; isReplacement?: boolean; replacementStatus?: string }
 async function getJson<T>(url: string, signal: AbortSignal): Promise<T> {
@@ -79,7 +80,7 @@ function App() {
         {lesson.replacementStatus === 'cancelled' && <p><strong>Занятие отменено по данным источника</strong></p>}
         <h2>{lesson.subject || 'Дисциплина не указана'}</h2><p>{lesson.teacher || 'Преподаватель не указан'} · {lesson.room || 'Аудитория не указана'}</p>
         <p>{lesson.participants ? lesson.participants.map(p => `${p.group}${p.subgroup ? ` · п/г ${p.subgroup}` : ''}`).join('; ') : lesson.group}</p>
-        {lesson.kind && <p>Вид занятия: {lesson.kind}</p>}
+        {lesson.kind && <p>Вид занятия: {lessonKindLabel(lesson.kind, lesson.subject)}</p>}
         {lesson.weekType && <p>{lesson.weekType}{lesson.pairNumber ? ` · пара №${lesson.pairNumber}` : ''}{lesson.isReplacement ? ' · замена' : ''}</p>}
       </li>)}</ul>
       {!loading && !error && <div className="toolbar"><p>Найдено занятий: {total} · страница {page} из {Math.max(1, Math.ceil(total / 50))}</p><button disabled={page === 1} onClick={() => { setLoading(true); setPage(p => p - 1) }}>Назад</button><button disabled={page * 50 >= total} onClick={() => { setLoading(true); setPage(p => p + 1) }}>Далее</button></div>}

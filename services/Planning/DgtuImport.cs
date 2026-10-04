@@ -32,8 +32,9 @@ static partial class DgtuImport
     public const int MaxArchiveBytes = 128 * 1024 * 1024;
     private const long MaxExpandedBytes = 512L * 1024 * 1024;
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
-    [GeneratedRegex(@"^(лек|лаб|пр|зач|экз|зчО)\s+", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"^(лек|лаб|пр|зач|экз|зчО|зч)\s+", RegexOptions.IgnoreCase)]
     private static partial Regex KindPrefix();
+    internal static string? KindFromLabel(string label) => KindPrefix().Match(label) is { Success: true } match ? match.Groups[1].Value : null;
     [GeneratedRegex(@"\bп\s*/\s*г\s*(\d+)", RegexOptions.IgnoreCase)]
     private static partial Regex SubgroupLabel();
 

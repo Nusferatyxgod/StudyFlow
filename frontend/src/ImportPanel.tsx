@@ -1,3 +1,4 @@
+import { lessonKindLabel } from './lessonKind'
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, errorMessage } from './api'
@@ -17,7 +18,7 @@ type View = Summary & { hash: string; metadata: { academicYear: string; sourceFo
 type Page = { version: number; total: number; lessons: Lesson[] }
 type PublishedLesson = { day: string; startsAt: string; endsAt: string; subject: string; teacher: string; room: string; kind?: string; weekType?: string; replacementStatus?: string; participants?: { group: string; subgroup: number }[] }
 type PublicationPlan = { id: string; sourceVersion: number; baseRevision: number; added: number; changed: number; removed: number; unchanged: number; changesTruncated: boolean; notice: string; changes: { action: string; before: PublishedLesson | null; after: PublishedLesson | null }[] }
-function describePublication(l: PublishedLesson | null) { return l ? `${l.day} ${l.startsAt}–${l.endsAt} · ${l.subject || 'Дисциплина не указана'} · ${l.teacher || 'Преподаватель не указан'} · ${l.room || 'Аудитория не указана'} · ${l.kind ?? ''} · ${l.weekType ?? ''}${l.replacementStatus === 'cancelled' ? ' · отменено' : ''} · ${l.participants?.map(p => `${p.group}${p.subgroup ? ` п/г ${p.subgroup}` : ''}`).join(', ') ?? ''}` : '—' }
+function describePublication(l: PublishedLesson | null) { return l ? `${l.day} ${l.startsAt}–${l.endsAt} · ${l.subject || 'Дисциплина не указана'} · ${l.teacher || 'Преподаватель не указан'} · ${l.room || 'Аудитория не указана'} · ${lessonKindLabel(l.kind, l.subject)} · ${l.weekType ?? ''}${l.replacementStatus === 'cancelled' ? ' · отменено' : ''} · ${l.participants?.map(p => `${p.group}${p.subgroup ? ` п/г ${p.subgroup}` : ''}`).join(', ') ?? ''}` : '—' }
 const kinds: Record<string, string> = { groups: 'Группы', teachers: 'Преподаватели', subjects: 'Дисциплины', rooms: 'Аудитории' }
 const statuses: Record<string, string> = { matched: 'Точное совпадение', manual: 'Выбрано вручную', unmapped: 'Не сопоставлено', ambiguous: 'Несколько совпадений', missing: 'Запись удалена' }
 
@@ -195,7 +196,7 @@ export default function ImportPanel({ session, data, onCatalogApplied }: { sessi
       <details><summary>Объём занятий в снимке и доступность</summary>
         <p>{view.workload.notice}</p>
         <p>Строк с некорректным временем, исключённых из суммы: {view.workload.invalidTimes}.</p>
-        <h4>Преподаватели: первые 100 строк</h4><ul>{view.workload.teachers.slice(0, 100).map((w, i) => <li key={i}>{w.teacher || 'Не указан'} · {w.subject || 'Не указана'} · {w.kind}: {w.lessons} занятий, {w.minutes} минут</li>)}</ul>
+        <h4>Преподаватели: первые 100 строк</h4><ul>{view.workload.teachers.slice(0, 100).map((w, i) => <li key={i}>{w.teacher || 'Не указан'} · {w.subject || 'Не указана'} · {lessonKindLabel(w.kind, w.subject)}: {w.lessons} занятий, {w.minutes} минут</li>)}</ul>
         <h4>Группы: первые 100 строк</h4><ul>{view.workload.groups.slice(0, 100).map((w, i) => <li key={i}>{w.group}{w.subgroup ? ` п/г ${w.subgroup}` : ''}: {w.lessons} занятий, {w.minutes} минут</li>)}</ul>
         <p>Полные таблицы входят в скачиваемый отчёт.</p>
         <h4>Недоступность преподавателей и аудиторий</h4>
@@ -236,7 +237,7 @@ export default function ImportPanel({ session, data, onCatalogApplied }: { sessi
         <button disabled={busy} type="submit">Сохранить импортированное занятие</button><button disabled={busy} type="button" onClick={() => setEditing(null)}>Отменить изменение импортированного занятия</button>
       </form>}
       <ul className="catalog-list">{rows?.lessons.map(l => <li key={l.id} className="card">
-        <h4>№{l.id}: {l.subject} · {l.kind}</h4>
+        <h4>№{l.id}: {l.subject} · {lessonKindLabel(l.kind, l.subject)}</h4>
         <p>{l.date} · {l.startsAt}–{l.endsAt} · пара {l.lessonNumber} · {l.weekTypeName ?? `Неизвестный тип недели №${l.weekTypeId}`}{l.isReplacement ? ' · Замена' : ''}</p>
         <p>{l.participants.map(p => `${p.name}${p.subgroup ? ` п/г ${p.subgroup}` : ''}`).join(', ')} · {l.teacher || 'Преподаватель не указан'} · {l.room || 'Аудитория не указана'}</p>
         <details><summary>Сведения источника занятия №{l.id}</summary><p>{l.subjectLabel}</p><p>Индексы исходных записей: {l.sourceIndices.join(', ')}. Полные исходные файлы доступны в сохранённом наборе.</p>{l.source ? <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{JSON.stringify(l.source, null, 2)}</pre> : <p>Исходные коды: {l.sourceRowIds.join(', ')}.</p>}</details>

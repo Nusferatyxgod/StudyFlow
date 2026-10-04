@@ -3,7 +3,8 @@ using Npgsql;
 using NpgsqlTypes;
 
 record LessonRequirement(string Kind,string[] Equipment,string? Software=null);
-record Characteristics(string Status,string Reason,string[] Fields,int? ComputerCount=null,string? Profile=null,LessonRequirement[]? Requirements=null);
+record FieldEvidence(string Field,string Value,string SourceUrl,string CheckedOn);
+record Characteristics(string Status,string Reason,string[] Fields,int? ComputerCount=null,string? Profile=null,LessonRequirement[]? Requirements=null,FieldEvidence[]? Evidence=null);
 static class CharacteristicRoutes
 {
     public static void Map(RouteGroupBuilder routes)
@@ -12,6 +13,8 @@ static class CharacteristicRoutes
         {
             if(!CatalogStore.Known(kind)) return Results.NotFound();
             var fields=new[] { "capacity","roomType","equipmentIds","equipmentKnown","studentCount","subjectIds","profile","computerCount","requirements" };
+            if(input.Evidence?.Length>32 || (input.Evidence??[]).Any(e=>e is null || !fields.Contains(e.Field) || string.IsNullOrWhiteSpace(e.Value) || e.Value.Length>1000 || e.SourceUrl is null || e.SourceUrl.Length>2000 || !Uri.TryCreate(e.SourceUrl,UriKind.Absolute,out var url) || url.Scheme!="https" || !DateOnly.TryParseExact(e.CheckedOn,"yyyy-MM-dd",out _)))
+                return Results.BadRequest(new { message="Для сведений укажите поле, значение, HTTPS-источник и дату проверки." });
             if(input.Status is not ("test" or "observed" or "confirmed") || string.IsNullOrWhiteSpace(input.Reason) || input.Reason.Length>2000 || input.Fields is null || input.Fields.Length>20 || input.Fields.Any(x=>!fields.Contains(x)) || input.ComputerCount is <0 or >10000 || (input.ComputerCount is not null && kind!="rooms") || (input.Requirements is not null && kind!="subjects") || input.Profile?.Length>150 || input.Requirements?.Length>3 || (input.Requirements??[]).Any(r=>r is null || r.Kind is not ("lecture" or "practice" or "laboratory") || r.Equipment is null || r.Equipment.Length>30 || r.Equipment.Any(e=>string.IsNullOrWhiteSpace(e)||e.Length>150) || r.Software?.Length>500) || (input.Requirements??[]).Select(r=>r.Kind).Distinct().Count()!=(input.Requirements?.Length??0))
                 return Results.BadRequest(new { message="Некорректные характеристики или сведения об их происхождении." });
             await using var connection=await source.OpenConnectionAsync(ct);

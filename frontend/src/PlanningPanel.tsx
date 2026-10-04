@@ -45,7 +45,7 @@ export default function PlanningPanel({ session, data, loadingCatalog, onCatalog
   ]
   return <section aria-labelledby="planning-title">
     <h2 id="planning-title">Планирование расписания</h2>
-    {Object.values(data).some(entries => entries.some(e => e.characteristics?.status === 'test')) && <p role="note" className="source-notice">В справочниках есть тестовые характеристики. Проверки вместимости и оборудования используют предположения; результат не подтверждает реальные условия ДГТУ. Требования дисциплин пока подготовлены для следующего этапа анализа.</p>}
+    {Object.values(data).some(entries => entries.some(e => e.characteristics?.status === 'test')) && <p role="note" className="source-notice">Часть вместимости и оснащения заполнена предположительно. Перед публикацией уточните реальные условия.</p>}
     <ImportPanel session={session} data={data} onCatalogApplied={onCatalogApplied} />
     <details className="card"><summary>Создание занятий вручную</summary>
     <p>Ручной редактор ниже работает с общим черновиком. Импорты хранятся отдельно и публикуются через просмотр изменений выше. Даты и время — по Москве. В ручном редакторе проверяются пересечения, вместимость, дисциплины преподавателя и оборудование. Публикация общего черновика заменяет расписание всех групп целиком; после публикации импортированных занятий эта операция заблокирована для защиты остальных пар.</p>

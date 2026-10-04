@@ -2,9 +2,10 @@ import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, ApiError, errorMessage } from './api'
 import PlanningPanel from './PlanningPanel'
+import { lessonKindLabel } from './lessonKind'
 
 type Kind = 'rooms' | 'groups' | 'teachers' | 'subjects' | 'equipment'
-type Entry = { id: number; name: string; capacity: number | null; roomType: string | null; studentCount: number | null; code: string | null; equipmentIds: number[]; subjectIds: number[]; equipmentKnown: boolean; characteristics?: { status: string; reason: string; fields: string[]; computerCount: number | null; profile: string | null; requirements: { kind: string; equipment: string[]; software: string | null }[] | null } | null }
+type Entry = { id: number; name: string; capacity: number | null; roomType: string | null; studentCount: number | null; code: string | null; equipmentIds: number[]; subjectIds: number[]; equipmentKnown: boolean; characteristics?: { status: string; reason: string; fields: string[]; computerCount: number | null; profile: string | null; evidence?: { field: string; value: string; sourceUrl: string; checkedOn: string }[] | null; requirements: { kind: string; equipment: string[]; software: string | null }[] | null } | null }
 export type Data = Record<Kind, Entry[]>
 type User = { id: number; login: string; displayName: string; role: string; expiresAt: string }
 export type Session = { token: string; user: User }
@@ -123,11 +124,17 @@ export default function CatalogPanel() {
       <label>Поиск в справочнике<input value={search} onChange={e => { setSearch(e.target.value); setPage(1) }} /></label>
       {!loading && <ul className="catalog-list">{filtered.slice((visiblePage - 1) * 25, visiblePage * 25).map(entry => <li key={entry.id} className="card">
         <h3>{entry.name}</h3>
-        {kind === 'rooms' && <><p>{entry.roomType ?? 'Тип неизвестен'} · мест: {entry.capacity ?? 'неизвестно'}</p><p>Оборудование: {entry.equipmentKnown ? entry.equipmentIds.map(id => data.equipment.find(x => x.id === id)?.name ?? `№${id}`).join(', ') || 'Нет' : 'Неизвестно'}</p></>}
+        {kind === 'rooms' && <><p>{entry.roomType ?? 'Тип неизвестен'} · мест: {entry.capacity ?? 'неизвестно'}</p><p>Оборудование: {entry.equipmentIds.map(id => data.equipment.find(x => x.id === id)?.name ?? 'Неизвестное оборудование').join(', ') || (entry.equipmentKnown ? 'Нет' : 'Неизвестно')}{!entry.equipmentKnown && !!entry.equipmentIds.length && ' · перечень неполный'}</p></>}
         {kind === 'groups' && <p>Студентов: {entry.studentCount ?? 'неизвестно'}</p>}
-        {kind === 'subjects' && <p>Код: {entry.code ?? 'неизвестен'}</p>}
+        {kind === 'subjects' && entry.code && <p>Код: {entry.code}</p>}
         {kind === 'teachers' && <p>Дисциплины: {entry.subjectIds.map(id => data.subjects.find(x => x.id === id)?.name ?? `№${id}`).join(', ') || 'Не указаны'}</p>}
-        {entry.characteristics && <details><summary>{entry.characteristics.status === 'test' ? 'Тестовые характеристики' : entry.characteristics.status === 'observed' ? 'Сведения из расписания' : 'Подтверждённые характеристики'}</summary><p>{entry.characteristics.reason}</p><p>Поля: {entry.characteristics.fields.join(', ')}</p>{entry.characteristics.profile && <p>Профиль: {entry.characteristics.profile}</p>}{entry.characteristics.computerCount != null && <p>ПК: {entry.characteristics.computerCount}</p>}{entry.characteristics.requirements?.map(r => <p key={r.kind}>{({ lecture: 'Лекция', practice: 'Практика', laboratory: 'Лабораторная' } as Record<string, string>)[r.kind]}: {r.equipment.join(', ') || 'Без специального оборудования'}{r.software ? ` · ${r.software}` : ''}</p>)}</details>}
+        {entry.characteristics && <>
+          {entry.characteristics.status === 'test' && <small>Часть характеристик требует уточнения.</small>}
+          {kind === 'rooms' && entry.characteristics.profile && entry.characteristics.profile !== entry.roomType && <p>Назначение: {entry.characteristics.profile}</p>}
+          {kind === 'rooms' && entry.characteristics.computerCount != null && entry.characteristics.computerCount > 0 && <p>Компьютеров: {entry.characteristics.computerCount}</p>}
+          {!!entry.characteristics.requirements?.length && <details><summary>Оборудование для занятий</summary>{entry.characteristics.requirements.map(r => <p key={r.kind}>{lessonKindLabel(r.kind)}: {r.equipment.join(', ') || 'Без специального оборудования'}{r.software ? ` · ${r.software}` : ''}</p>)}</details>}
+          {!!entry.characteristics.evidence?.length && <details><summary>Сведения ДГТУ</summary>{entry.characteristics.evidence.map((e, i) => <p key={i}>{e.value} · <a href={e.sourceUrl} target="_blank" rel="noreferrer">Источник</a></p>)}</details>}
+        </>}
         {canEdit && <div className="actions"><button onClick={() => edit(entry)} disabled={busy}>Изменить <span className="sr-only">{entry.name}</span></button><button onClick={() => { setDeleting(entry); setError('') }} disabled={busy}>Удалить <span className="sr-only">{entry.name}</span></button></div>}
       </li>)}</ul>}
       {!loading && !data[kind].length && <p>В этом справочнике пока нет записей.</p>}

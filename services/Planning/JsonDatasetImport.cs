@@ -217,12 +217,12 @@ static class JsonDatasetImport
             int? teacherNumber = teacher is not null && int.TryParse(Text(tables["teachers"][teacher], "sourceId"), out var tid) && tid > 0 ? tid : null;
             var kind = row.GetProperty("lessonType");
             var code = Text(kind, "code");
-            if (code is not (null or "lecture" or "practice" or "laboratory" or "consultation" or "exam" or "credit" or "other"))
+            if (code is not (null or "lecture" or "practice" or "laboratory" or "consultation" or "exam" or "credit" or "graded_credit" or "other"))
                 throw new InvalidDataException("Неизвестный нормализованный код вида занятия; используйте null и сохраните исходную подпись.");
             var replacement = Required(row.GetProperty("replacement"), "status");
             if (replacement is not ("unknown" or "none" or "replaced" or "cancelled")) throw new InvalidDataException("Неизвестный статус замены.");
             lessons.Add(new(index + 1, Text(row, "date") ?? "", Text(row, "startsAt") ?? "", Text(row, "endsAt") ?? "", Text(row, "subjectLabel") ?? "",
-                subject is null ? "" : Required(tables["subjects"][subject], "name"), Text(kind, "label") ?? Text(kind, "code") ?? "Не определён", teacherNumber,
+                subject is null ? "" : Required(tables["subjects"][subject], "name"), Text(kind, "label") ?? Text(kind, "code") ?? DgtuImport.KindFromLabel(Text(row, "subjectLabel") ?? "") ?? "Не определён", teacherNumber,
                 string.Join(", ", teacherIds.Select(id => Required(tables["teachers"][id], "displayName"))), room is null ? "" : Required(tables["rooms"][room], "label"),
                 week is null ? 0 : weekNumbers[week], week is null ? null : Text(weeks[week], "label"), Number(row, "pairNumber"),
                 replacement == "replaced", participants, [index], [index + 1L], teacher, room, subject, row.Clone()));

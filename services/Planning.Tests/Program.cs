@@ -39,6 +39,10 @@ var data = new Dictionary<string, CatalogItem[]> {
     ["subjects"] = [new(1, "Базы данных", null, null, [], [])],
     ["rooms"] = [new(1, "Аудитория 201", 60, null, [], [])], ["equipment"] = []
 };
+foreach (var kind in new[] { "зч", "зчО" }) {
+    var parsed = DgtuImport.Parse(Archive([Row(101, 1, [1]) with { SubjectLabel = kind + " Базы данных" }]));
+    Check(parsed.Lessons[0].Kind == kind.ToLowerInvariant() && parsed.Lessons[0].Subject == "Базы данных", "Зачёт и зачёт с оценкой должны распознаваться отдельно.");
+}
 var explicitStream = DgtuImport.Parse(Archive([Row(101, 1, [1, 2]), Row(102, 2, [1, 2])]));
 Check(explicitStream.Lessons.Length == 1 && explicitStream.Lessons[0].Participants.Length == 2, "Явные общие коды должны объединяться.");
 Check(explicitStream.Lessons[0].SourceIndices.Length == 2 && explicitStream.Lessons[0].SourceRowIds.SequenceEqual([1L, 2L]), "Происхождение строк потеряно.");
