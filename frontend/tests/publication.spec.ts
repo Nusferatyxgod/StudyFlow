@@ -43,6 +43,6 @@ test('Публикация снимка: просмотр, подтвержде�
   await publicPage.getByRole('button', { name: 'Выбрать Импорт-группа-1', exact: true }).click()
   await expect(publicPage.getByRole('note')).toContainText('Опубликован снимок источника')
   await expect(publicPage.getByText('05.10.2026 · 13:00–14:30', { exact: true })).toBeVisible()
-  await expect(publicPage.getByText('Вид занятия: Лек', { exact: true })).toHaveCount(2)
+  await expect(publicPage.getByText('Вид занятия: Лекция', { exact: true })).toHaveCount(2)
   await expect(publicPage.getByText('Импорт-группа-1 · п/г 1', { exact: true })).toBeVisible()
 })
