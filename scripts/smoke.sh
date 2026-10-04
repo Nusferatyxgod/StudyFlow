@@ -16,6 +16,7 @@ curl -fsS --get --data-urlencode 'group=ИС-21' http://localhost:8080/api/publi
 curl -fsS --get --data-urlencode 'group=UNKNOWN' http://localhost:8080/api/public/schedule | python3 -c 'import json,sys; assert json.load(sys.stdin) == []'
 (cd frontend && npm run test:e2e)
 python3 scripts/planning_check.py
+python3 scripts/import_check.py
 docker compose stop identity
 code=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $(printf 'A%.0s' {1..64})" http://localhost:5101/api/catalog/rooms)
 test "$code" = 503

@@ -27,6 +27,7 @@ jobs:
           for service in Catalog Planning PublishedSchedule Identity; do
             dotnet build services/$service/$service.csproj --configuration Release
           done
+      - run: dotnet run --project services/Planning.Tests -- --fixture /tmp/studyflow-import-test.zip
       - run: cp .env.example .env
       - run: docker compose config --quiet
       - run: docker compose up --build -d

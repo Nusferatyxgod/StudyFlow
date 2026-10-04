@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, errorMessage } from './api'
 import type { Data, Session } from './CatalogPanel'
+import ImportPanel from './ImportPanel'
 type Input = { groupId: number; teacherId: number; subjectId: number; roomId: number; date: string; startsAt: string; endsAt: string; equipmentIds: number[] }
 type Lesson = { id: number; input: Input }
 type Publication = { revision: number; delivered: boolean; createdAt: string }
@@ -44,7 +45,8 @@ export default function PlanningPanel({ session, data, loadingCatalog }: { sessi
   ]
   return <section aria-labelledby="planning-title">
     <h2 id="planning-title">Планирование расписания</h2>
-    <p>Один общий черновик. Даты и время — по Москве. Проверяются пересечения, вместимость, дисциплины преподавателя и оборудование. Публикация заменяет расписание всех групп целиком.</p>
+    <ImportPanel session={session} data={data} />
+    <p>Ручной редактор ниже работает с общим черновиком. Импорты хранятся отдельно. Даты и время — по Москве. Проверяются пересечения, вместимость, дисциплины преподавателя и оборудование. Публикация общего черновика заменяет расписание всех групп целиком.</p>
     {error && <p role="alert" className="error">{error}</p>}
     <p role="status" aria-live="polite">{loading ? 'Загружаем черновик…' : message}</p>
     <button onClick={() => { setError(''); reload() }} disabled={busy || loading}>Обновить черновик</button>

@@ -1,0 +1,181 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using Npgsql;
+using NpgsqlTypes;
+
+record ConfirmImport(int Version, string Name, string[]? StreamKeys);
+record MappingChange(int Version, string Key, int? CatalogId);
+record LessonChange(int Version, string Date, string StartsAt, string EndsAt, string Kind, Participant[] Participants);
+record MergeChange(int Version, string[] StreamKeys);
+sealed class ImportStore(NpgsqlDataSource source, CatalogClient catalog)
+{
+    private record Saved(Guid Id, string Name, string State, int Version, string Hash, DateTime CreatedAt, ImportDocument Document);
+    private static readonly JsonSerializerOptions Json = DgtuImport.Json;
+    public async Task<IResult> Preview(HttpContext http, CancellationToken ct)
+    {
+        if (http.Request.ContentType != "application/zip" && http.Request.ContentType != "application/octet-stream")
+            return Results.BadRequest(new { message = "Загрузите ZIP как application/zip." });
+        if (http.Request.ContentLength is > DgtuImport.MaxArchiveBytes)
+            return Results.Json(new { message = "ZIP должен быть не больше 128 МиБ." }, statusCode: 413);
+        using var buffer = new MemoryStream();
+        var chunk = new byte[64 * 1024];
+        int count;
+        while ((count = await http.Request.Body.ReadAsync(chunk, ct)) > 0)
+        {
+            if (buffer.Length + count > DgtuImport.MaxArchiveBytes)
+                return Results.Json(new { message = "ZIP должен быть не больше 128 МиБ." }, statusCode: 413);
+            await buffer.WriteAsync(chunk.AsMemory(0, count), ct);
+        }
+        var bytes = buffer.ToArray();
+        var document = DgtuImport.Parse(bytes, ct);
+        var data = await catalog.ReadAsync(http, ct);
+        var hash = Convert.ToHexString(SHA256.HashData(bytes));
+        var id = Guid.NewGuid();
+        await using var insert = source.CreateCommand("""
+            INSERT INTO imported_drafts(id,archive_sha256,archive,payload,name)
+            VALUES ($1,$2,$3,$4,$5) ON CONFLICT (archive_sha256) DO NOTHING
+            """);
+        insert.Parameters.AddWithValue(id); insert.Parameters.AddWithValue(hash);
+        insert.Parameters.AddWithValue(NpgsqlDbType.Bytea, bytes);
+        insert.Parameters.AddWithValue(NpgsqlDbType.Jsonb, JsonSerializer.Serialize(document, Json));
+        insert.Parameters.AddWithValue($"ДГТУ {document.Metadata.GetProperty("academicYear").GetString()}");
+        await insert.ExecuteNonQueryAsync(ct);
+        await using var read = source.CreateCommand("SELECT id FROM imported_drafts WHERE archive_sha256=$1");
+        read.Parameters.AddWithValue(hash);
+        id = (Guid)(await read.ExecuteScalarAsync(ct))!;
+        return View((await Read(id, ct))!, data);
+    }
+    private static Saved Row(NpgsqlDataReader reader) => new(reader.GetGuid(0), reader.GetString(1), reader.GetString(2),
+        reader.GetInt32(3), reader.GetString(4), reader.GetDateTime(5), JsonSerializer.Deserialize<ImportDocument>(reader.GetString(6), Json)!);
+    private const string Columns = "id,name,state,version,archive_sha256,created_at,payload::text";
+    private async Task<Saved?> Read(Guid id, CancellationToken ct)
+    {
+        await using var cmd = source.CreateCommand($"SELECT {Columns} FROM imported_drafts WHERE id=$1");
+        cmd.Parameters.AddWithValue(id);
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct) ? Row(reader) : null;
+    }
+    private static IResult View(Saved saved, Dictionary<string, CatalogItem[]> data) => Results.Ok(new {
+        saved.Id, saved.Name, saved.State, saved.Version, saved.Hash, saved.CreatedAt,
+        saved.Document.Metadata, saved.Document.Groups, report = DgtuImport.Report(saved.Document, data),
+        availability = saved.Document.Availability ?? [], workload = DraftScheduler.Workload(saved.Document)
+    });
+    public async Task<IResult> Get(Guid id, HttpContext http, CancellationToken ct)
+    {
+        var saved = await Read(id, ct);
+        return saved is null ? Results.NotFound() : View(saved, await catalog.ReadAsync(http, ct));
+    }
+    public async Task<IResult> List(CancellationToken ct)
+    {
+        await using var cmd = source.CreateCommand("SELECT id,name,state,version,created_at FROM imported_drafts ORDER BY created_at DESC");
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        var rows = new List<object>();
+        while (await reader.ReadAsync(ct)) rows.Add(new {
+            id = reader.GetGuid(0), name = reader.GetString(1), state = reader.GetString(2),
+            version = reader.GetInt32(3), createdAt = reader.GetDateTime(4)
+        });
+        return Results.Ok(rows);
+    }
+    public async Task<IResult> Lessons(Guid id, string? group, string? from, string? to, int? page, CancellationToken ct)
+    {
+        if (page is < 1 || group?.Length > 150 || from?.Length > 10 || to?.Length > 10)
+            return Results.BadRequest(new { message = "Некорректные фильтры." });
+        var saved = await Read(id, ct);
+        if (saved is null) return Results.NotFound();
+        var rows = saved.Document.Lessons.Where(x => (string.IsNullOrEmpty(group) || x.Participants.Any(p => p.Name == group))
+            && (string.IsNullOrEmpty(from) || string.CompareOrdinal(x.Date, from) >= 0)
+            && (string.IsNullOrEmpty(to) || string.CompareOrdinal(x.Date, to) <= 0)).OrderBy(x => x.Date).ThenBy(x => x.StartsAt).ThenBy(x => x.Id).ToArray();
+        return Results.Ok(new { saved.Version, total = rows.Length, page = page ?? 1, pageSize = 100, lessons = rows.Skip(((long)(page ?? 1) - 1) * 100 > int.MaxValue ? int.MaxValue : ((page ?? 1) - 1) * 100).Take(100) });
+    }
+    public async Task<IResult> Archive(Guid id, CancellationToken ct)
+    {
+        await using var cmd = source.CreateCommand("SELECT archive FROM imported_drafts WHERE id=$1");
+        cmd.Parameters.AddWithValue(id);
+        return await cmd.ExecuteScalarAsync(ct) is byte[] bytes ? Results.File(bytes, "application/zip", $"StudyFlow-source-{id}.zip") : Results.NotFound();
+    }
+    private async Task<IResult> Change(Guid id, int version, HttpContext http, CancellationToken ct,
+        Func<Saved, Dictionary<string, CatalogItem[]>, Saved> change)
+    {
+        var data = await catalog.ReadAsync(http, ct);
+        await using var connection = await source.OpenConnectionAsync(ct);
+        await using var tx = await connection.BeginTransactionAsync(ct);
+        Saved saved;
+        await using (var read = new NpgsqlCommand($"SELECT {Columns} FROM imported_drafts WHERE id=$1 FOR UPDATE", connection, tx))
+        {
+            read.Parameters.AddWithValue(id);
+            await using var reader = await read.ExecuteReaderAsync(ct);
+            if (!await reader.ReadAsync(ct)) return Results.NotFound();
+            saved = Row(reader);
+        }
+        if (saved.Version != version) return Results.Conflict(new { message = "Черновик изменён другим запросом. Обновите просмотр и повторите." });
+        var updated = change(saved, data) with { Version = saved.Version + 1 };
+        await using var save = new NpgsqlCommand("UPDATE imported_drafts SET name=$1,state=$2,version=$3,payload=$4 WHERE id=$5", connection, tx);
+        save.Parameters.AddWithValue(updated.Name); save.Parameters.AddWithValue(updated.State); save.Parameters.AddWithValue(updated.Version);
+        save.Parameters.AddWithValue(NpgsqlDbType.Jsonb, JsonSerializer.Serialize(updated.Document, Json)); save.Parameters.AddWithValue(id);
+        await save.ExecuteNonQueryAsync(ct);
+        await tx.CommitAsync(ct);
+        return View(updated, data);
+    }
+    public Task<IResult> Confirm(Guid id, ConfirmImport input, HttpContext http, CancellationToken ct) => Change(id, input.Version, http, ct, (saved, _) => {
+        if (saved.State != "preview") throw new InvalidDataException("Архив уже импортирован в отдельный черновик.");
+        if (string.IsNullOrWhiteSpace(input.Name) || input.Name.Trim().Length > 150) throw new InvalidDataException("Название черновика: 1–150 символов.");
+        return saved with { Name = input.Name.Trim(), State = "draft", Document = DgtuImport.Merge(saved.Document, input.StreamKeys ?? []) };
+    });
+    public Task<IResult> Mapping(Guid id, MappingChange input, HttpContext http, CancellationToken ct) => Change(id, input.Version, http, ct, (saved, data) => {
+        var mappings = DgtuImport.Map(saved.Document, data);
+        var mapping = mappings.SingleOrDefault(x => x.Key == input.Key) ?? throw new InvalidDataException("Неизвестная запись источника.");
+        if (input.CatalogId is { } target && !data[mapping.Kind].Any(x => x.Id == target)) throw new InvalidDataException("Запись справочника не существует.");
+        return saved with { Document = saved.Document with { Mappings = mappings.Select(x => x.Key == input.Key ? x with { CatalogId = input.CatalogId, Status = "manual" } : x).ToArray() } };
+    });
+    public Task<IResult> Merge(Guid id, MergeChange input, HttpContext http, CancellationToken ct) => Change(id, input.Version, http, ct, (saved, _) => {
+        if (input.StreamKeys is null) throw new InvalidDataException("Выберите общие занятия для объединения.");
+        return saved with { Document = DgtuImport.Merge(saved.Document, input.StreamKeys) };
+    });
+    public Task<IResult> Lesson(Guid id, int lessonId, LessonChange input, HttpContext http, CancellationToken ct) => Change(id, input.Version, http, ct, (saved, _) => {
+        if (saved.State != "draft") throw new InvalidDataException("Сначала подтвердите импорт в черновик.");
+        var previous = saved.Document.Lessons.SingleOrDefault(x => x.Id == lessonId) ?? throw new InvalidDataException("Занятие не найдено.");
+        if (string.IsNullOrWhiteSpace(input.Kind) || input.Kind.Length > 100 || input.Participants is null || input.Participants.Length is < 1 or > 500 ||
+            input.Participants.Any(p => p.Subgroup < 0 || !previous.Participants.Any(q => q.SourceGroupId == p.SourceGroupId && q.Name == p.Name)) ||
+            input.Participants.Select(p => (p.SourceGroupId, p.Name)).Distinct().Count() != previous.Participants.Select(p => (p.SourceGroupId, p.Name)).Distinct().Count())
+            throw new InvalidDataException("Сохраните состав групп; укажите корректные подгруппы и вид занятия.");
+        var lesson = previous with { Date = input.Date, StartsAt = input.StartsAt, EndsAt = input.EndsAt, Kind = input.Kind.Trim(), Participants = input.Participants.Distinct().ToArray() };
+        if (!DgtuImport.ValidTime(lesson)) throw new InvalidDataException("Укажите дату 2000–2100 и время HH:mm; начало раньше окончания.");
+        return saved with { Document = saved.Document with { Lessons = saved.Document.Lessons.Select(x => x.Id == lessonId ? lesson : x).ToArray() } };
+    });
+    public Task<IResult> Availability(Guid id, AvailabilityInput input, HttpContext http, CancellationToken ct) => Change(id, input.Version, http, ct, (saved, data) => {
+        if (saved.State != "draft") throw new InvalidDataException("Сначала подтвердите импорт в черновик.");
+        DraftScheduler.ValidateAvailability(input.Blocks, DgtuImport.Map(saved.Document, data));
+        return saved with { Document = saved.Document with { Availability = input.Blocks } };
+    });
+    public async Task<IResult> Calculate(Guid id, CalculationInput input, HttpContext http, CancellationToken ct)
+    {
+        var saved = await Read(id, ct);
+        if (saved is null) return Results.NotFound();
+        if (saved.Version != input.Version || saved.State != "draft") return Results.Conflict(new { message = "Обновите импортированный черновик перед расчётом." });
+        var result = DraftScheduler.Calculate(saved.Document, saved.Version, input.Slots, await catalog.ReadAsync(http, ct), ct);
+        await using var cmd = source.CreateCommand("INSERT INTO draft_calculations(id,draft_id,payload) VALUES ($1,$2,$3)");
+        cmd.Parameters.AddWithValue(result.Id); cmd.Parameters.AddWithValue(id); cmd.Parameters.AddWithValue(NpgsqlDbType.Jsonb, JsonSerializer.Serialize(result, Json));
+        await cmd.ExecuteNonQueryAsync(ct);
+        return Results.Ok(result);
+    }
+    private async Task<CalculationResult?> Calculation(Guid draft, Guid id, CancellationToken ct)
+    {
+        await using var cmd = source.CreateCommand("SELECT payload::text FROM draft_calculations WHERE id=$1 AND draft_id=$2");
+        cmd.Parameters.AddWithValue(id); cmd.Parameters.AddWithValue(draft);
+        return await cmd.ExecuteScalarAsync(ct) is string json ? JsonSerializer.Deserialize<CalculationResult>(json, Json) : null;
+    }
+    public async Task<IResult> GetCalculation(Guid draft, Guid id, CancellationToken ct) => await Calculation(draft, id, ct) is { } result ? Results.Ok(result) : Results.NotFound();
+    public async Task<IResult> ApplyCalculation(Guid draft, Guid id, HttpContext http, CancellationToken ct)
+    {
+        var result = await Calculation(draft, id, ct);
+        if (result is null) return Results.NotFound();
+        if (result.Unplaced.Length > 0) return Results.Conflict(new { message = "Есть неразмещённые занятия. Частичный результат нельзя применить с потерей строк." });
+        return await Change(draft, result.SourceVersion, http, ct, (saved, data) => {
+            // Справочники могли измениться после предварительного расчёта: считаем снова.
+            var fresh = DraftScheduler.Calculate(saved.Document, saved.Version, result.Slots, data, ct);
+            if (fresh.Unplaced.Length > 0 || !JsonSerializer.Serialize(fresh.Placed, Json).Equals(JsonSerializer.Serialize(result.Placed, Json), StringComparison.Ordinal))
+                throw new InvalidDataException("Условия изменились после расчёта. Выполните расчёт снова.");
+            return saved with { Document = saved.Document with { Lessons = result.Placed } };
+        });
+    }
+}

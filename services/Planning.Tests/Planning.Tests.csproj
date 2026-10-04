@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Planning/DgtuImport.cs" Link="DgtuImport.cs" />
+    <Compile Include="../Planning/CatalogClient.cs" Link="CatalogClient.cs" />
+    <Compile Include="../Planning/DraftScheduler.cs" Link="DraftScheduler.cs" />
+    <ProjectReference Include="../Shared/Shared.csproj" />
+  </ItemGroup>
+</Project>

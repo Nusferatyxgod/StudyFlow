@@ -1,0 +1,206 @@
+import { useEffect, useState } from 'react'
+import type { FormEvent } from 'react'
+import { api, errorMessage } from './api'
+import type { Data, Session } from './CatalogPanel'
+
+type Participant = { sourceGroupId: number | null; name: string; subgroup: number }
+type Lesson = { id: number; date: string; startsAt: string; endsAt: string; subjectLabel: string; subject: string; kind: string; teacher: string; room: string; weekTypeId: number; weekTypeName: string | null; lessonNumber: number; isReplacement: boolean; participants: Participant[]; sourceIndices: number[]; sourceRowIds: number[] }
+type Mapping = { key: string; kind: keyof Data; label: string; catalogId: number | null; status: string; candidates: number[] }
+type Candidate = { key: string; lessonIds: number[]; date: string; subject: string; groups: string[] }
+type Report = { sourceRows: number; lessons: number; groups: number; emptyGroups: number; subgroupRows: number; replacements: number; unmapped: number; ambiguous: number; conflictCount: number; issuesTruncated: boolean; mappings: Mapping[]; streamCandidates: Candidate[]; issues: { code: string; message: string; lessonIds: number[] }[]; warnings: string[] }
+type Summary = { id: string; name: string; state: string; version: number }
+type Block = { id: string; key: string; date: string; startsAt: string; endsAt: string; reason: string }
+type Slot = { startsAt: string; endsAt: string }
+type Calculation = { id: string; sourceVersion: number; placed: Lesson[]; unplaced: { id: number; reason: string }[]; notice: string }
+type View = Summary & { hash: string; metadata: { academicYear: string; dateRange: { from: string; to: string } }; groups: { id: number; name: string }[]; report: Report; availability: Block[]; workload: { notice: string; invalidTimes: number; teachers: { teacher: string; subject: string; kind: string; lessons: number; minutes: number }[]; groups: { group: string; subgroup: number; lessons: number; minutes: number }[] } }
+type Page = { version: number; total: number; lessons: Lesson[] }
+const kinds: Record<string, string> = { groups: 'Группы', teachers: 'Преподаватели', subjects: 'Дисциплины', rooms: 'Аудитории' }
+const statuses: Record<string, string> = { matched: 'Точное совпадение', manual: 'Выбрано вручную', unmapped: 'Не сопоставлено', ambiguous: 'Несколько совпадений', missing: 'Запись удалена' }
+
+function download(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a'); link.href = url; link.download = filename; link.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+export default function ImportPanel({ session, data }: { session: Session; data: Data }) {
+  const [list, setList] = useState<Summary[]>([])
+  const [view, setView] = useState<View | null>(null)
+  const [file, setFile] = useState<File | null>(null)
+  const [name, setName] = useState('')
+  const [page, setPage] = useState(1)
+  const [group, setGroup] = useState('')
+  const [from, setFrom] = useState('')
+  const [to, setTo] = useState('')
+  const [rows, setRows] = useState<Page | null>(null)
+  const [search, setSearch] = useState('')
+  const [mappingPage, setMappingPage] = useState(1)
+  const [candidatePage, setCandidatePage] = useState(1)
+  const [selected, setSelected] = useState<string[]>([])
+  const [editing, setEditing] = useState<Lesson | null>(null)
+  const [block, setBlock] = useState<Omit<Block, 'id'>>({ key: '', date: '', startsAt: '09:00', endsAt: '10:30', reason: '' })
+  const [slots, setSlots] = useState<Slot[]>([{ startsAt: '08:30', endsAt: '10:05' }, { startsAt: '10:15', endsAt: '11:50' }, { startsAt: '12:00', endsAt: '13:35' }])
+  const [calculation, setCalculation] = useState<Calculation | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [message, setMessage] = useState('')
+  const canEdit = ['dispatcher', 'admin'].includes(session.user.role)
+  useEffect(() => {
+    const controller = new AbortController()
+    api<Summary[]>('/api/planning/imports', { signal: controller.signal }, session.token).then(setList)
+      .catch(e => { if (!controller.signal.aborted) setError(errorMessage(e)) })
+    return () => controller.abort()
+  }, [session.token])
+  useEffect(() => {
+    if (!view) return
+    const controller = new AbortController()
+    const query = new URLSearchParams({ group, from, to, page: String(page) })
+    api<Page>(`/api/planning/imports/${view.id}/lessons?${query}`, { signal: controller.signal }, session.token)
+      .then(setRows)
+      .catch(e => { if (!controller.signal.aborted) { setError(errorMessage(e)); setRows({ version: view.version, total: 0, lessons: [] }) } })
+    return () => controller.abort()
+  }, [view, group, from, to, page, session.token])
+  function show(result: View) { setView(result); setRows(null); setName(result.name); setSelected([]); setEditing(null); setCalculation(null) }
+  const loadingRows = !!view && rows === null
+  async function action(work: () => Promise<View>, success: string) {
+    setBusy(true); setError(''); setMessage('')
+    try { show(await work()); setMessage(success); setList(await api<Summary[]>('/api/planning/imports', {}, session.token)) }
+    catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
+  }
+  function open(id: string) {
+    setGroup(''); setFrom(''); setTo(''); setPage(1); setMappingPage(1); setCandidatePage(1)
+    void action(() => api<View>(`/api/planning/imports/${id}`, {}, session.token), 'Отчёт пересчитан по текущим справочникам.')
+  }
+  function preview(event: FormEvent) {
+    event.preventDefault()
+    if (!file) return
+    if (file.size > 128 * 1024 * 1024) { setError('ZIP должен быть не больше 128 МиБ.'); return }
+    setGroup(''); setFrom(''); setTo(''); setPage(1); setMappingPage(1); setCandidatePage(1)
+    void action(() => api<View>('/api/planning/imports/preview', { method: 'POST', headers: { 'Content-Type': 'application/zip' }, body: file }, session.token), 'Архив проверен. Просмотрите отчёт и подтвердите создание отдельного черновика.')
+  }
+  const mappings = view?.report.mappings.filter(m => `${kinds[m.kind]} ${m.label} ${statuses[m.status]}`.toLocaleLowerCase('ru').includes(search.toLocaleLowerCase('ru'))) ?? []
+  function saveLesson(event: FormEvent) {
+    event.preventDefault()
+    if (!editing || !view) return
+    void action(() => api<View>(`/api/planning/imports/${view.id}/lessons/${editing.id}`, { method: 'PUT', body: JSON.stringify({ version: view.version, ...editing }) }, session.token), 'Занятие изменено в отдельном черновике. Исходный архив сохранён.')
+  }
+  async function archive() {
+    if (!view) return
+    setBusy(true); setError('')
+    try {
+      const response = await fetch(`/api/planning/imports/${view.id}/archive`, { headers: { Authorization: `Bearer ${session.token}` } })
+      if (!response.ok) throw new Error('Не удалось скачать исходный архив. Проверьте сеанс и повторите.')
+      download(await response.blob(), `StudyFlow-source-${view.id}.zip`)
+    } catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
+  }
+  async function calculate() {
+    if (!view) return
+    setBusy(true); setError(''); setCalculation(null); setMessage('')
+    try { setCalculation(await api<Calculation>(`/api/planning/imports/${view.id}/calculate`, { method: 'POST', body: JSON.stringify({ version: view.version, slots }) }, session.token)); setMessage('Расчёт сохранён отдельно. Просмотрите результат перед применением.') }
+    catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
+  }
+  return <section aria-labelledby="import-title" className="import-panel">
+    <h3 id="import-title">Импорт архива ДГТУ</h3>
+    <p>ZIP → предварительный просмотр → отдельный черновик. Публикация и общий ручной черновик не меняются. Вместимость, численность и оборудование из архива неизвестны.</p>
+    {error && <p role="alert" className="error">{error}</p>}
+    <p role="status">{busy ? 'Обрабатываем архив или черновик…' : message}</p>
+    {canEdit && <form onSubmit={preview}>
+      <label>Архив расписания ДГТУ (ZIP, до 128 МиБ)<input type="file" accept=".zip,application/zip" required disabled={busy} onChange={e => setFile(e.target.files?.[0] ?? null)} /></label>
+      <button type="submit" disabled={busy || !file}>Предварительный просмотр архива</button>
+    </form>}
+    <label>Сохранённые импорты<select value={view?.id ?? ''} disabled={busy} onChange={e => { if (e.target.value) open(e.target.value) }}>
+      <option value="">Выберите импорт</option>{list.map(item => <option key={item.id} value={item.id}>{item.name} · {item.state === 'draft' ? 'Черновик' : 'Предпросмотр'}</option>)}
+    </select></label>
+    {view && <>
+      <h4>{view.name} · {view.state === 'draft' ? 'Отдельный черновик' : 'Предварительный просмотр'}</h4>
+      <p>Учебный год {view.metadata.academicYear} · {view.metadata.dateRange.from}–{view.metadata.dateRange.to}</p>
+      <p>Исходных строк: {view.report.sourceRows}; занятий: {view.report.lessons}; групп: {view.report.groups}; пустых групп: {view.report.emptyGroups}; строк с подгруппами: {view.report.subgroupRows}; замен: {view.report.replacements}.</p>
+      <p>Не сопоставлено: {view.report.unmapped}; неоднозначных сопоставлений: {view.report.ambiguous}; пересечений: {view.report.conflictCount}; кандидатов на общие пары: {view.report.streamCandidates.length}.</p>
+      <ul>{view.report.warnings.map(w => <li key={w}>{w}</li>)}</ul>
+      <div className="actions">
+        <button disabled={busy} onClick={() => open(view.id)}>Обновить отчёт импорта</button>
+        <button disabled={busy} onClick={() => download(new Blob([JSON.stringify(view, null, 2)], { type: 'application/json' }), `StudyFlow-report-${view.id}.json`)}>Скачать отчёт сопоставления</button>
+        <button disabled={busy} onClick={() => void archive()}>Скачать исходный ZIP</button>
+      </div>
+      {canEdit && view.state === 'preview' && <form onSubmit={e => { e.preventDefault(); void action(() => api<View>(`/api/planning/imports/${view.id}/confirm`, { method: 'POST', body: JSON.stringify({ version: view.version, name, streamKeys: selected }) }, session.token), 'Создан отдельный черновик. Расписание не опубликовано.') }}>
+        <label>Название импортированного черновика<input value={name} maxLength={150} required disabled={busy} onChange={e => setName(e.target.value)} /></label>
+        <p>Несопоставленные строки сохранятся. Только отмеченные ниже кандидаты будут объединены в общие занятия.</p>
+        <button disabled={busy} type="submit">Подтвердить импорт в отдельный черновик</button>
+      </form>}
+      <details><summary>Сопоставление со справочниками ({view.report.mappings.length})</summary>
+        <label>Поиск сопоставления<input value={search} onChange={e => { setSearch(e.target.value); setMappingPage(1) }} /></label>
+        <p>Совпадение по полному названию — предложение. Проверьте его, особенно при смешении учебных годов.</p>
+        <ul className="catalog-list">{mappings.slice((mappingPage - 1) * 25, mappingPage * 25).map(m => <li key={m.key}>
+          <label>{kinds[m.kind]}: {m.label || 'Без названия'} · {statuses[m.status]}<select value={m.catalogId ?? ''} disabled={busy || !canEdit} onChange={e => void action(() => api<View>(`/api/planning/imports/${view.id}/mapping`, { method: 'PUT', body: JSON.stringify({ version: view.version, key: m.key, catalogId: e.target.value ? Number(e.target.value) : null }) }, session.token), 'Сопоставление сохранено.')}>
+            <option value="">Не сопоставлено</option>{data[m.kind].map(item => <option key={item.id} value={item.id}>{item.name} · №{item.id}</option>)}
+          </select></label>
+        </li>)}</ul>
+        <button disabled={mappingPage === 1 || busy} onClick={() => setMappingPage(p => p - 1)}>Предыдущие сопоставления</button>
+        <span> Страница {mappingPage} из {Math.max(1, Math.ceil(mappings.length / 25))} </span>
+        <button disabled={mappingPage * 25 >= mappings.length || busy} onClick={() => setMappingPage(p => p + 1)}>Следующие сопоставления</button>
+      </details>
+      <details><summary>Общие пары: требуется подтверждение ({view.report.streamCandidates.length})</summary>
+        <p>Одинаковые дата, время и ресурсы при разных исходных кодах ещё не доказывают поток. Отмечайте пары только после проверки. Явно связанные исходными кодами строки уже объединены.</p>
+        {view.report.streamCandidates.slice((candidatePage - 1) * 25, candidatePage * 25).map(c => <label key={c.key} className="card"><input type="checkbox" disabled={busy || !canEdit} checked={selected.includes(c.key)} onChange={e => setSelected(old => e.target.checked ? [...old, c.key] : old.filter(x => x !== c.key))} />{c.date} · {c.subject} · {c.groups.join(', ')} · занятия №{c.lessonIds.join(', ')}</label>)}
+        <button disabled={candidatePage === 1 || busy} onClick={() => setCandidatePage(p => p - 1)}>Предыдущие общие пары</button>
+        <span> Страница {candidatePage} из {Math.max(1, Math.ceil(view.report.streamCandidates.length / 25))} </span>
+        <button disabled={candidatePage * 25 >= view.report.streamCandidates.length || busy} onClick={() => setCandidatePage(p => p + 1)}>Следующие общие пары</button>
+        {canEdit && view.state === 'draft' && <button disabled={busy || selected.length === 0} onClick={() => void action(() => api<View>(`/api/planning/imports/${view.id}/merge`, { method: 'POST', body: JSON.stringify({ version: view.version, streamKeys: selected }) }, session.token), 'Подтверждённые общие пары объединены; исходные строки сохранены.')}>Объединить выбранные общие пары ({selected.length})</button>}
+      </details>
+      <details><summary>Замечания и пересечения ({view.report.issues.length}{view.report.issuesTruncated ? ', список ограничен' : ''})</summary>
+        <p>Показаны первые 100 примеров. Отчёт сохраняет до 200 примеров каждого вида и полные счётчики замечаний; число пересечений подсчитано полностью. Неизвестные ресурсы и данные не означают отсутствие конфликтов.</p>
+        <ul>{view.report.issues.slice(0, 100).map((issue, i) => <li key={i}>№{issue.lessonIds.join(', ')}: {issue.message}</li>)}</ul>
+      </details>
+      <details><summary>Объём занятий в снимке и доступность</summary>
+        <p>{view.workload.notice}</p>
+        <p>Строк с некорректным временем, исключённых из суммы: {view.workload.invalidTimes}.</p>
+        <h4>Преподаватели: первые 100 строк</h4><ul>{view.workload.teachers.slice(0, 100).map((w, i) => <li key={i}>{w.teacher || 'Не указан'} · {w.subject || 'Не указана'} · {w.kind}: {w.lessons} занятий, {w.minutes} минут</li>)}</ul>
+        <h4>Группы: первые 100 строк</h4><ul>{view.workload.groups.slice(0, 100).map((w, i) => <li key={i}>{w.group}{w.subgroup ? ` п/г ${w.subgroup}` : ''}: {w.lessons} занятий, {w.minutes} минут</li>)}</ul>
+        <p>Полные таблицы входят в скачиваемый отчёт.</p>
+        <h4>Недоступность преподавателей и аудиторий</h4>
+        <ul>{view.availability.map(b => <li key={b.id}>{view.report.mappings.find(m => m.key === b.key)?.label} · {b.date} · {b.startsAt}–{b.endsAt} · {b.reason}{canEdit && <button disabled={busy} onClick={() => void action(() => api<View>(`/api/planning/imports/${view.id}/availability`, { method: 'PUT', body: JSON.stringify({ version: view.version, blocks: view.availability.filter(x => x.id !== b.id) }) }, session.token), 'Ограничение доступности удалено.')}>Удалить ограничение {b.reason}</button>}</li>)}</ul>
+        {canEdit && view.state === 'draft' && <form onSubmit={e => { e.preventDefault(); void action(() => api<View>(`/api/planning/imports/${view.id}/availability`, { method: 'PUT', body: JSON.stringify({ version: view.version, blocks: [...view.availability, { ...block, id: crypto.randomUUID() }] }) }, session.token), 'Ограничение доступности сохранено.') }}>
+          <label>Ресурс ограничения<select required value={block.key} disabled={busy} onChange={e => setBlock({ ...block, key: e.target.value })}><option value="">Выберите ресурс</option>{view.report.mappings.filter(m => m.kind === 'teachers' || m.kind === 'rooms').map(m => <option key={m.key} value={m.key}>{kinds[m.kind]}: {m.label || 'Без названия'} · {m.key}</option>)}</select></label>
+          <label>Дата недоступности<input type="date" required value={block.date} onChange={e => setBlock({ ...block, date: e.target.value })} /></label>
+          <label>Начало недоступности<input type="time" required value={block.startsAt} onChange={e => setBlock({ ...block, startsAt: e.target.value })} /></label>
+          <label>Окончание недоступности<input type="time" required value={block.endsAt} onChange={e => setBlock({ ...block, endsAt: e.target.value })} /></label>
+          <label>Причина недоступности<input required maxLength={300} value={block.reason} onChange={e => setBlock({ ...block, reason: e.target.value })} /></label>
+          <button type="submit" disabled={busy}>Добавить ограничение доступности</button>
+        </form>}
+      </details>
+      {view.state === 'draft' && <details><summary>Автоматическая расстановка: базовый алгоритм</summary>
+        <p>Расчёт меняет время в пределах исходной даты. Задайте разрешённые интервалы сами: это не глобальные звонки ДГТУ. Требуются сопоставления и данные Catalog о вместимости и квалификации. Результат не публикуется. Годовая нагрузка, оборудование и оптимизация пока не входят в расчёт.</p>
+        {slots.map((slot, i) => <fieldset key={i}><legend>Интервал расчёта {i + 1}</legend><label>Начало интервала {i + 1}<input type="time" value={slot.startsAt} disabled={busy || !canEdit} onChange={e => setSlots(old => old.map((s, j) => j === i ? { ...s, startsAt: e.target.value } : s))} /></label><label>Окончание интервала {i + 1}<input type="time" value={slot.endsAt} disabled={busy || !canEdit} onChange={e => setSlots(old => old.map((s, j) => j === i ? { ...s, endsAt: e.target.value } : s))} /></label>{canEdit && <button disabled={busy || slots.length === 1} onClick={() => setSlots(old => old.filter((_, j) => j !== i))}>Удалить интервал {i + 1}</button>}</fieldset>)}
+        {canEdit && <div className="actions"><button disabled={busy || slots.length >= 20} onClick={() => setSlots(old => [...old, { startsAt: '14:15', endsAt: '15:50' }])}>Добавить интервал расчёта</button><button disabled={busy} onClick={() => void calculate()}>Рассчитать расстановку</button></div>}
+        {calculation && <>
+          <p role="status">Размещено: {calculation.placed.length}; не размещено: {calculation.unplaced.length}.</p><p>{calculation.notice}</p>
+          <ul>{calculation.unplaced.slice(0, 100).map(x => <li key={x.id}>№{x.id}: {x.reason}</li>)}</ul>
+          <ul>{calculation.placed.slice(0, 100).map(x => <li key={x.id}>№{x.id}: {x.date} · {x.startsAt}–{x.endsAt} · {x.subject}</li>)}</ul>
+          <button onClick={() => download(new Blob([JSON.stringify(calculation, null, 2)], { type: 'application/json' }), `StudyFlow-calculation-${calculation.id}.json`)}>Скачать результат расчёта</button>
+          {canEdit && <button disabled={busy || calculation.unplaced.length > 0} onClick={() => void action(() => api<View>(`/api/planning/imports/${view.id}/calculations/${calculation.id}/apply`, { method: 'POST' }, session.token), 'Расчёт применён к отдельному черновику. Расписание не опубликовано.')}>Применить весь расчёт к черновику</button>}
+        </>}
+      </details>}
+      <h4>Занятия импортированного черновика</h4>
+      <label>Группа в импорте<select value={group} onChange={e => { setRows(null); setGroup(e.target.value); setPage(1) }}><option value="">Все группы</option>{view.groups.map(g => <option key={g.id} value={g.name}>{g.name}</option>)}</select></label>
+      <label>Импорт: с даты<input type="date" value={from} onChange={e => { setRows(null); setFrom(e.target.value); setPage(1) }} /></label>
+      <label>Импорт: по дату<input type="date" value={to} onChange={e => { setRows(null); setTo(e.target.value); setPage(1) }} /></label>
+      <p role="status">{loadingRows ? 'Загружаем занятия импорта…' : `Найдено занятий: ${rows?.total ?? 0}`}</p>
+      {editing && <form onSubmit={saveLesson} className="card">
+        <h4>Изменение импортированного занятия №{editing.id}</h4>
+        <label>Дата импортированного занятия<input type="date" required value={editing.date} onChange={e => setEditing({ ...editing, date: e.target.value })} /></label>
+        <label>Начало импортированного занятия<input type="time" required value={editing.startsAt} onChange={e => setEditing({ ...editing, startsAt: e.target.value })} /></label>
+        <label>Окончание импортированного занятия<input type="time" required value={editing.endsAt} onChange={e => setEditing({ ...editing, endsAt: e.target.value })} /></label>
+        <label>Вид импортированного занятия<input required maxLength={100} value={editing.kind} onChange={e => setEditing({ ...editing, kind: e.target.value })} /></label>
+        {editing.participants.map((p, i) => <label key={i}>Подгруппа {p.name} (0 — вся группа)<input type="number" min={0} required value={p.subgroup} onChange={e => setEditing({ ...editing, participants: editing.participants.map((q, j) => j === i ? { ...q, subgroup: Number(e.target.value) } : q) })} /></label>)}
+        <button disabled={busy} type="submit">Сохранить импортированное занятие</button><button disabled={busy} type="button" onClick={() => setEditing(null)}>Отменить изменение импортированного занятия</button>
+      </form>}
+      <ul className="catalog-list">{rows?.lessons.map(l => <li key={l.id} className="card">
+        <h4>№{l.id}: {l.subject} · {l.kind}</h4>
+        <p>{l.date} · {l.startsAt}–{l.endsAt} · пара {l.lessonNumber} · {l.weekTypeName ?? `Неизвестный тип недели №${l.weekTypeId}`}{l.isReplacement ? ' · Замена' : ''}</p>
+        <p>{l.participants.map(p => `${p.name}${p.subgroup ? ` п/г ${p.subgroup}` : ''}`).join(', ')} · {l.teacher || 'Преподаватель не указан'} · {l.room || 'Аудитория не указана'}</p>
+        <details><summary>Сведения источника занятия №{l.id}</summary><p>{l.subjectLabel}</p><p>Исходные коды: {l.sourceRowIds.join(', ')}; индексы normalized-schedule: {l.sourceIndices.join(', ')}. Полные исходные поля доступны в сохранённом ZIP.</p></details>
+        {canEdit && view.state === 'draft' && <button disabled={busy} onClick={() => setEditing(l)}>Изменить импортированное занятие №{l.id}</button>}
+      </li>)}</ul>
+      <button disabled={page === 1 || loadingRows || busy} onClick={() => { setRows(null); setPage(p => p - 1) }}>Предыдущие занятия импорта</button><span> Страница {page} </span><button disabled={!rows || page * 100 >= rows.total || loadingRows || busy} onClick={() => { setRows(null); setPage(p => p + 1) }}>Следующие занятия импорта</button>
+    </>}
+  </section>
+}
