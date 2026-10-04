@@ -24,7 +24,7 @@ record ImportDocument(JsonElement Metadata, SourceGroup[] Groups, ImportedLesson
     ImportMapping[] Mappings, string[] Warnings, AvailabilityBlock[]? Availability = null);
 record ImportReport(int SourceRows, int Lessons, int Groups, int EmptyGroups, int SubgroupRows,
     int Replacements, int Unmapped, int Ambiguous, int ConflictCount, bool IssuesTruncated,
-    ImportMapping[] Mappings, StreamCandidate[] StreamCandidates, ImportIssue[] Issues, string[] Warnings, Dictionary<string, int> IssueCounts);
+    ImportMapping[] Mappings, StreamCandidate[] StreamCandidates, ImportIssue[] Issues, string[] Warnings, Dictionary<string, int> IssueCounts, bool ConflictScanIncomplete);
 
 static partial class DgtuImport
 {
@@ -82,6 +82,7 @@ static partial class DgtuImport
         var year = manifest.GetProperty("academicYear").GetString();
         if (string.IsNullOrWhiteSpace(year) || file.Metadata.GetProperty("academicYear").GetString() != year ||
             file.Groups is null || file.Lessons is null || file.Groups.Length > 5000 || file.Lessons.Length > 100000 ||
+            file.Groups.Any(x => x is null) ||
             manifest.GetProperty("rowCount").GetInt32() != file.Lessons.Length ||
             manifest.GetProperty("downloadedGroups").GetInt32() != file.Groups.Length ||
             file.Groups.Select(x => x.Id).Distinct().Count() != file.Groups.Length ||
@@ -101,6 +102,7 @@ static partial class DgtuImport
         {
             ct.ThrowIfCancellationRequested();
             var row = file.Lessons[index];
+            if (row is null) throw new InvalidDataException($"Пустая исходная строка №{index + 1}.");
             if (!groups.TryGetValue(row.SourceGroupId, out var group) || row.SourceGroupName != group.Name ||
                 row.Raw.ValueKind != JsonValueKind.Object || row.Raw.GetProperty("учебныйГод").GetString() != year ||
                 row.SourceLessonId <= 0 || row.SourceRowIds is null || row.SourceRowIds.Length is < 1 or > 100 ||
@@ -160,7 +162,7 @@ static partial class DgtuImport
     public static ImportDocument Merge(ImportDocument document, string[] keys)
     {
         var candidates = Candidates(document).ToDictionary(x => x.Key);
-        if (keys.Length > candidates.Count || keys.Distinct().Count() != keys.Length || keys.Any(x => !candidates.ContainsKey(x)))
+        if (keys.Length > candidates.Count || keys.Distinct().Count() != keys.Length || keys.Any(x => x is null || !candidates.ContainsKey(x)))
             throw new InvalidDataException("Список подтверждённых общих пар устарел или некорректен.");
         var lessons = document.Lessons.ToDictionary(x => x.Id);
         foreach (var key in keys)
@@ -243,6 +245,9 @@ static partial class DgtuImport
         // По датам и ресурсам: различные подгруппы не конфликтуют по группе.
         // Неизвестные/нулевые идентификаторы преподавателей не считаются одним человеком.
         var pairs = new HashSet<(int, int)>();
+        var signatures = document.Lessons.ToDictionary(x => x.Id, Signature);
+        var comparisons = 0;
+        var scanIncomplete = false;
         var buckets = new Dictionary<string, List<ImportedLesson>>();
         foreach (var l in document.Lessons.Where(ValidTime))
         {
@@ -260,10 +265,12 @@ static partial class DgtuImport
         }
         foreach (var (key, bucket) in buckets)
         {
+            if (scanIncomplete) break;
             var sorted = bucket.OrderBy(x => x.StartsAt, StringComparer.Ordinal).ToArray();
-            for (var i = 0; i < sorted.Length; i++)
+            for (var i = 0; i < sorted.Length && !scanIncomplete; i++)
             for (var j = i + 1; j < sorted.Length && string.CompareOrdinal(sorted[j].StartsAt, sorted[i].EndsAt) < 0; j++)
             {
+                if (++comparisons > 1_000_000) { scanIncomplete = true; break; }
                 var a = sorted[i]; var b = sorted[j];
                 if (key.Contains(":g:", StringComparison.Ordinal) && !a.Participants.Any(p => b.Participants.Any(q =>
                     (GroupKey(p) == GroupKey(q) || lookup[GroupKey(p)].CatalogId is { } id && id == lookup[GroupKey(q)].CatalogId)
@@ -271,7 +278,7 @@ static partial class DgtuImport
                 var pair = (Math.Min(a.Id, b.Id), Math.Max(a.Id, b.Id));
                 if (!pairs.Add(pair)) continue;
                 conflictCount++;
-                Issue(Signature(a) == Signature(b) ? "possibleStream" : "conflict",
+                Issue(signatures[a.Id] == signatures[b.Id] ? "possibleStream" : "conflict",
                     "Пересечение ресурсов. Совпадающие пары разных групп требуют подтверждения общего занятия; автоматически не объединяются.", pair.Item1, pair.Item2);
             }
         }
@@ -280,6 +287,6 @@ static partial class DgtuImport
             document.Lessons.Where(x => x.Participants.Any(p => p.Subgroup > 0)).Sum(x => x.SourceIndices.Length),
             document.Lessons.Where(x => x.IsReplacement).Sum(x => x.SourceIndices.Length),
             mappings.Count(x => x.CatalogId is null || x.Status == "missing"), mappings.Count(x => x.Status == "ambiguous"),
-            conflictCount, truncated, mappings, Candidates(document), issues.ToArray(), document.Warnings, issueCounts);
+            conflictCount, truncated, mappings, Candidates(document), issues.ToArray(), document.Warnings, issueCounts, scanIncomplete);
     }
 }

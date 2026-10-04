@@ -7,7 +7,7 @@ type Participant = { sourceGroupId: number | null; name: string; subgroup: numbe
 type Lesson = { id: number; date: string; startsAt: string; endsAt: string; subjectLabel: string; subject: string; kind: string; teacher: string; room: string; weekTypeId: number; weekTypeName: string | null; lessonNumber: number; isReplacement: boolean; participants: Participant[]; sourceIndices: number[]; sourceRowIds: number[] }
 type Mapping = { key: string; kind: keyof Data; label: string; catalogId: number | null; status: string; candidates: number[] }
 type Candidate = { key: string; lessonIds: number[]; date: string; subject: string; groups: string[] }
-type Report = { sourceRows: number; lessons: number; groups: number; emptyGroups: number; subgroupRows: number; replacements: number; unmapped: number; ambiguous: number; conflictCount: number; issuesTruncated: boolean; mappings: Mapping[]; streamCandidates: Candidate[]; issues: { code: string; message: string; lessonIds: number[] }[]; warnings: string[] }
+type Report = { sourceRows: number; lessons: number; groups: number; emptyGroups: number; subgroupRows: number; replacements: number; unmapped: number; ambiguous: number; conflictCount: number; conflictScanIncomplete: boolean; issuesTruncated: boolean; mappings: Mapping[]; streamCandidates: Candidate[]; issues: { code: string; message: string; lessonIds: number[] }[]; warnings: string[] }
 type Summary = { id: string; name: string; state: string; version: number }
 type Block = { id: string; key: string; date: string; startsAt: string; endsAt: string; reason: string }
 type Slot = { startsAt: string; endsAt: string }
@@ -107,7 +107,7 @@ export default function ImportPanel({ session, data }: { session: Session; data:
       <label>Архив расписания ДГТУ (ZIP, до 128 МиБ)<input type="file" accept=".zip,application/zip" required disabled={busy} onChange={e => setFile(e.target.files?.[0] ?? null)} /></label>
       <button type="submit" disabled={busy || !file}>Предварительный просмотр архива</button>
     </form>}
-    <label>Сохранённые импорты<select value={view?.id ?? ''} disabled={busy} onChange={e => { if (e.target.value) open(e.target.value) }}>
+    <label>Сохранённые импорты<select aria-label="Сохранённые импорты" value={view?.id ?? ''} disabled={busy} onChange={e => { if (e.target.value) open(e.target.value) }}>
       <option value="">Выберите импорт</option>{list.map(item => <option key={item.id} value={item.id}>{item.name} · {item.state === 'draft' ? 'Черновик' : 'Предпросмотр'}</option>)}
     </select></label>
     {view && <>
@@ -115,6 +115,7 @@ export default function ImportPanel({ session, data }: { session: Session; data:
       <p>Учебный год {view.metadata.academicYear} · {view.metadata.dateRange.from}–{view.metadata.dateRange.to}</p>
       <p>Исходных строк: {view.report.sourceRows}; занятий: {view.report.lessons}; групп: {view.report.groups}; пустых групп: {view.report.emptyGroups}; строк с подгруппами: {view.report.subgroupRows}; замен: {view.report.replacements}.</p>
       <p>Не сопоставлено: {view.report.unmapped}; неоднозначных сопоставлений: {view.report.ambiguous}; пересечений: {view.report.conflictCount}; кандидатов на общие пары: {view.report.streamCandidates.length}.</p>
+      {view.report.conflictScanIncomplete && <p role="alert" className="error">Проверка пересечений ограничена после 1 000 000 сравнений. Число найденных пересечений и их счётчики неполные; требуется проверка этого чрезмерно плотного набора.</p>}
       <ul>{view.report.warnings.map(w => <li key={w}>{w}</li>)}</ul>
       <div className="actions">
         <button disabled={busy} onClick={() => open(view.id)}>Обновить отчёт импорта</button>
@@ -147,7 +148,7 @@ export default function ImportPanel({ session, data }: { session: Session; data:
         {canEdit && view.state === 'draft' && <button disabled={busy || selected.length === 0} onClick={() => void action(() => api<View>(`/api/planning/imports/${view.id}/merge`, { method: 'POST', body: JSON.stringify({ version: view.version, streamKeys: selected }) }, session.token), 'Подтверждённые общие пары объединены; исходные строки сохранены.')}>Объединить выбранные общие пары ({selected.length})</button>}
       </details>
       <details><summary>Замечания и пересечения ({view.report.issues.length}{view.report.issuesTruncated ? ', список ограничен' : ''})</summary>
-        <p>Показаны первые 100 примеров. Отчёт сохраняет до 200 примеров каждого вида и полные счётчики замечаний; число пересечений подсчитано полностью. Неизвестные ресурсы и данные не означают отсутствие конфликтов.</p>
+        <p>Показаны первые 100 примеров. Отчёт сохраняет до 200 примеров каждого вида. Счётчики полные, если выше нет предупреждения об ограничении проверки пересечений. Неизвестные ресурсы и данные не означают отсутствие конфликтов.</p>
         <ul>{view.report.issues.slice(0, 100).map((issue, i) => <li key={i}>№{issue.lessonIds.join(', ')}: {issue.message}</li>)}</ul>
       </details>
       <details><summary>Объём занятий в снимке и доступность</summary>
@@ -159,7 +160,7 @@ export default function ImportPanel({ session, data }: { session: Session; data:
         <h4>Недоступность преподавателей и аудиторий</h4>
         <ul>{view.availability.map(b => <li key={b.id}>{view.report.mappings.find(m => m.key === b.key)?.label} · {b.date} · {b.startsAt}–{b.endsAt} · {b.reason}{canEdit && <button disabled={busy} onClick={() => void action(() => api<View>(`/api/planning/imports/${view.id}/availability`, { method: 'PUT', body: JSON.stringify({ version: view.version, blocks: view.availability.filter(x => x.id !== b.id) }) }, session.token), 'Ограничение доступности удалено.')}>Удалить ограничение {b.reason}</button>}</li>)}</ul>
         {canEdit && view.state === 'draft' && <form onSubmit={e => { e.preventDefault(); void action(() => api<View>(`/api/planning/imports/${view.id}/availability`, { method: 'PUT', body: JSON.stringify({ version: view.version, blocks: [...view.availability, { ...block, id: crypto.randomUUID() }] }) }, session.token), 'Ограничение доступности сохранено.') }}>
-          <label>Ресурс ограничения<select required value={block.key} disabled={busy} onChange={e => setBlock({ ...block, key: e.target.value })}><option value="">Выберите ресурс</option>{view.report.mappings.filter(m => m.kind === 'teachers' || m.kind === 'rooms').map(m => <option key={m.key} value={m.key}>{kinds[m.kind]}: {m.label || 'Без названия'} · {m.key}</option>)}</select></label>
+          <label>Ресурс ограничения<select aria-label="Ресурс ограничения" required value={block.key} disabled={busy} onChange={e => setBlock({ ...block, key: e.target.value })}><option value="">Выберите ресурс</option>{view.report.mappings.filter(m => m.kind === 'teachers' || m.kind === 'rooms').map(m => <option key={m.key} value={m.key}>{kinds[m.kind]}: {m.label || 'Без названия'} · {m.key}</option>)}</select></label>
           <label>Дата недоступности<input type="date" required value={block.date} onChange={e => setBlock({ ...block, date: e.target.value })} /></label>
           <label>Начало недоступности<input type="time" required value={block.startsAt} onChange={e => setBlock({ ...block, startsAt: e.target.value })} /></label>
           <label>Окончание недоступности<input type="time" required value={block.endsAt} onChange={e => setBlock({ ...block, endsAt: e.target.value })} /></label>
@@ -180,7 +181,7 @@ export default function ImportPanel({ session, data }: { session: Session; data:
         </>}
       </details>}
       <h4>Занятия импортированного черновика</h4>
-      <label>Группа в импорте<select value={group} onChange={e => { setRows(null); setGroup(e.target.value); setPage(1) }}><option value="">Все группы</option>{view.groups.map(g => <option key={g.id} value={g.name}>{g.name}</option>)}</select></label>
+      <label>Группа в импорте<select aria-label="Группа в импорте" value={group} onChange={e => { setRows(null); setGroup(e.target.value); setPage(1) }}><option value="">Все группы</option>{view.groups.map(g => <option key={g.id} value={g.name}>{g.name}</option>)}</select></label>
       <label>Импорт: с даты<input type="date" value={from} onChange={e => { setRows(null); setFrom(e.target.value); setPage(1) }} /></label>
       <label>Импорт: по дату<input type="date" value={to} onChange={e => { setRows(null); setTo(e.target.value); setPage(1) }} /></label>
       <p role="status">{loadingRows ? 'Загружаем занятия импорта…' : `Найдено занятий: ${rows?.total ?? 0}`}</p>

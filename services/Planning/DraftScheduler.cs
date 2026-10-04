@@ -29,7 +29,7 @@ static class DraftScheduler
     }
     public static void ValidateAvailability(AvailabilityBlock[]? blocks, ImportMapping[] mappings)
     {
-        if (blocks is null || blocks.Length > 2000 || blocks.Select(x => x.Id).Distinct().Count() != blocks.Length)
+        if (blocks is null || blocks.Length > 2000 || blocks.Any(x => x is null) || blocks.Select(x => x.Id).Distinct().Count() != blocks.Length)
             throw new InvalidDataException("Допустимо до 2000 уникальных ограничений доступности.");
         foreach (var block in blocks)
         {
@@ -54,13 +54,13 @@ static class DraftScheduler
             a.Participants.Any(p => b.Participants.Any(q => Same(DgtuImport.GroupKey(p), DgtuImport.GroupKey(q), mappings) && (p.Subgroup == 0 || q.Subgroup == 0 || p.Subgroup == q.Subgroup))));
     public static CalculationResult Calculate(ImportDocument document, int version, TimeSlot[]? slots, Dictionary<string, CatalogItem[]> catalog, CancellationToken ct = default)
     {
-        if (slots is null || slots.Length is < 1 or > 20 || slots.Any(s => !Time(s.StartsAt) || !Time(s.EndsAt) || string.CompareOrdinal(s.StartsAt, s.EndsAt) >= 0))
+        if (slots is null || slots.Length is < 1 or > 20 || slots.Any(s => s is null || !Time(s.StartsAt) || !Time(s.EndsAt) || string.CompareOrdinal(s.StartsAt, s.EndsAt) >= 0))
             throw new InvalidDataException("Укажите от 1 до 20 временных интервалов HH:mm; начало раньше окончания.");
         var mappings = DgtuImport.Map(document, catalog).ToDictionary(x => x.Key);
         var uncertainStreams = DgtuImport.Candidates(document).SelectMany(x => x.LessonIds).ToHashSet();
         var placed = new List<ImportedLesson>();
         var unplaced = new List<UnplacedLesson>();
-        var byDate = new Dictionary<string, List<ImportedLesson>>();
+        var byDate = new Dictionary<string, Dictionary<string, List<ImportedLesson>>>();
         foreach (var l in document.Lessons.OrderBy(x => x.Date).ThenByDescending(x => x.Participants.Length).ThenBy(x => x.StartsAt).ThenBy(x => x.Id))
         {
             ct.ThrowIfCancellationRequested();
@@ -82,6 +82,10 @@ static class DraftScheduler
             }
             if (problem is not null) { unplaced.Add(new(l.Id, problem)); continue; }
             if (!byDate.TryGetValue(l.Date, out var day)) byDate[l.Date] = day = [];
+            var resources = l.Participants.Select(p => $"groups:{mappings[DgtuImport.GroupKey(p)].CatalogId}")
+                .Concat([$"teachers:{mappings[DgtuImport.TeacherKey(l)].CatalogId}", $"rooms:{mappings[DgtuImport.RoomKey(l)].CatalogId}"])
+                .Concat(l.SourceTeacherId > 0 ? [$"source-teacher:{l.SourceTeacherId}"] : Array.Empty<string>()).Distinct().ToArray();
+            var neighbours = resources.Where(day.ContainsKey).SelectMany(key => day[key]).DistinctBy(x => x.Id).ToArray();
             var duration = Duration(l);
             // Сначала сохраняем исходное время, если оно входит в заданные интервалы.
             var starts = new List<string>();
@@ -91,10 +95,18 @@ static class DraftScheduler
             foreach (var start in starts.Distinct())
             {
                 var candidate = l with { StartsAt = start, EndsAt = TimeOnly.ParseExact(start, "HH:mm", CultureInfo.InvariantCulture).AddMinutes(duration).ToString("HH:mm") };
-                if (!Unavailable(candidate, document, mappings) && !day.Any(other => Conflicts(candidate, other, mappings))) { selected = candidate; break; }
+                if (!Unavailable(candidate, document, mappings) && !neighbours.Any(other => Conflicts(candidate, other, mappings))) { selected = candidate; break; }
             }
             if (selected is null) unplaced.Add(new(l.Id, "В заданных интервалах этой даты нет места без пересечений и ограничений доступности. Алгоритм без перебора может не найти существующее решение."));
-            else { placed.Add(selected); day.Add(selected); }
+            else
+            {
+                placed.Add(selected);
+                foreach (var key in resources)
+                {
+                    if (!day.TryGetValue(key, out var bucket)) day[key] = bucket = [];
+                    bucket.Add(selected);
+                }
+            }
         }
         return new(Guid.NewGuid(), version, slots, placed.OrderBy(x => x.Id).ToArray(), unplaced.ToArray(),
             "Базовый последовательный алгоритм без поиска оптимума. Переставляет время только внутри исходной даты, сохраняет длительность, преподавателя, аудиторию, участников, подгруппы и тип недели. Требует полных сопоставлений, квалификации и вместимости. Оборудование, нормативная нагрузка, повторения и переходы между площадками ещё не моделируются; отсутствие требований в источнике не доказывает, что их нет. Результат сохраняется отдельно и применяется только явно, при размещении всех занятий. Публикация не выполняется.");

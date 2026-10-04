@@ -39,3 +39,9 @@ jobs:
           bash scripts/smoke.sh
       - if: always()
         run: docker compose logs && docker compose down
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-failure
+          path: frontend/test-results
+          if-no-files-found: ignore

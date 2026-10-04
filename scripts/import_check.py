@@ -100,6 +100,10 @@ calculation = request('POST', root + '/calculate', {'version': current['version'
 assert len(calculation['placed']) == 2 and not calculation['unplaced']
 assert next(x for x in calculation['placed'] if x['id'] == lesson['id'])['startsAt'] == '09:00'
 assert request('GET', root + '/lessons', token=dispatcher)['lessons'][0]['startsAt'] == '11:00', 'Расчёт применился автоматически'
+request('PUT', '/api/catalog/rooms/' + str(room['id']), {'name': room['name'], 'capacity': 1, 'roomType': room['roomType'], 'equipmentIds': room['equipmentIds']}, dispatcher)
+request('POST', root + '/calculations/' + calculation['id'] + '/apply', token=dispatcher, expected=400)
+assert request('GET', root + '/lessons', token=dispatcher)['lessons'][0]['startsAt'] == '11:00', 'Изменившаяся вместимость не перепроверена'
+request('PUT', '/api/catalog/rooms/' + str(room['id']), {'name': room['name'], 'capacity': 60, 'roomType': room['roomType'], 'equipmentIds': room['equipmentIds']}, dispatcher)
 current = request('POST', root + '/calculations/' + calculation['id'] + '/apply', token=dispatcher)
 assert request('GET', root + '/lessons', token=dispatcher)['lessons'][0]['startsAt'] == '09:00'
 request('POST', root + '/calculations/' + calculation['id'] + '/apply', token=dispatcher, expected=409)

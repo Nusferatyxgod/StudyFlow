@@ -80,8 +80,13 @@ var smallRoom = data.ToDictionary(x => x.Key, x => x.Value);
 smallRoom["rooms"] = [data["rooms"][0] with { Capacity = 30 }];
 Check(DraftScheduler.Calculate(merged, 1, slots, smallRoom).Unplaced.Single().Reason.Contains("мест"), "Не проверена суммарная вместимость потока.");
 Check(DraftScheduler.Calculate(blocked, 1, [slots[0]], data).Unplaced.Length == 1, "Неразмещённое занятие потеряно.");
+var laterSubject = merged with { Lessons = [merged.Lessons[0], merged.Lessons[0] with { Id = 5, SubjectLabel = "пр Базы данных", Kind = "пр", Participants = [new(101, "ИС-21", 1)] }] };
+var staggered = DraftScheduler.Calculate(laterSubject, 1, slots, data);
+Check(staggered.Placed.Length == 2 && staggered.Placed.Select(x => x.StartsAt).Distinct().Count() == 2, "Расчёт не устранил конфликт преподавателя/аудитории.");
 var changed = merged with { Mappings = [new(DgtuImport.RoomKey(merged.Lessons[0]), "rooms", "Аудитория 201", null, "manual", [])] };
 Check(DgtuImport.Map(changed, data).Single(x => x.Kind == "rooms").CatalogId is null, "Ручное снятие сопоставления потеряно.");
+var dense = merged with { Lessons = Enumerable.Range(1, 1500).Select(id => merged.Lessons[0] with { Id = id, SourceTeacherId = null, Teacher = "", Room = "", Participants = [new(101, "ИС-21", 0)] }).ToArray() };
+Check(DgtuImport.Report(dense, emptyCatalog).ConflictScanIncomplete, "Чрезмерный набор пересечений должен явно ограничивать проверку.");
 if (args.Length == 2 && args[0] == "--fixture")
 {
     SourceRow[] fixture = [Row(101, 1, [1]), Row(102, 2, [2]), Row(101, 3, [3], 1) with { Date = "2026-10-06", IsReplacement = true }];
@@ -92,7 +97,7 @@ if (args.Length == 2 && args[0] == "--archive")
 {
     var document = DgtuImport.Parse(File.ReadAllBytes(args[1]));
     var report = DgtuImport.Report(document, emptyCatalog);
-    Check(report.SourceRows == 29687 && report.Groups == 319 && report.SubgroupRows == 3174 && report.Replacements == 18, "Реальный снимок обработан с потерями.");
+    Check(report.SourceRows == 29687 && report.Groups == 319 && report.SubgroupRows == 3174 && report.Replacements == 18 && !report.ConflictScanIncomplete, "Реальный снимок обработан с потерями или ограничением поиска.");
     Console.WriteLine(JsonSerializer.Serialize(new { report.SourceRows, report.Lessons, report.Groups, report.EmptyGroups, report.SubgroupRows, report.Replacements, report.ConflictCount, candidates = report.StreamCandidates.Length, report.IssuesTruncated }, DgtuImport.Json));
 }
 Console.WriteLine("Проверки импорта, потоков, подгрупп, сопоставлений и повреждений ZIP прошли.");

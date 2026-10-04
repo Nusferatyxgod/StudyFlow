@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Globalization;
 using System.Text.Json;
 using Npgsql;
 using NpgsqlTypes;
@@ -78,7 +79,9 @@ sealed class ImportStore(NpgsqlDataSource source, CatalogClient catalog)
     }
     public async Task<IResult> Lessons(Guid id, string? group, string? from, string? to, int? page, CancellationToken ct)
     {
-        if (page is < 1 || group?.Length > 150 || from?.Length > 10 || to?.Length > 10)
+        if (page is < 1 || group?.Length > 150 ||
+            !string.IsNullOrEmpty(from) && !DateOnly.TryParseExact(from, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _) ||
+            !string.IsNullOrEmpty(to) && !DateOnly.TryParseExact(to, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
             return Results.BadRequest(new { message = "Некорректные фильтры." });
         var saved = await Read(id, ct);
         if (saved is null) return Results.NotFound();
@@ -135,7 +138,7 @@ sealed class ImportStore(NpgsqlDataSource source, CatalogClient catalog)
         if (saved.State != "draft") throw new InvalidDataException("Сначала подтвердите импорт в черновик.");
         var previous = saved.Document.Lessons.SingleOrDefault(x => x.Id == lessonId) ?? throw new InvalidDataException("Занятие не найдено.");
         if (string.IsNullOrWhiteSpace(input.Kind) || input.Kind.Length > 100 || input.Participants is null || input.Participants.Length is < 1 or > 500 ||
-            input.Participants.Any(p => p.Subgroup < 0 || !previous.Participants.Any(q => q.SourceGroupId == p.SourceGroupId && q.Name == p.Name)) ||
+            input.Participants.Any(p => p is null || p.Subgroup < 0 || !previous.Participants.Any(q => q.SourceGroupId == p.SourceGroupId && q.Name == p.Name)) ||
             input.Participants.Select(p => (p.SourceGroupId, p.Name)).Distinct().Count() != previous.Participants.Select(p => (p.SourceGroupId, p.Name)).Distinct().Count())
             throw new InvalidDataException("Сохраните состав групп; укажите корректные подгруппы и вид занятия.");
         var lesson = previous with { Date = input.Date, StartsAt = input.StartsAt, EndsAt = input.EndsAt, Kind = input.Kind.Trim(), Participants = input.Participants.Distinct().ToArray() };
