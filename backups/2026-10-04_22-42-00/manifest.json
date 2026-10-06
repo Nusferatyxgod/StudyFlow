@@ -1,0 +1,34 @@
+{
+  "createdAt": "2026-10-04T22:42:00.515170+03:00",
+  "files": [
+    {
+      "database": "catalog",
+      "file": "catalog.dump",
+      "bytes": 6548066,
+      "sha256": "bfeacb88fd3c4f669b3fbde755e2a04d5b7491df954d23ced181fb0a75a826a0",
+      "archiveListVerified": true
+    },
+    {
+      "database": "planning",
+      "file": "planning.dump",
+      "bytes": 9448552,
+      "sha256": "aaaffaa54f25cfaed2b4cf077c519c94fb0fe59f3ba296cbc953cb309eaf9419",
+      "archiveListVerified": true
+    },
+    {
+      "database": "published",
+      "file": "published.dump",
+      "bytes": 614083,
+      "sha256": "4c646f823c9e8a4b9ba2bebfbd87188c1c5be22e21b6f4235ec6e4613c879642",
+      "archiveListVerified": true
+    },
+    {
+      "database": "identity",
+      "file": "identity.dump",
+      "bytes": 6510,
+      "sha256": "5ec5a39bcbcc47119ae548b0c918f4daa9686dfc9495d7a0b75f247032897207",
+      "archiveListVerified": true
+    }
+  ],
+  "note": "Каждая БД согласована отдельно. Общая атомарная точка четырёх БД не гарантируется."
+}

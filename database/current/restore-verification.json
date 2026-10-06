@@ -1,0 +1,53 @@
+[
+  {
+    "database": "catalog",
+    "restored": true,
+    "sha256": "b142f2650e158e63a0f967f7ffbbb4e00770f16f3c2fd6560e508aa44c3deed4",
+    "tables": {
+      "catalog_characteristics": 1954,
+      "catalog_import_plans": 15,
+      "catalog_source_bindings": 2005,
+      "equipment": 7,
+      "room_equipment": 153,
+      "rooms": 369,
+      "schema_migrations": 3,
+      "student_groups": 321,
+      "subjects": 618,
+      "teacher_subjects": 1370,
+      "teachers": 657
+    }
+  },
+  {
+    "database": "planning",
+    "restored": true,
+    "sha256": "771aaef376c5825d4d9925f3e8f6f93cd06e41a20d63f0a49292dab6af4e3347",
+    "tables": {
+      "draft_calculations": 0,
+      "import_publication_plans": 1,
+      "imported_drafts": 1,
+      "lessons": 0,
+      "publications": 5,
+      "schema_migrations": 4
+    }
+  },
+  {
+    "database": "published",
+    "restored": true,
+    "sha256": "bf78d2e327bd8566d12f2aa1b81f59d6fa638edca0a5aaabb9bc5c92ce9b02cb",
+    "tables": {
+      "public_snapshot": 1,
+      "published_lessons": 3,
+      "schema_migrations": 1
+    }
+  },
+  {
+    "database": "identity",
+    "restored": true,
+    "sha256": "dbd770839afdaad1f6d2bbe1d9a70252af813fc4d7bed7d11c2b1012d8af63ae",
+    "tables": {
+      "schema_migrations": 1,
+      "sessions": 1,
+      "users": 2
+    }
+  }
+]

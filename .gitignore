@@ -19,3 +19,5 @@ backups/**/*.dump
 backups/**/*.zip
 backups/**/*.key
 StudyFlow_Ключ_бэкапа_*
+backups/before-restore-*/
+!backups/2026-10-04_22-42-00/*.dump
