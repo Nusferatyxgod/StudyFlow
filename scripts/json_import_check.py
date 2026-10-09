@@ -4,6 +4,7 @@ import io
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.request
 import zipfile
@@ -17,9 +18,19 @@ def call(method,path,body=None,token=None,content_type='application/json',expect
     if token:headers['Authorization']='Bearer '+token
     if body is not None and not isinstance(body,bytes):body=json.dumps(body).encode()
     req=urllib.request.Request(base+path,body,headers,method=method)
-    try:
-        with urllib.request.urlopen(req,timeout=180) as r:status,data=r.status,r.read()
-    except urllib.error.HTTPError as e:status,data=e.code,e.read()
+    # В полном CI много последовательных входов с одного адреса nginx.
+    # Повторяется только успешный тестовый вход при 429, не операции импорта.
+    deadline=time.monotonic()+65
+    waiting=False
+    while True:
+        try:
+            with urllib.request.urlopen(req,timeout=180) as r:status,data=r.status,r.read()
+        except urllib.error.HTTPError as e:status,data=e.code,e.read()
+        if method!='POST' or path!='/api/auth/login' or expected!=200 or status!=429 or time.monotonic()>=deadline:break
+        if not waiting:
+            print('Ожидание окончания минутного лимита тестовых входов (HTTP 429)',flush=True)
+            waiting=True
+        time.sleep(1)
     assert status==expected,(path,status,data[:500])
     return data if raw else json.loads(data) if data else None
 
