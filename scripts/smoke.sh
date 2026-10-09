@@ -10,6 +10,7 @@ for attempt in $(seq 1 60); do
 done
 curl -fsS http://localhost:5103/health/ready >/dev/null
 python3 scripts/catalog_check.py
+python3 scripts/subject_teachers_check.py
 curl -fsS http://localhost:8080/ >/dev/null
 curl -fsS http://localhost:8080/api/public/groups | python3 -c 'import json,sys; assert "ИС-21" in json.load(sys.stdin)'
 curl -fsS --get --data-urlencode 'group=ИС-21' http://localhost:8080/api/public/schedule | python3 -c 'import json,sys; assert len(json.load(sys.stdin)) == 2'
