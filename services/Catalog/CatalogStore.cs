@@ -19,7 +19,7 @@ sealed class CatalogStore(NpgsqlDataSource source)
         if(kind!="subjects" && input.Code is not null) return "Код допустим только для дисциплин.";
         if(kind!="teachers" && (input.SubjectIds?.Length??0)>0) return "Список дисциплин допустим только для преподавателей.";
         if((input.TeacherIds?.Length??0)>1000 || (input.ExpectedTeacherIds?.Length??0)>1000 || (input.TeacherIds??[]).Concat(input.ExpectedTeacherIds??[]).Any(x=>x<=0)) return "Некорректные идентификаторы преподавателей.";
-        if(kind!="subjects" && (input.TeacherIds is not null || input.ExpectedTeacherIds is not null)) return "Закрепление преподавателей допустимо только для дисциплин.";
+        if(kind!="subjects" && ((input.TeacherIds?.Length??0)>0 || input.ExpectedTeacherIds is not null)) return "Закрепление преподавателей допустимо только для дисциплин.";
         if(input.ExpectedTeacherIds is not null && input.TeacherIds is null) return "Укажите новый список закреплённых преподавателей.";
         return null;
     }

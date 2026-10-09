@@ -52,7 +52,7 @@ try:
     request("PUT", path, {"name": "Недоступно", "teacherIds": []}, expected=401)
     request("PUT", path, {"name": "Недоступно", "teacherIds": [], "expectedTeacherIds": [a["id"]]}, student["token"], 403)
     request("PUT", path, {"name": subject["name"], "teacherIds": []}, token, 400)
-    request("POST", "/api/catalog/groups", {"name": "Неверный тип", "teacherIds": []}, token, 400)
+    request("POST", "/api/catalog/groups", {"name": "Неверный тип", "teacherIds": [a["id"]]}, token, 400)
     request("POST", "/api/catalog/subjects", {"name": "Неверный ID", "teacherIds": [0]}, token, 400)
     request("POST", "/api/catalog/subjects", {"name": "Неверный преподаватель", "teacherIds": [999999]}, token, 409)
     _, subjects = request("GET", "/api/catalog/subjects", token=token)
@@ -71,6 +71,9 @@ try:
 
     group = create("groups", {"name": "CI группа закрепления", "studentCount": 10})
     room = create("rooms", {"name": "CI аудитория закрепления", "capacity": 20, "roomType": "Лекционная"})
+    # Старый клиент может отправить обратно весь ответ, включая teacherIds: [].
+    _, echoed_room = request("PUT", f"/api/catalog/rooms/{room['id']}", dict(room, capacity=25), token)
+    assert echoed_room["capacity"] == 25
     lesson = {"groupId": group["id"], "teacherId": a["id"], "subjectId": subject["id"], "roomId": room["id"],
               "date": "2026-11-02", "startsAt": "09:00", "endsAt": "10:30", "equipmentIds": []}
     request("POST", "/api/planning/lessons", dict(lesson, teacherId=b["id"]), token, 409)
