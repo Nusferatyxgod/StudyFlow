@@ -3,7 +3,7 @@ using Npgsql;
 using NpgsqlTypes;
 using StudyFlow.Shared;
 
-record PublicationPreviewInput(int Version);
+record PublicationPreviewInput(int Version, int[]? LessonIds = null);
 record PublicationConfirmation(bool AcknowledgeSourceWarnings);
 sealed class ImportPublisher(NpgsqlDataSource source, IHttpClientFactory clients, IConfiguration config, PlanningStore planning)
 {
@@ -27,13 +27,13 @@ sealed class ImportPublisher(NpgsqlDataSource source, IHttpClientFactory clients
                 return Results.Conflict(new { message = "Черновик изменился или импорт ещё не подтверждён. Обновите отчёт." });
             document = JsonSerializer.Deserialize<ImportDocument>(reader.GetString(2), DgtuImport.Json)!;
         }
-        var plan = ImportPublicationModel.Build(id, input.Version, document, await Current(ct));
+        var plan = ImportPublicationModel.Build(id, input.Version, document, await Current(ct), input.LessonIds);
         await using var save = source.CreateCommand("INSERT INTO import_publication_plans(id,draft_id,payload) VALUES ($1,$2,$3)");
         save.Parameters.AddWithValue(plan.Id); save.Parameters.AddWithValue(id);
         save.Parameters.AddWithValue(NpgsqlDbType.Jsonb, JsonSerializer.Serialize(plan, DgtuImport.Json));
         await save.ExecuteNonQueryAsync(ct);
         return Results.Ok(new { plan.Id, plan.SourceVersion, plan.BaseRevision, plan.Added, plan.Changed, plan.Removed, plan.Unchanged,
-            plan.Changes, plan.ChangesTruncated, notice = ImportPublicationModel.Notice });
+            plan.Changes, plan.ChangesTruncated, plan.LessonIds, notice = ImportPublicationModel.Notice });
     }
     public async Task<IResult> Confirm(Guid id, Guid planId, PublicationConfirmation input, CancellationToken ct)
     {

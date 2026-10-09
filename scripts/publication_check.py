@@ -1,7 +1,9 @@
 """Публикация импортированного снимка на изолированном тестовом стенде."""
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
+import subprocess
 import sys
 import time
 import urllib.error
@@ -26,7 +28,7 @@ def call(method, path, body=None, token=None, kind='application/json', expected=
             time.sleep(2)
             continue
         break
-    assert status == expected, (path, status, data[:1000])
+    assert status in (expected if isinstance(expected, tuple) else (expected,)), (path, status, data[:1000])
     return json.loads(data) if data else None
 token = call('POST', '/api/auth/login', {'login': 'dispatcher', 'password': os.environ['DISPATCHER_PASSWORD']})['token']
 student = call('POST', '/api/auth/login', {'login': 'student', 'password': os.environ['STUDENT_PASSWORD']})['token']
@@ -88,4 +90,70 @@ try:
     raise AssertionError('Получатель принял устаревшую базовую версию')
 except urllib.error.HTTPError as error: assert error.code == 409
 assert call('GET', '/api/public/version')['revision'] == current
+# Две правки в одном черновике: публикуется только явно выбранная.
+def public_rows():
+    return call('GET', '/api/public/schedule?group=' + urllib.parse.quote('Импорт-группа-1'))
+def archive_hash():
+    request = urllib.request.Request(base + root + '/archive', headers={'Authorization': 'Bearer ' + token})
+    with urllib.request.urlopen(request, timeout=30) as response:
+        return hashlib.sha256(response.read()).hexdigest()
+original_hash = archive_hash()
+page = call('GET', root + '/lessons?page=1', token=token)
+a, b = page['lessons']
+view = call('PUT', root + '/lessons/' + str(a['id']), {**a, 'version': page['version'], 'startsAt': '12:00', 'endsAt': '13:30'}, token)
+view = call('PUT', root + '/lessons/' + str(b['id']), {**b, 'version': view['version'], 'startsAt': '14:00', 'endsAt': '15:30'}, token)
+assert public_rows() == updated, 'Редактирование опубликовалось автоматически'
+for ids in ([], [a['id'], a['id']], [-1], [2147483647]):
+    call('POST', root + '/publication-preview', {'version': view['version'], 'lessonIds': ids}, token, expected=400)
+plan = call('POST', root + '/publication-preview', {'version': view['version'], 'lessonIds': [a['id']]}, token)
+assert plan['changed'] == 1 and plan['unchanged'] == 0 and plan['lessonIds'] == [a['id']]
+call('POST', root + '/publication-plans/' + plan['id'] + '/confirm', {'acknowledgeSourceWarnings': True}, token)
+partial = public_rows()
+assert next(x for x in partial if x['id'] == updated[0]['id'])['startsAt'] == '12:00'
+assert next(x for x in partial if x['id'] == updated[1]['id']) == updated[1], 'Невыбранная правка опубликована'
+stale_plan = call('POST', root + '/publication-preview', {'version': view['version'], 'lessonIds': [b['id']]}, token)
+version = view['version']
+delete_path = root + '/lessons/' + str(b['id']) + '?version=' + str(version)
+call('DELETE', delete_path, token=student, expected=403)
+call('DELETE', root + '/lessons/2147483647?version=' + str(version), token=token, expected=400)
+with ThreadPoolExecutor(max_workers=2) as pool:
+    attempts = list(pool.map(lambda _: call('DELETE', delete_path, token=token, expected=(200, 409)), range(2)))
+assert sum('version' in item for item in attempts) == 1, 'Параллельное удаление не защищено'
+view = next(item for item in attempts if 'version' in item)
+assert view['removedLessons'] == 1 and view['report']['lessons'] == 1 and view['report']['sourceRows'] == 3
+assert public_rows() == partial, 'Удаление черновика изменило публичные пары'
+call('POST', root + '/publication-plans/' + stale_plan['id'] + '/confirm', {'acknowledgeSourceWarnings': True}, token, expected=409)
+# Удалённая проекция и неизменный исходник переживают перезапуск Planning.
+subprocess.run(['docker', 'compose', 'restart', 'planning'], check=True)
+deadline = time.monotonic() + 65
+while True:
+    try:
+        call('GET', '/api/planning/imports', token=token)
+        break
+    except (AssertionError, urllib.error.URLError):
+        if time.monotonic() >= deadline: raise
+        time.sleep(1)
+view = call('GET', root, token=token)
+removed_page = call('GET', root + '/lessons?removed=true&page=1', token=token)
+assert removed_page['total'] == 1 and removed_page['lessons'][0]['id'] == b['id'] and removed_page['removed']
+assert call('GET', root + '/lessons?page=1', token=token)['total'] == 1
+assert archive_hash() == original_hash
+plan = call('POST', root + '/publication-preview', {'version': view['version'], 'lessonIds': [b['id']]}, token)
+assert plan['removed'] == 1 and plan['changed'] == plan['added'] == 0
+call('POST', root + '/publication-plans/' + plan['id'] + '/confirm', {'acknowledgeSourceWarnings': True}, token)
+remaining = public_rows()
+assert len(remaining) == 1 and remaining[0] == partial[0], 'Удаление затронуло другую пару'
+restore = root + '/lessons/' + str(b['id']) + '/restore'
+call('PUT', restore, {'version': view['version']}, student, expected=403)
+call('PUT', restore, {'version': version}, token, expected=409)
+view = call('PUT', restore, {'version': view['version']}, token)
+assert view['removedLessons'] == 0 and call('GET', root + '/lessons?page=1', token=token)['total'] == 2
+assert public_rows() == remaining, 'Восстановление опубликовалось автоматически'
+plan = call('POST', root + '/publication-preview', {'version': view['version'], 'lessonIds': [b['id']]}, token)
+assert plan['added'] == 1 and plan['changed'] == plan['removed'] == 0
+call('POST', root + '/publication-plans/' + plan['id'] + '/confirm', {'acknowledgeSourceWarnings': True}, token)
+assert len(public_rows()) == 2 and any(x['startsAt'] == '14:00' and x['participants'][0]['subgroup'] == 1 for x in public_rows())
+assert archive_hash() == original_hash
+for group, rows in before.items(): assert call('GET', '/api/public/schedule?group=' + urllib.parse.quote(group)) == rows
+print('Выборочная публикация API: две независимые правки, сохранность невыбранной пары, права, параллельное удаление, восстановление, версии и исходник после перезапуска проверены.')
 print('Публикация API: права, подтверждение, повтор, поток, подгруппа, устаревший просмотр, точечная правка и сохранность остальных групп проверены.')

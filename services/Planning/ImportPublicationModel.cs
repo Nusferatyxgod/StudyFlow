@@ -4,21 +4,32 @@ using StudyFlow.Shared;
 
 record ImportPublicationChange(string Action, PublicLesson? Before, PublicLesson? After);
 record ImportPublicationPlan(Guid Id, Guid DraftId, int SourceVersion, long BaseRevision, ScheduleSnapshot Snapshot,
-    int Added, int Changed, int Removed, int Unchanged, ImportPublicationChange[] Changes, bool ChangesTruncated);
+    int Added, int Changed, int Removed, int Unchanged, ImportPublicationChange[] Changes, bool ChangesTruncated, int[]? LessonIds = null);
 static class ImportPublicationModel
 {
     public const string Notice = "Опубликован снимок источника с возможными ошибками. Вместимость, оснащение, квалификация и все пересечения не подтверждены. Это не результат автоматического составления расписания.";
-    public static ImportPublicationPlan Build(Guid draftId, int version, ImportDocument document, ScheduleSnapshot current)
+    public static ImportPublicationPlan Build(Guid draftId, int version, ImportDocument document, ScheduleSnapshot current, int[]? lessonIds = null)
     {
-        if (document.Lessons.Any(l => !DgtuImport.ValidTime(l))) throw new InvalidDataException("Есть занятия с некорректными датой или временем. Исправьте их в черновике до публикации; строки не удаляются автоматически.");
+        if (lessonIds is not null && (lessonIds.Length is < 1 or > 100000 || lessonIds.Any(x => x <= 0) || lessonIds.Distinct().Count() != lessonIds.Length))
+            throw new InvalidDataException("Выберите от 1 до 100000 разных занятий этого черновика.");
+        var selected = lessonIds?.ToHashSet();
         var prefix = $"import:{draftId}:";
-        var owned = current.Lessons.Where(l => l.OriginKey?.StartsWith(prefix, StringComparison.Ordinal) == true).ToDictionary(l => l.OriginKey!);
+        var known = document.Lessons.Concat(document.RemovedLessons ?? []).Select(l => l.Id).ToHashSet();
+        foreach (var row in current.Lessons.Where(l => l.OriginKey?.StartsWith(prefix, StringComparison.Ordinal) == true))
+            if (int.TryParse(row.OriginKey!.AsSpan(prefix.Length), out var lessonId)) known.Add(lessonId);
+        if (selected is not null && selected.Any(x => !known.Contains(x)))
+            throw new InvalidDataException("Выбранное занятие не принадлежит этому черновику. Обновите просмотр.");
+        var lessons = document.Lessons.Where(l => selected is null || selected.Contains(l.Id)).ToArray();
+        if (lessons.Any(l => !DgtuImport.ValidTime(l))) throw new InvalidDataException("Есть занятия с некорректными датой или временем. Исправьте их в черновике до публикации; строки не удаляются автоматически.");
+        var selectedKeys = selected?.Select(id => prefix + id).ToHashSet(StringComparer.Ordinal);
+        var owned = current.Lessons.Where(l => l.OriginKey?.StartsWith(prefix, StringComparison.Ordinal) == true &&
+            (selectedKeys is null || selectedKeys.Contains(l.OriginKey!))).ToDictionary(l => l.OriginKey!);
         var retained = current.Lessons.Where(l => !owned.ContainsKey(l.OriginKey ?? "")).ToArray();
         var maxId = current.Lessons.Select(l => l.Id).DefaultIfEmpty().Max();
         var imported = new List<PublicLesson>();
         var changes = new List<ImportPublicationChange>();
         int added = 0, changed = 0, removed = 0, unchanged = 0;
-        foreach (var l in document.Lessons)
+        foreach (var l in lessons)
         {
             var key = prefix + l.Id;
             owned.TryGetValue(key, out var old);
@@ -41,6 +52,6 @@ static class ImportPublicationModel
         if (rows.Length > 100000) throw new InvalidDataException("Публичный снимок не должен превышать 100000 занятий.");
         var groups = (current.Groups ?? []).Concat(retained.SelectMany(l => l.Participants?.Select(p => p.Group) ?? [l.Group])).Concat(document.Groups.Select(g => g.Name)).Distinct().Order().ToArray();
         if (groups.Length > 5000) throw new InvalidDataException("Публичный снимок не должен превышать 5000 групп.");
-        return new(Guid.NewGuid(), draftId, version, current.Revision, new(0, "Europe/Moscow", rows, current.Revision, groups, Notice), added, changed, removed, unchanged, changes.Take(100).ToArray(), changes.Count > 100);
+        return new(Guid.NewGuid(), draftId, version, current.Revision, new(0, "Europe/Moscow", rows, current.Revision, groups, Notice), added, changed, removed, unchanged, changes.Take(100).ToArray(), changes.Count > 100, lessonIds);
     }
 }
