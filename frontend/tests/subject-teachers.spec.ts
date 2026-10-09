@@ -46,6 +46,17 @@ test('Преподаватели закрепляются через дисци�
     await expect(row).toContainText(`Закреплённые преподаватели: ${teacherNames[1]}`)
     await expect(row).not.toContainText(teacherNames[0])
 
+    await page.getByRole('button', { name: 'Планирование', exact: true }).click()
+    await page.getByText('Создание занятий вручную', { exact: true }).click()
+    await page.getByLabel('Дисциплина занятия').selectOption({ label: subjectName })
+    const teacherSelect = page.getByLabel('Преподаватель занятия')
+    await expect(teacherSelect.getByRole('option', { name: teacherNames[0], exact: true })).toHaveCount(0)
+    await teacherSelect.selectOption({ label: teacherNames[1] })
+    await page.getByLabel('Дисциплина занятия').selectOption({ label: 'Базы данных' })
+    await expect(teacherSelect).toHaveValue('')
+    await expect(teacherSelect.getByRole('option', { name: teacherNames[1], exact: true })).toHaveCount(0)
+    await page.getByRole('button', { name: 'Управление справочниками', exact: true }).click()
+
     await page.getByRole('button', { name: 'Преподаватели', exact: true }).click()
     await page.getByLabel('Поиск в справочнике').fill(teacherNames[1])
     await page.getByRole('button', { name: `Изменить ${teacherNames[1]}`, exact: true }).click()

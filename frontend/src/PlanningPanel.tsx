@@ -40,9 +40,14 @@ export default function PlanningPanel({ session, data, loadingCatalog, onCatalog
   }
   const name = (kind: keyof Data, id: number) => data[kind].find(x => x.id === id)?.name ?? `Удалённая запись №${id}`
   const selectors: { field: 'groupId' | 'teacherId' | 'subjectId' | 'roomId'; kind: keyof Data; label: string }[] = [
-    { field: 'groupId', kind: 'groups', label: 'Группа занятия' }, { field: 'teacherId', kind: 'teachers', label: 'Преподаватель занятия' },
-    { field: 'subjectId', kind: 'subjects', label: 'Дисциплина занятия' }, { field: 'roomId', kind: 'rooms', label: 'Аудитория занятия' },
+    { field: 'groupId', kind: 'groups', label: 'Группа занятия' }, { field: 'subjectId', kind: 'subjects', label: 'Дисциплина занятия' },
+    { field: 'teacherId', kind: 'teachers', label: 'Преподаватель занятия' }, { field: 'roomId', kind: 'rooms', label: 'Аудитория занятия' },
   ]
+  const qualifiedTeachers = data.teachers.filter(teacher => teacher.subjectIds.includes(input.subjectId))
+  const selectedTeacherAllowed = qualifiedTeachers.some(teacher => teacher.id === input.teacherId)
+  function select(field: 'groupId' | 'teacherId' | 'subjectId' | 'roomId', value: number) {
+    setInput(current => ({ ...current, [field]: value, ...(field === 'subjectId' && !data.teachers.some(teacher => teacher.id === current.teacherId && teacher.subjectIds.includes(value)) ? { teacherId: 0 } : {}) }))
+  }
   return <section aria-labelledby="planning-title">
     <h2 id="planning-title">Планирование расписания</h2>
     {Object.values(data).some(entries => entries.some(e => e.characteristics?.status === 'test')) && <p role="note" className="source-notice">Часть вместимости и оснащения заполнена предположительно. Перед публикацией уточните реальные условия.</p>}
@@ -61,12 +66,14 @@ export default function PlanningPanel({ session, data, loadingCatalog, onCatalog
     </li>)}</ul>{!lessons.length && <p>Черновик пуст. Добавьте первое занятие.</p>}</>}
     {deleting !== null && <div className="card"><p>Удалить занятие №{deleting} из черновика?</p><button disabled={busy} onClick={() => void action(() => api(`/api/planning/lessons/${deleting}`, { method: 'DELETE' }, session.token), 'Занятие удалено из черновика.')}>Подтвердить удаление занятия</button> <button disabled={busy} onClick={() => setDeleting(null)}>Отмена</button></div>}
     {canEdit && <form onSubmit={save} className="card"><h3>{editing === null ? 'Новое занятие' : `Изменение занятия №${editing}`}</h3><fieldset disabled={busy || loading || loadingCatalog}>
-      {selectors.map(({ field, kind, label }) => <div key={field}><label htmlFor={`lesson-${field}`}>{label}</label><select id={`lesson-${field}`} required value={input[field] || ''} onChange={e => setInput({ ...input, [field]: Number(e.target.value) })}><option value="">Выберите запись</option>{data[kind].map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></div>)}
+      {selectors.map(({ field, kind, label }) => <div key={field}><label htmlFor={`lesson-${field}`}>{label}</label><select id={`lesson-${field}`} required disabled={field === 'teacherId' && !input.subjectId} value={input[field] || ''} onChange={e => select(field, Number(e.target.value))}><option value="">{field === 'teacherId' && !input.subjectId ? 'Сначала выберите дисциплину' : 'Выберите запись'}</option>{field === 'teacherId' && !!input.teacherId && !selectedTeacherAllowed && <option value={input.teacherId} disabled>{name('teachers', input.teacherId)} · нет закрепления</option>}{(field === 'teacherId' ? qualifiedTeachers : data[kind]).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></div>)}
+      {!!input.subjectId && !qualifiedTeachers.length && <p role="status">За этой дисциплиной пока не закреплены преподаватели. Назначьте их в разделе «Дисциплины».</p>}
+      {!!input.teacherId && !selectedTeacherAllowed && <p role="alert">Преподаватель больше не закреплён за дисциплиной. Выберите другого преподавателя или обновите закрепления.</p>}
       <label htmlFor="lesson-date">Дата занятия</label><input id="lesson-date" type="date" min="2000-01-01" max="2100-12-31" required value={input.date} onChange={e => setInput({ ...input, date: e.target.value })} />
       <label htmlFor="lesson-start">Начало занятия</label><input id="lesson-start" type="time" required value={input.startsAt} onChange={e => setInput({ ...input, startsAt: e.target.value })} />
       <label htmlFor="lesson-end">Окончание занятия</label><input id="lesson-end" type="time" required value={input.endsAt} onChange={e => setInput({ ...input, endsAt: e.target.value })} />
       <fieldset><legend>Необходимое оборудование</legend>{data.equipment.map(item => <label key={item.id} className="check"><input type="checkbox" checked={input.equipmentIds.includes(item.id)} onChange={() => setInput({ ...input, equipmentIds: input.equipmentIds.includes(item.id) ? input.equipmentIds.filter(x => x !== item.id) : [...input.equipmentIds, item.id] })} />{item.name}</label>)}</fieldset>
-      <div className="actions"><button type="submit">Сохранить занятие</button>{editing !== null && <button type="button" onClick={reset}>Отменить изменение занятия</button>}</div>
+      <div className="actions"><button type="submit" disabled={!selectedTeacherAllowed}>Сохранить занятие</button>{editing !== null && <button type="button" onClick={reset}>Отменить изменение занятия</button>}</div>
     </fieldset></form>}
     {canEdit && <div className="card"><h3>Публикация</h3><p>Система заново проверит занятия по текущим справочникам. Последняя опубликованная версия доступна до доставки новой.</p><button disabled={busy || loading} onClick={() => setConfirmPublish(true)}>Опубликовать расписание</button>
       {confirmPublish && <div><p>Заменить публичное расписание всех групп на {lessons.length} занятий?{!lessons.length && ' Это очистит публичное расписание.'}</p><button disabled={busy || loading} onClick={() => void action(() => api('/api/planning/publish', { method: 'POST' }, session.token), 'Расписание опубликовано. Откройте вкладку «Расписание».')}>Подтвердить публикацию</button> <button disabled={busy} onClick={() => setConfirmPublish(false)}>Отмена</button></div>}
