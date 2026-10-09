@@ -1,7 +1,8 @@
 using Npgsql;
 using NpgsqlTypes;
-record CatalogInput(string? Name,int? Capacity=null,string? RoomType=null,int? StudentCount=null,string? Code=null,int[]? EquipmentIds=null,int[]? SubjectIds=null,bool EquipmentKnown=true);
-record CatalogEntry(int Id,string Name,int? Capacity,string? RoomType,int? StudentCount,string? Code,int[] EquipmentIds,int[] SubjectIds,bool EquipmentKnown=true,string[]? SourceIds=null,Characteristics? Characteristics=null);
+record CatalogInput(string? Name,int? Capacity=null,string? RoomType=null,int? StudentCount=null,string? Code=null,int[]? EquipmentIds=null,int[]? SubjectIds=null,bool EquipmentKnown=true,int[]? TeacherIds=null,int[]? ExpectedTeacherIds=null);
+record CatalogEntry(int Id,string Name,int? Capacity,string? RoomType,int? StudentCount,string? Code,int[] EquipmentIds,int[] SubjectIds,bool EquipmentKnown=true,string[]? SourceIds=null,Characteristics? Characteristics=null,int[]? TeacherIds=null);
+sealed class CatalogConflictException(string message) : Exception(message);
 sealed class CatalogStore(NpgsqlDataSource source)
 {
     private static readonly Dictionary<string,string> Tables=new() { ["rooms"]="rooms",["groups"]="student_groups",["teachers"]="teachers",["subjects"]="subjects",["equipment"]="equipment" };
@@ -17,6 +18,9 @@ sealed class CatalogStore(NpgsqlDataSource source)
         if(kind!="groups" && input.StudentCount is not null) return "Численность допустима только для групп.";
         if(kind!="subjects" && input.Code is not null) return "Код допустим только для дисциплин.";
         if(kind!="teachers" && (input.SubjectIds?.Length??0)>0) return "Список дисциплин допустим только для преподавателей.";
+        if((input.TeacherIds?.Length??0)>1000 || (input.ExpectedTeacherIds?.Length??0)>1000 || (input.TeacherIds??[]).Concat(input.ExpectedTeacherIds??[]).Any(x=>x<=0)) return "Некорректные идентификаторы преподавателей.";
+        if(kind!="subjects" && (input.TeacherIds is not null || input.ExpectedTeacherIds is not null)) return "Закрепление преподавателей допустимо только для дисциплин.";
+        if(input.ExpectedTeacherIds is not null && input.TeacherIds is null) return "Укажите новый список закреплённых преподавателей.";
         return null;
     }
     public async Task<List<CatalogEntry>> ListAsync(string kind,CancellationToken ct)
@@ -62,10 +66,11 @@ sealed class CatalogStore(NpgsqlDataSource source)
         var code=kind=="subjects" ? "e.code" : "NULL::text";
         var equipment=kind=="rooms" ? "ARRAY(SELECT equipment_id FROM room_equipment WHERE room_id=e.id ORDER BY equipment_id)" : "ARRAY[]::integer[]";
         var subjects=kind=="teachers" ? "ARRAY(SELECT subject_id FROM teacher_subjects WHERE teacher_id=e.id ORDER BY subject_id)" : "ARRAY[]::integer[]";
+        var teachers=kind=="subjects" ? "ARRAY(SELECT teacher_id FROM teacher_subjects WHERE subject_id=e.id ORDER BY teacher_id)" : "ARRAY[]::integer[]";
         var known=kind=="rooms" ? "e.equipment_known" : "true";
-        return $"SELECT e.id,e.name,{capacity},{roomType},{count},{code},{equipment},{subjects},{known},(SELECT payload::text FROM catalog_characteristics WHERE kind='{kind}' AND catalog_id=e.id) FROM {Tables[kind]} e";
+        return $"SELECT e.id,e.name,{capacity},{roomType},{count},{code},{equipment},{subjects},{known},(SELECT payload::text FROM catalog_characteristics WHERE kind='{kind}' AND catalog_id=e.id),{teachers} FROM {Tables[kind]} e";
     }
-    internal static CatalogEntry Read(NpgsqlDataReader r)=>new(r.GetInt32(0),r.GetString(1),r.IsDBNull(2)?null:r.GetInt32(2),r.IsDBNull(3)?null:r.GetString(3),r.IsDBNull(4)?null:r.GetInt32(4),r.IsDBNull(5)?null:r.GetString(5),r.GetFieldValue<int[]>(6),r.GetFieldValue<int[]>(7),r.GetBoolean(8),Characteristics:r.IsDBNull(9)?null:System.Text.Json.JsonSerializer.Deserialize<Characteristics>(r.GetString(9),CatalogImportModel.Json));
+    internal static CatalogEntry Read(NpgsqlDataReader r)=>new(r.GetInt32(0),r.GetString(1),r.IsDBNull(2)?null:r.GetInt32(2),r.IsDBNull(3)?null:r.GetString(3),r.IsDBNull(4)?null:r.GetInt32(4),r.IsDBNull(5)?null:r.GetString(5),r.GetFieldValue<int[]>(6),r.GetFieldValue<int[]>(7),r.GetBoolean(8),Characteristics:r.IsDBNull(9)?null:System.Text.Json.JsonSerializer.Deserialize<Characteristics>(r.GetString(9),CatalogImportModel.Json),TeacherIds:r.GetFieldValue<int[]>(10));
     internal static async Task Lock(NpgsqlConnection connection,NpgsqlTransaction tx,CancellationToken ct)
     { await using var command=new NpgsqlCommand("SELECT pg_advisory_xact_lock(402003)",connection,tx);await command.ExecuteNonQueryAsync(ct); }
     public async Task<CatalogEntry?> SaveAsync(string kind,int? id,CatalogInput input,CancellationToken ct)
@@ -78,6 +83,16 @@ sealed class CatalogStore(NpgsqlDataSource source)
     }
     internal static async Task<CatalogEntry?> SaveInTransaction(string kind,int? id,CatalogInput input,NpgsqlConnection connection,NpgsqlTransaction tx,CancellationToken ct)
     {
+        if(kind=="subjects" && id is not null && input.TeacherIds is not null)
+        {
+            await using var current=new NpgsqlCommand(Select(kind)+" WHERE e.id=$1",connection,tx);
+            current.Parameters.AddWithValue(id.Value);
+            await using var reader=await current.ExecuteReaderAsync(ct);
+            if(!await reader.ReadAsync(ct)) return null;
+            var teacherIds=Read(reader).TeacherIds??[];
+            if(input.ExpectedTeacherIds is null || !teacherIds.SequenceEqual(input.ExpectedTeacherIds.Distinct().Order()))
+                throw new CatalogConflictException("Закрепления преподавателей изменились. Обновите справочники и откройте дисциплину заново.");
+        }
         var columns=new List<string>{"name"}; var values=new List<(object Value,NpgsqlDbType Type)>{(input.Name!.Trim(),NpgsqlDbType.Text)};
         if(kind=="rooms") { columns.AddRange(["capacity","room_type","equipment_known"]); values.AddRange([(input.Capacity is {} capacity?capacity:DBNull.Value,NpgsqlDbType.Integer),(input.RoomType is {} type?type:DBNull.Value,NpgsqlDbType.Text),(input.EquipmentKnown,NpgsqlDbType.Boolean)]); }
         if(kind=="groups") { columns.Add("student_count"); values.Add((input.StudentCount is {} count?count:DBNull.Value,NpgsqlDbType.Integer)); }
@@ -87,12 +102,12 @@ sealed class CatalogStore(NpgsqlDataSource source)
         foreach(var value in values) save.Parameters.AddWithValue(value.Type,value.Value);
         if(id is not null) save.Parameters.AddWithValue(id.Value);
         var saved=await save.ExecuteScalarAsync(ct); if(saved is not int entryId) return null;
-        if(kind is "rooms" or "teachers")
+        if(kind=="rooms" || kind=="teachers" && input.SubjectIds is not null || kind=="subjects" && input.TeacherIds is not null)
         {
             var table=kind=="rooms"?"room_equipment":"teacher_subjects";
-            var owner=kind=="rooms"?"room_id":"teacher_id";
-            var related=kind=="rooms"?"equipment_id":"subject_id";
-            var ids=(kind=="rooms"?input.EquipmentIds:input.SubjectIds)??[];
+            var owner=kind=="rooms"?"room_id":kind=="subjects"?"subject_id":"teacher_id";
+            var related=kind=="rooms"?"equipment_id":kind=="subjects"?"teacher_id":"subject_id";
+            var ids=(kind=="rooms"?input.EquipmentIds:kind=="subjects"?input.TeacherIds:input.SubjectIds)??[];
             await using var clear=new NpgsqlCommand($"DELETE FROM {table} WHERE {owner}=$1",connection,tx);
             clear.Parameters.AddWithValue(entryId);
             await clear.ExecuteNonQueryAsync(ct);
@@ -117,3 +132,4 @@ sealed class CatalogStore(NpgsqlDataSource source)
         await tx.CommitAsync(ct);return result;
     }
 }
+

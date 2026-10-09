@@ -43,7 +43,10 @@ catalog.MapPut("/{kind}/{id:int}", async Task<IResult> (string kind,int id,Catal
 {
     if(!CatalogStore.Known(kind)) return Results.NotFound();
     var error=CatalogStore.Validate(kind,input); if(error is not null) return Results.BadRequest(new { message=error });
+    if(kind=="subjects" && input.TeacherIds is not null && input.ExpectedTeacherIds is null)
+        return Results.BadRequest(new { message="Для изменения закреплений передайте исходный список expectedTeacherIds." });
     try { var entry=await store.SaveAsync(kind,id,input,ct); return entry is null ? Results.NotFound() : Results.Ok(entry); }
+    catch(CatalogConflictException ex) { return Results.Conflict(new { message=ex.Message }); }
     catch(PostgresException ex) when(ex.SqlState is "23505" or "23503") { return Results.Conflict(new { message=ex.SqlState=="23505" ? "Запись с таким названием или кодом уже существует." : "Связанная запись не существует. Обновите справочники." }); }
 });
 catalog.MapDelete("/{kind}/{id:int}", async Task<IResult> (string kind,int id,CatalogStore store,CancellationToken ct) =>
@@ -53,3 +56,4 @@ catalog.MapDelete("/{kind}/{id:int}", async Task<IResult> (string kind,int id,Ca
     catch(PostgresException ex) when(ex.SqlState=="23503") { return Results.Conflict(new { message="Запись используется. Сначала уберите связи с ней." }); }
 });
 app.Run();
+
