@@ -27,6 +27,7 @@ test('Справочники сохранённого снимка доступ�
   await page.getByRole('button', { name: 'Подтвердить импорт справочников', exact: true }).click()
   await expect(page.getByText('Справочники импортированы. Расписание и публикация не изменены.', { exact: true })).toBeVisible()
   await page.getByText('Создание занятий вручную', { exact: true }).click()
+  await page.getByLabel('Дисциплина занятия').selectOption({ label: 'Базы данных' })
   await expect(page.getByLabel('Преподаватель занятия').locator('option').filter({ hasText: 'Другой преподаватель' })).toHaveCount(1)
   await page.getByRole('button', { name: 'Управление справочниками', exact: true }).click()
   await expect(page.getByText('Импорт справочников JSON', { exact: true })).toHaveCount(0)
