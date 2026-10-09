@@ -1,12 +1,13 @@
 import { expect, test } from '@playwright/test'
 
-test('Справочники сохранённого снимка доступны планировщику без повторной загрузки файлов', async ({ page, request }) => {
+test('Импорт сохранённого снимка сохраняет закрепления; планировщик показывает подходящих преподавателей', async ({ page, request }) => {
   const auth = await (await request.post('/api/auth/login', { data: { login: 'dispatcher', password: process.env.DISPATCHER_PASSWORD } })).json()
   const headers = { Authorization: `Bearer ${auth.token}` }
   const imports = await (await request.get('/api/planning/imports', { headers })).json()
   const draft = imports.find((d: { name: string }) => d.name === 'JSON браузерный черновик')
   const teachers = await (await request.get('/api/catalog/teachers', { headers })).json()
   const teacher = teachers.find((t: { name: string }) => t.name === 'Иванова А. В.')
+  expect(teacher.subjectIds.length).toBeGreaterThan(0)
   await page.goto('/')
   await page.getByRole('button', { name: 'Справочники и вход', exact: true }).click()
   await page.getByLabel('Логин', { exact: true }).fill('dispatcher')
@@ -26,8 +27,20 @@ test('Справочники сохранённого снимка доступ�
   await page.getByRole('button', { name: 'Посмотреть изменения справочников', exact: true }).click()
   await page.getByRole('button', { name: 'Подтвердить импорт справочников', exact: true }).click()
   await expect(page.getByText('Справочники импортированы. Расписание и публикация не изменены.', { exact: true })).toBeVisible()
+  const updatedTeachers = await (await request.get('/api/catalog/teachers', { headers })).json()
+  const updatedTeacher = updatedTeachers.find((t: { id: number }) => t.id === teacher.id)
+  expect(updatedTeacher.name).toBe(teacher.name)
+  const newTeacher = updatedTeachers.find((t: { name: string }) => t.name === 'Другой преподаватель')
+  expect(newTeacher).toBeDefined()
+  expect(newTeacher.subjectIds).toEqual([])
+  expect(updatedTeacher.subjectIds).toEqual(teacher.subjectIds)
   await page.getByText('Создание занятий вручную', { exact: true }).click()
-  await expect(page.getByLabel('Преподаватель занятия').locator('option').filter({ hasText: 'Другой преподаватель' })).toHaveCount(1)
+  await page.getByLabel('Дисциплина занятия').selectOption(String(updatedTeacher.subjectIds[0]))
+  await expect(page.getByLabel('Преподаватель занятия').locator(`option[value="${teacher.id}"]`)).toHaveText(updatedTeacher.name)
+  await expect(page.getByLabel('Преподаватель занятия').locator(`option[value="${newTeacher.id}"]`)).toHaveCount(0)
   await page.getByRole('button', { name: 'Управление справочниками', exact: true }).click()
   await expect(page.getByText('Импорт справочников JSON', { exact: true })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Преподаватели', exact: true }).click()
+  await page.getByLabel('Поиск в справочнике').fill(newTeacher.name)
+  await expect(page.getByRole('heading', { name: newTeacher.name, exact: true })).toBeVisible()
 })

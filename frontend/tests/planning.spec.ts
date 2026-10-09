@@ -7,10 +7,12 @@ test('Ручное занятие, конфликт, публикация и п�
   await page.getByRole('button', { name: 'Войти', exact: true }).click()
   await page.getByRole('button', { name: 'Планирование', exact: true }).click()
   await page.getByText('Создание занятий вручную', { exact: true }).click()
+  await expect(page.getByLabel('Преподаватель занятия')).toBeDisabled()
   async function fill() {
     await page.getByLabel('Группа занятия').selectOption({ label: 'ИС-21' })
-    await page.getByLabel('Преподаватель занятия').selectOption({ label: 'Иванова А. В.' })
     await page.getByLabel('Дисциплина занятия').selectOption({ label: 'Базы данных' })
+    await expect(page.getByLabel('Преподаватель занятия').getByRole('option', { name: 'Петров И. С.', exact: true })).toHaveCount(0)
+    await page.getByLabel('Преподаватель занятия').selectOption({ label: 'Иванова А. В.' })
     await page.getByLabel('Аудитория занятия').selectOption({ label: 'Аудитория 201' })
     await page.getByLabel('Дата занятия').fill('2026-10-05')
   }
