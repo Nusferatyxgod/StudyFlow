@@ -14,10 +14,10 @@ type Summary = { id: string; name: string; state: string; version: number }
 type Block = { id: string; key: string; date: string; startsAt: string; endsAt: string; reason: string }
 type Slot = { startsAt: string; endsAt: string }
 type Calculation = { id: string; sourceVersion: number; placed: Lesson[]; unplaced: { id: number; reason: string }[]; notice: string }
-type View = Summary & { hash: string; metadata: { academicYear: string; sourceFormat?: string; referenceCounts?: Record<string, number>; dateRange: { from: string | null; to: string | null } }; groups: { id: number; name: string }[]; report: Report; availability: Block[]; workload: { notice: string; invalidTimes: number; teachers: { teacher: string; subject: string; kind: string; lessons: number; minutes: number }[]; groups: { group: string; subgroup: number; lessons: number; minutes: number }[] } }
+type View = Summary & { removedLessons: number; hash: string; metadata: { academicYear: string; sourceFormat?: string; referenceCounts?: Record<string, number>; dateRange: { from: string | null; to: string | null } }; groups: { id: number; name: string }[]; report: Report; availability: Block[]; workload: { notice: string; invalidTimes: number; teachers: { teacher: string; subject: string; kind: string; lessons: number; minutes: number }[]; groups: { group: string; subgroup: number; lessons: number; minutes: number }[] } }
 type Page = { version: number; total: number; lessons: Lesson[] }
 type PublishedLesson = { day: string; startsAt: string; endsAt: string; subject: string; teacher: string; room: string; kind?: string; weekType?: string; replacementStatus?: string; participants?: { group: string; subgroup: number }[] }
-type PublicationPlan = { id: string; sourceVersion: number; baseRevision: number; added: number; changed: number; removed: number; unchanged: number; changesTruncated: boolean; notice: string; changes: { action: string; before: PublishedLesson | null; after: PublishedLesson | null }[] }
+type PublicationPlan = { id: string; sourceVersion: number; baseRevision: number; added: number; changed: number; removed: number; unchanged: number; changesTruncated: boolean; lessonIds: number[] | null; notice: string; changes: { action: string; before: PublishedLesson | null; after: PublishedLesson | null }[] }
 function describePublication(l: PublishedLesson | null) { return l ? `${l.day} ${l.startsAt}–${l.endsAt} · ${l.subject || 'Дисциплина не указана'} · ${l.teacher || 'Преподаватель не указан'} · ${l.room || 'Аудитория не указана'} · ${lessonKindLabel(l.kind, l.subject)} · ${l.weekType ?? ''}${l.replacementStatus === 'cancelled' ? ' · отменено' : ''} · ${l.participants?.map(p => `${p.group}${p.subgroup ? ` п/г ${p.subgroup}` : ''}`).join(', ') ?? ''}` : '—' }
 const kinds: Record<string, string> = { groups: 'Группы', teachers: 'Преподаватели', subjects: 'Дисциплины', rooms: 'Аудитории' }
 const statuses: Record<string, string> = { matched: 'Точное совпадение', manual: 'Выбрано вручную', unmapped: 'Не сопоставлено', ambiguous: 'Несколько совпадений', missing: 'Запись удалена' }
@@ -41,6 +41,10 @@ export default function ImportPanel({ session, data, onCatalogApplied }: { sessi
   const [mappingPage, setMappingPage] = useState(1)
   const [candidatePage, setCandidatePage] = useState(1)
   const [selected, setSelected] = useState<string[]>([])
+  const [removed, setRemoved] = useState(false)
+  const [publicationSelection, setPublicationSelection] = useState<number[]>([])
+  const [editingVersion, setEditingVersion] = useState(0)
+  const [removing, setRemoving] = useState<{ lesson: Lesson; version: number } | null>(null)
   const [editing, setEditing] = useState<Lesson | null>(null)
   const [block, setBlock] = useState<Omit<Block, 'id'>>({ key: '', date: '', startsAt: '09:00', endsAt: '10:30', reason: '' })
   const [slots, setSlots] = useState<Slot[]>([{ startsAt: '08:30', endsAt: '10:05' }, { startsAt: '10:15', endsAt: '11:50' }, { startsAt: '12:00', endsAt: '13:35' }])
@@ -60,21 +64,25 @@ export default function ImportPanel({ session, data, onCatalogApplied }: { sessi
   useEffect(() => {
     if (!view) return
     const controller = new AbortController()
-    const query = new URLSearchParams({ group, from, to, page: String(page) })
+    const query = new URLSearchParams({ group, from, to, page: String(page), removed: String(removed) })
     api<Page>(`/api/planning/imports/${view.id}/lessons?${query}`, { signal: controller.signal }, session.token)
-      .then(setRows)
+      .then(result => {
+        setRows(result)
+        const lastPage = Math.max(1, Math.ceil(result.total / 100))
+        if (page > lastPage) setPage(lastPage)
+      })
       .catch(e => { if (!controller.signal.aborted) { setError(errorMessage(e)); setRows({ version: view.version, total: 0, lessons: [] }) } })
     return () => controller.abort()
-  }, [view, group, from, to, page, session.token])
-  function show(result: View) { setView(result); setRows(null); setName(result.name); setSelected([]); setEditing(null); setCalculation(null); setPublication(null); setAcknowledged(false) }
+  }, [view, group, from, to, page, removed, session.token])
+  function show(result: View) { setView(result); setRows(null); setName(result.name); setSelected([]); setEditing(null); setRemoving(null); setCalculation(null); setPublication(null); setAcknowledged(false) }
   const loadingRows = !!view && rows === null
-  async function action(work: () => Promise<View>, success: string) {
+  async function action(work: () => Promise<View>, success: string, lessonId?: number) {
     setBusy(true); setError(''); setMessage('')
-    try { show(await work()); setMessage(success); setList(await api<Summary[]>('/api/planning/imports', {}, session.token)) }
+    try { show(await work()); setPublicationSelection(old => lessonId === undefined ? [] : [...new Set([...old, lessonId])]); setMessage(success); setList(await api<Summary[]>('/api/planning/imports', {}, session.token)) }
     catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
   }
   function open(id: string) {
-    setGroup(''); setFrom(''); setTo(''); setPage(1); setMappingPage(1); setCandidatePage(1)
+    setRemoved(false); setGroup(''); setFrom(''); setTo(''); setPage(1); setMappingPage(1); setCandidatePage(1)
     void action(() => api<View>(`/api/planning/imports/${id}`, {}, session.token), 'Отчёт пересчитан по текущим справочникам.')
   }
   function previewJson(event: FormEvent) {
@@ -90,7 +98,22 @@ export default function ImportPanel({ session, data, onCatalogApplied }: { sessi
   function saveLesson(event: FormEvent) {
     event.preventDefault()
     if (!editing || !view) return
-    void action(() => api<View>(`/api/planning/imports/${view.id}/lessons/${editing.id}`, { method: 'PUT', body: JSON.stringify({ version: view.version, ...editing }) }, session.token), 'Занятие изменено в отдельном черновике. Исходный архив сохранён.')
+    void action(() => api<View>(`/api/planning/imports/${view.id}/lessons/${editing.id}`, { method: 'PUT', body: JSON.stringify({ ...editing, version: editingVersion }) }, session.token), 'Занятие изменено в отдельном черновике и выбрано для публикации. Исходный архив сохранён.', editing.id)
+  }
+  function selectLesson(id: number, checked: boolean) {
+    setPublication(null); setAcknowledged(false)
+    setPublicationSelection(old => checked ? [...new Set([...old, id])] : old.filter(x => x !== id))
+  }
+  function removeLesson() {
+    if (!view || !removing) return
+    const { lesson, version } = removing
+    void action(() => api<View>(`/api/planning/imports/${view.id}/lessons/${lesson.id}?version=${version}`, { method: 'DELETE' }, session.token),
+      'Занятие удалено из черновика и выбрано для публикации удаления. Его можно восстановить; публичное расписание пока не изменилось.', lesson.id)
+  }
+  function restoreLesson(lesson: Lesson) {
+    if (!view || !rows) return
+    void action(() => api<View>(`/api/planning/imports/${view.id}/lessons/${lesson.id}/restore`, { method: 'PUT', body: JSON.stringify({ version: rows.version }) }, session.token),
+      'Занятие восстановлено в черновике и выбрано для публикации. Публичное расписание пока не изменилось.', lesson.id)
   }
   async function archive() {
     if (!view) return
@@ -107,10 +130,10 @@ export default function ImportPanel({ session, data, onCatalogApplied }: { sessi
     try { setCalculation(await api<Calculation>(`/api/planning/imports/${view.id}/calculate`, { method: 'POST', body: JSON.stringify({ version: view.version, slots }) }, session.token)); setMessage('Расчёт сохранён отдельно. Просмотрите результат перед применением.') }
     catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
   }
-  async function previewPublication() {
+  async function previewPublication(selectionOnly = false) {
     if (!view) return
     setBusy(true); setError(''); setMessage(''); setPublication(null); setAcknowledged(false)
-    try { setPublication(await api<PublicationPlan>(`/api/planning/imports/${view.id}/publication-preview`, { method: 'POST', body: JSON.stringify({ version: view.version }) }, session.token)) }
+    try { setPublication(await api<PublicationPlan>(`/api/planning/imports/${view.id}/publication-preview`, { method: 'POST', body: JSON.stringify({ version: view.version, ...(selectionOnly ? { lessonIds: publicationSelection } : {}) }) }, session.token)) }
     catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
   }
   async function confirmPublication() {
@@ -118,7 +141,7 @@ export default function ImportPanel({ session, data, onCatalogApplied }: { sessi
     setBusy(true); setError(''); setMessage('')
     try {
       const result = await api<{ revision: number; message: string }>(`/api/planning/imports/${view.id}/publication-plans/${publication.id}/confirm`, { method: 'POST', body: JSON.stringify({ acknowledgeSourceWarnings: acknowledged }) }, session.token)
-      setMessage(`${result.message} Версия №${result.revision}. Обновите расписание в соседнем окне.`); setPublication(null); setAcknowledged(false)
+      setMessage(`${result.message} Версия №${result.revision}. Обновите расписание в соседнем окне.`); setPublication(null); setAcknowledged(false); setPublicationSelection([])
     } catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
   }
   return <section aria-labelledby="import-title" className="import-panel">
@@ -155,12 +178,17 @@ export default function ImportPanel({ session, data, onCatalogApplied }: { sessi
       </form>}
       {canEdit && view.state === 'draft' && <section aria-label="Публикация импортированного снимка">
         <h4>Публикация импортированного снимка</h4>
-        <p>Обновляются занятия этого черновика. Остальные опубликованные занятия сохраняются. Другой импорт считается отдельным черновиком: публикация второго снимка тех же групп может добавить дубликаты.</p>
+        <p>Выберите отдельные занятия для публикации или просмотрите изменения всего черновика. Невыбранные опубликованные занятия сохраняются. Другой импорт считается отдельным черновиком: публикация второго снимка тех же групп может добавить дубликаты.</p>
         <p>Общие пары объединяются только после вашего подтверждения кандидатов. Необъединённые строки сохраняются как в источнике.</p>
         <a href="/" target="_blank" rel="noopener noreferrer">Открыть опубликованное расписание в новом окне</a>
-        <p><button disabled={busy} onClick={() => void previewPublication()}>Посмотреть изменения публикации</button></p>
+        <p>Выбрано для публикации: {publicationSelection.length}. Выбор сохраняется при смене фильтров и страниц. Изменённая или удалённая пара выбирается автоматически.</p>
+        <div className="actions">
+          <button disabled={busy || publicationSelection.length === 0} onClick={() => void previewPublication(true)}>Посмотреть изменения выбранных занятий</button>
+          <button disabled={busy || publicationSelection.length === 0} onClick={() => { setPublicationSelection([]); setPublication(null); setAcknowledged(false) }}>Снять выбор публикации</button>
+          <button disabled={busy} onClick={() => void previewPublication()}>Посмотреть изменения всего черновика</button>
+        </div>
         {publication && <>
-          <p>Черновик №{publication.sourceVersion}; опубликованная версия №{publication.baseRevision}. Добавлено: {publication.added}; изменено: {publication.changed}; удалено: {publication.removed}; без изменений: {publication.unchanged}.</p>
+          <p>{publication.lessonIds ? `Только выбранные занятия: ${publication.lessonIds.length}.` : 'Все занятия этого черновика.'} Черновик №{publication.sourceVersion}; опубликованная версия №{publication.baseRevision}. Добавлено: {publication.added}; изменено: {publication.changed}; удалено: {publication.removed}; без изменений: {publication.unchanged}.</p>
           <p role="alert" className="error">{publication.notice}</p>
           <details><summary>Изменения занятий{publication.changesTruncated ? ' (первые 100)' : ''}</summary>
             <ul>{publication.changes.map((c, i) => <li key={i}><strong>{({ added: 'Добавление', changed: 'Изменение', removed: 'Удаление' } as Record<string, string>)[c.action]}</strong><p>Было: {describePublication(c.before)}</p><p>Будет: {describePublication(c.after)}</p></li>)}</ul>
@@ -223,10 +251,23 @@ export default function ImportPanel({ session, data, onCatalogApplied }: { sessi
         </>}
       </details>}
       <h4>Занятия импортированного черновика</h4>
+      <p>Удалено из черновика: {view.removedLessons ?? 0}. Удаление можно отменить восстановлением. До подтверждения публикации расписание остаётся прежним.</p>
+      <label><input type="checkbox" checked={removed} disabled={busy} onChange={e => { setRows(null); setRemoved(e.target.checked); setPage(1); setEditing(null); setRemoving(null) }} />Показать удалённые занятия</label>
+      {canEdit && view.state === 'draft' && <button disabled={busy || loadingRows || !rows?.lessons.length} onClick={() => {
+        setPublication(null); setAcknowledged(false)
+        setPublicationSelection(old => [...new Set([...old, ...(rows?.lessons.map(l => l.id) ?? [])])])
+      }}>Выбрать страницу для публикации</button>}
       <label>Группа в импорте<select aria-label="Группа в импорте" value={group} onChange={e => { setRows(null); setGroup(e.target.value); setPage(1) }}><option value="">Все группы</option>{view.groups.map(g => <option key={g.id} value={g.name}>{g.name}</option>)}</select></label>
       <label>Импорт: с даты<input type="date" value={from} onChange={e => { setRows(null); setFrom(e.target.value); setPage(1) }} /></label>
       <label>Импорт: по дату<input type="date" value={to} onChange={e => { setRows(null); setTo(e.target.value); setPage(1) }} /></label>
       <p role="status">{loadingRows ? 'Загружаем занятия импорта…' : `Найдено занятий: ${rows?.total ?? 0}`}</p>
+      {removing && <section className="card" aria-label="Подтверждение удаления занятия">
+        <h4>Удаление импортированного занятия №{removing.lesson.id}</h4>
+        <p>{removing.lesson.date} · {removing.lesson.startsAt}–{removing.lesson.endsAt} · {removing.lesson.subject} · {removing.lesson.participants.map(p => p.name).join(', ')}</p>
+        <p>Удаляется вся пара, включая всех участников общей пары. Исходные файлы сохраняются. Занятие можно восстановить; публичное удаление требует отдельной публикации.</p>
+        <button disabled={busy} onClick={removeLesson}>Подтвердить удаление из черновика</button>
+        <button disabled={busy} onClick={() => setRemoving(null)}>Отменить удаление из черновика</button>
+      </section>}
       {editing && <form onSubmit={saveLesson} className="card">
         <h4>Изменение импортированного занятия №{editing.id}</h4>
         <label>Дата импортированного занятия<input type="date" required value={editing.date} onChange={e => setEditing({ ...editing, date: e.target.value })} /></label>
@@ -237,11 +278,18 @@ export default function ImportPanel({ session, data, onCatalogApplied }: { sessi
         <button disabled={busy} type="submit">Сохранить импортированное занятие</button><button disabled={busy} type="button" onClick={() => setEditing(null)}>Отменить изменение импортированного занятия</button>
       </form>}
       <ul className="catalog-list">{rows?.lessons.map(l => <li key={l.id} className="card">
+        {canEdit && view.state === 'draft' && <label><input type="checkbox" checked={publicationSelection.includes(l.id)} disabled={busy} onChange={e => selectLesson(l.id, e.target.checked)} />Выбрать для публикации занятие №{l.id}</label>}
+        {removed && <p>Удалено из черновика</p>}
         <h4>№{l.id}: {l.subject} · {lessonKindLabel(l.kind, l.subject)}</h4>
         <p>{l.date} · {l.startsAt}–{l.endsAt} · пара {l.lessonNumber} · {l.weekTypeName ?? `Неизвестный тип недели №${l.weekTypeId}`}{l.isReplacement ? ' · Замена' : ''}</p>
         <p>{l.participants.map(p => `${p.name}${p.subgroup ? ` п/г ${p.subgroup}` : ''}`).join(', ')} · {l.teacher || 'Преподаватель не указан'} · {l.room || 'Аудитория не указана'}</p>
         <details><summary>Сведения источника занятия №{l.id}</summary><p>{l.subjectLabel}</p><p>Индексы исходных записей: {l.sourceIndices.join(', ')}. Полные исходные файлы доступны в сохранённом наборе.</p>{l.source ? <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{JSON.stringify(l.source, null, 2)}</pre> : <p>Исходные коды: {l.sourceRowIds.join(', ')}.</p>}</details>
-        {canEdit && view.state === 'draft' && <button disabled={busy} onClick={() => setEditing(l)}>Изменить импортированное занятие №{l.id}</button>}
+        {canEdit && view.state === 'draft' && (removed
+          ? <button disabled={busy} onClick={() => restoreLesson(l)}>Восстановить импортированное занятие №{l.id}</button>
+          : <div className="actions">
+            <button disabled={busy} onClick={() => { setRemoving(null); setEditing(l); setEditingVersion(rows!.version) }}>Изменить импортированное занятие №{l.id}</button>
+            <button disabled={busy} onClick={() => { setEditing(null); setRemoving({ lesson: l, version: rows!.version }) }}>Удалить импортированное занятие №{l.id}</button>
+          </div>)}
       </li>)}</ul>
       <button disabled={page === 1 || loadingRows || busy} onClick={() => { setRows(null); setPage(p => p - 1) }}>Предыдущие занятия импорта</button><span> Страница {page} </span><button disabled={!rows || page * 100 >= rows.total || loadingRows || busy} onClick={() => { setRows(null); setPage(p => p + 1) }}>Следующие занятия импорта</button>
     </>}

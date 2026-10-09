@@ -7,6 +7,7 @@ using NpgsqlTypes;
 record ConfirmImport(int Version, string Name, string[]? StreamKeys);
 record MappingChange(int Version, string Key, int? CatalogId);
 record LessonChange(int Version, string Date, string StartsAt, string EndsAt, string Kind, Participant[] Participants);
+record LessonRemoval(int Version);
 record MergeChange(int Version, string[] StreamKeys);
 sealed class ImportStore(NpgsqlDataSource source, CatalogClient catalog)
 {
@@ -61,6 +62,7 @@ sealed class ImportStore(NpgsqlDataSource source, CatalogClient catalog)
     private static IResult View(Saved saved, Dictionary<string, CatalogItem[]> data) => Results.Ok(new {
         saved.Id, saved.Name, saved.State, saved.Version, saved.Hash, saved.CreatedAt,
         saved.Document.Metadata, saved.Document.Groups, report = DgtuImport.Report(saved.Document, data),
+        removedLessons = (saved.Document.RemovedLessons ?? []).Length,
         availability = saved.Document.Availability ?? [], workload = DraftScheduler.Workload(saved.Document)
     });
     public async Task<IResult> Get(Guid id, HttpContext http, CancellationToken ct)
@@ -79,7 +81,7 @@ sealed class ImportStore(NpgsqlDataSource source, CatalogClient catalog)
         });
         return Results.Ok(rows);
     }
-    public async Task<IResult> Lessons(Guid id, string? group, string? from, string? to, int? page, CancellationToken ct)
+    public async Task<IResult> Lessons(Guid id, string? group, string? from, string? to, int? page, bool? removed, CancellationToken ct)
     {
         if (page is < 1 || group?.Length > 150 ||
             !string.IsNullOrEmpty(from) && !DateOnly.TryParseExact(from, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _) ||
@@ -87,10 +89,10 @@ sealed class ImportStore(NpgsqlDataSource source, CatalogClient catalog)
             return Results.BadRequest(new { message = "Некорректные фильтры." });
         var saved = await Read(id, ct);
         if (saved is null) return Results.NotFound();
-        var rows = saved.Document.Lessons.Where(x => (string.IsNullOrEmpty(group) || x.Participants.Any(p => p.Name == group))
+        var rows = (removed == true ? saved.Document.RemovedLessons ?? [] : saved.Document.Lessons).Where(x => (string.IsNullOrEmpty(group) || x.Participants.Any(p => p.Name == group))
             && (string.IsNullOrEmpty(from) || string.CompareOrdinal(x.Date, from) >= 0)
             && (string.IsNullOrEmpty(to) || string.CompareOrdinal(x.Date, to) <= 0)).OrderBy(x => x.Date).ThenBy(x => x.StartsAt).ThenBy(x => x.Id).ToArray();
-        return Results.Ok(new { saved.Version, total = rows.Length, page = page ?? 1, pageSize = 100, lessons = rows.Skip(((long)(page ?? 1) - 1) * 100 > int.MaxValue ? int.MaxValue : ((page ?? 1) - 1) * 100).Take(100) });
+        return Results.Ok(new { saved.Version, total = rows.Length, page = page ?? 1, pageSize = 100, removed = removed == true, lessons = rows.Skip(((long)(page ?? 1) - 1) * 100 > int.MaxValue ? int.MaxValue : ((page ?? 1) - 1) * 100).Take(100) });
     }
     public async Task<IResult> Archive(Guid id, CancellationToken ct)
     {
@@ -165,6 +167,22 @@ sealed class ImportStore(NpgsqlDataSource source, CatalogClient catalog)
         var lesson = previous with { Date = input.Date, StartsAt = input.StartsAt, EndsAt = input.EndsAt, Kind = input.Kind.Trim(), Participants = input.Participants.Distinct().ToArray() };
         if (!DgtuImport.ValidTime(lesson)) throw new InvalidDataException("Укажите дату 2000–2100 и время HH:mm; начало раньше окончания.");
         return saved with { Document = saved.Document with { Lessons = saved.Document.Lessons.Select(x => x.Id == lessonId ? lesson : x).ToArray() } };
+    });
+    public Task<IResult> RemoveLesson(Guid id, int lessonId, int version, HttpContext http, CancellationToken ct) => Change(id, version, http, ct, (saved, _) => {
+        if (saved.State != "draft") throw new InvalidDataException("Сначала подтвердите импорт в черновик.");
+        var lesson = saved.Document.Lessons.SingleOrDefault(x => x.Id == lessonId) ?? throw new InvalidDataException("Занятие не найдено.");
+        return saved with { Document = saved.Document with {
+            Lessons = saved.Document.Lessons.Where(x => x.Id != lessonId).ToArray(),
+            RemovedLessons = (saved.Document.RemovedLessons ?? []).Append(lesson).ToArray()
+        } };
+    });
+    public Task<IResult> RestoreLesson(Guid id, int lessonId, LessonRemoval input, HttpContext http, CancellationToken ct) => Change(id, input.Version, http, ct, (saved, _) => {
+        if (saved.State != "draft") throw new InvalidDataException("Сначала подтвердите импорт в черновик.");
+        var lesson = (saved.Document.RemovedLessons ?? []).SingleOrDefault(x => x.Id == lessonId) ?? throw new InvalidDataException("Удалённое занятие не найдено.");
+        return saved with { Document = saved.Document with {
+            Lessons = saved.Document.Lessons.Append(lesson).OrderBy(x => x.Id).ToArray(),
+            RemovedLessons = (saved.Document.RemovedLessons ?? []).Where(x => x.Id != lessonId).ToArray()
+        } };
     });
     public Task<IResult> Availability(Guid id, AvailabilityInput input, HttpContext http, CancellationToken ct) => Change(id, input.Version, http, ct, (saved, data) => {
         if (saved.State != "draft") throw new InvalidDataException("Сначала подтвердите импорт в черновик.");

@@ -29,7 +29,7 @@ routes.MapPost("/imports/preview",()=>Results.Json(new { message="Загрузк
 routes.MapPost("/imports/json/preview",(ImportStore store,HttpContext http,CancellationToken ct)=>store.JsonPreview(http,ct));
 routes.MapGet("/imports",(ImportStore store,CancellationToken ct)=>store.List(ct));
 routes.MapGet("/imports/{id:guid}",(Guid id,ImportStore store,HttpContext http,CancellationToken ct)=>store.Get(id,http,ct));
-routes.MapGet("/imports/{id:guid}/lessons",(Guid id,string? group,string? from,string? to,int? page,ImportStore store,CancellationToken ct)=>store.Lessons(id,group,from,to,page,ct));
+routes.MapGet("/imports/{id:guid}/lessons",(Guid id,string? group,string? from,string? to,int? page,bool? removed,ImportStore store,CancellationToken ct)=>store.Lessons(id,group,from,to,page,removed,ct));
 routes.MapGet("/imports/{id:guid}/archive",(Guid id,ImportStore store,CancellationToken ct)=>store.Archive(id,ct));
 routes.MapPost("/imports/{id:guid}/catalog-files",(Guid id,ImportStore store,CancellationToken ct)=>store.CatalogFiles(id,ct));
 routes.MapPost("/imports/{id:guid}/confirm",(Guid id,ConfirmImport input,ImportStore store,HttpContext http,CancellationToken ct)=>store.Confirm(id,input,http,ct));
@@ -38,6 +38,8 @@ routes.MapPost("/imports/{id:guid}/publication-plans/{planId:guid}/confirm",(Gui
 routes.MapPut("/imports/{id:guid}/mapping",(Guid id,MappingChange input,ImportStore store,HttpContext http,CancellationToken ct)=>store.Mapping(id,input,http,ct));
 routes.MapPost("/imports/{id:guid}/merge",(Guid id,MergeChange input,ImportStore store,HttpContext http,CancellationToken ct)=>store.Merge(id,input,http,ct));
 routes.MapPut("/imports/{id:guid}/lessons/{lessonId:int}",(Guid id,int lessonId,LessonChange input,ImportStore store,HttpContext http,CancellationToken ct)=>store.Lesson(id,lessonId,input,http,ct));
+routes.MapDelete("/imports/{id:guid}/lessons/{lessonId:int}",(Guid id,int lessonId,int version,ImportStore store,HttpContext http,CancellationToken ct)=>store.RemoveLesson(id,lessonId,version,http,ct));
+routes.MapPut("/imports/{id:guid}/lessons/{lessonId:int}/restore",(Guid id,int lessonId,LessonRemoval input,ImportStore store,HttpContext http,CancellationToken ct)=>store.RestoreLesson(id,lessonId,input,http,ct));
 routes.MapPut("/imports/{id:guid}/availability",(Guid id,AvailabilityInput input,ImportStore store,HttpContext http,CancellationToken ct)=>store.Availability(id,input,http,ct));
 routes.MapPost("/imports/{id:guid}/calculate",(Guid id,CalculationInput input,ImportStore store,HttpContext http,CancellationToken ct)=>store.Calculate(id,input,http,ct));
 routes.MapGet("/imports/{id:guid}/calculations/{calculationId:guid}",(Guid id,Guid calculationId,ImportStore store,CancellationToken ct)=>store.GetCalculation(id,calculationId,ct));

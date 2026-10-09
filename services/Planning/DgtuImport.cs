@@ -22,7 +22,7 @@ record ImportMapping(string Key, string Kind, string Label, int? CatalogId, stri
 record StreamCandidate(string Key, int[] LessonIds, string Date, string Subject, string[] Groups);
 record ImportIssue(string Code, string Message, int[] LessonIds);
 record ImportDocument(JsonElement Metadata, SourceGroup[] Groups, ImportedLesson[] Lessons,
-    ImportMapping[] Mappings, string[] Warnings, AvailabilityBlock[]? Availability = null, ImportMapping[]? SourceMappings = null);
+    ImportMapping[] Mappings, string[] Warnings, AvailabilityBlock[]? Availability = null, ImportMapping[]? SourceMappings = null, ImportedLesson[]? RemovedLessons = null);
 record ImportReport(int SourceRows, int Lessons, int Groups, int EmptyGroups, int SubgroupRows,
     int Replacements, int Unmapped, int Ambiguous, int ConflictCount, bool IssuesTruncated,
     ImportMapping[] Mappings, StreamCandidate[] StreamCandidates, ImportIssue[] Issues, string[] Warnings, Dictionary<string, int> IssueCounts, bool ConflictScanIncomplete);
@@ -293,7 +293,7 @@ static partial class DgtuImport
                     "Пересечение ресурсов. Совпадающие пары разных групп требуют подтверждения общего занятия; автоматически не объединяются.", pair.Item1, pair.Item2);
             }
         }
-        return new(document.Lessons.Sum(x => x.SourceIndices.Length), document.Lessons.Length, document.Groups.Length,
+        return new(document.Lessons.Concat(document.RemovedLessons ?? []).Sum(x => x.SourceIndices.Length), document.Lessons.Length, document.Groups.Length,
             document.Groups.Count(g => !document.Lessons.Any(l => l.Participants.Any(p => p.SourceGroupId == g.Id))),
             document.Lessons.Where(x => x.Participants.Any(p => p.Subgroup > 0)).Sum(x => x.SourceIndices.Length),
             document.Lessons.Where(x => x.IsReplacement).Sum(x => x.SourceIndices.Length),

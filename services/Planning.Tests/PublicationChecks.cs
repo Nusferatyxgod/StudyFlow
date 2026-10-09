@@ -26,6 +26,29 @@ static class PublicationChecks
         Check(!JsonSerializer.Serialize(old, DgtuImport.Json).Contains("baseRevision") && !JsonSerializer.Serialize(external, DgtuImport.Json).Contains("participants"), "Совместимость контрольных сумм старых публикаций нарушена.");
         try { ImportPublicationModel.Build(id, 5, edit with { Lessons = [edit.Lessons[0] with { EndsAt = "08:00" }] }, published); throw new Exception("Некорректное время опубликовано."); }
         catch (InvalidDataException) { }
+        var first = document.Lessons[0];
+        var second = first with { Id = first.Id + 100, Date = "2026-10-06" };
+        var pairDocument = document with { Lessons = [first, second] };
+        var both = ImportPublicationModel.Build(id, 6, pairDocument, old).Snapshot with { Revision = 12 };
+        var edits = pairDocument with { Lessons = [first with { StartsAt = "13:00", EndsAt = "14:30" }, second with { StartsAt = "15:00", EndsAt = "16:30" }] };
+        var selected = ImportPublicationModel.Build(id, 7, edits, both, [first.Id]);
+        Check(selected.Changed == 1 && selected.Unchanged == 0 && selected.Removed == 0 && selected.LessonIds!.SequenceEqual([first.Id]), "Неверный состав выбранных изменений.");
+        var other = both.Lessons.Single(l => l.OriginKey == $"import:{id}:{second.Id}");
+        Check(selected.Snapshot.Lessons.Contains(other) && selected.Snapshot.Lessons.Contains(external), "Выборочная публикация изменила невыбранную или чужую пару.");
+        var deleting = edits with { Lessons = [edits.Lessons[1]], RemovedLessons = [edits.Lessons[0]] };
+        var deletion = ImportPublicationModel.Build(id, 8, deleting, both, [first.Id]);
+        Check(deletion.Removed == 1 && deletion.Changed == 0 && deletion.Snapshot.Lessons.Contains(other) && deletion.Snapshot.Lessons.Contains(external), "Выборочное удаление затронуло остальные пары.");
+        var invalidOther = edits with { Lessons = [edits.Lessons[0], second with { EndsAt = "08:00" }] };
+        Check(ImportPublicationModel.Build(id, 9, invalidOther, both, [first.Id]).Changed == 1, "Невыбранное занятие блокирует выбранную публикацию.");
+        foreach (var selection in new[] { Array.Empty<int>(), new[] { first.Id, first.Id }, new[] { -1 }, new[] { int.MaxValue } })
+        {
+            try { ImportPublicationModel.Build(id, 10, edits, both, selection); throw new Exception("Некорректный выбор принят."); }
+            catch (InvalidDataException) { }
+        }
+        var restored = ImportPublicationModel.Build(id, 11, edits, deletion.Snapshot with { Revision = 13 }, [first.Id]);
+        Check(restored.Added == 1 && restored.Snapshot.Lessons.Contains(other), "Восстановление пары повредило другие занятия.");
+        var savedDeletion = JsonSerializer.Deserialize<ImportDocument>(JsonSerializer.Serialize(deleting, DgtuImport.Json), DgtuImport.Json)!;
+        Check(savedDeletion.RemovedLessons!.Single().SourceIndices.SequenceEqual(first.SourceIndices), "Происхождение удалённой пары потеряно.");
         Console.WriteLine("Публикация: сохранность чужих пар, потоков, подгрупп, повторов и точечных изменений проверена.");
     }
 }
