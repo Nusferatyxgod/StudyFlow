@@ -185,7 +185,7 @@ export default function ImportPanel({ session, data, onCatalogApplied }: { sessi
         <div className="actions">
           <button disabled={busy || publicationSelection.length === 0} onClick={() => void previewPublication(true)}>Посмотреть изменения выбранных занятий</button>
           <button disabled={busy || publicationSelection.length === 0} onClick={() => { setPublicationSelection([]); setPublication(null); setAcknowledged(false) }}>Снять выбор публикации</button>
-          <button disabled={busy} onClick={() => void previewPublication()}>Посмотреть изменения публикации</button>
+          <button disabled={busy} onClick={() => void previewPublication()}>Посмотреть изменения всего черновика</button>
         </div>
         {publication && <>
           <p>{publication.lessonIds ? `Только выбранные занятия: ${publication.lessonIds.length}.` : 'Все занятия этого черновика.'} Черновик №{publication.sourceVersion}; опубликованная версия №{publication.baseRevision}. Добавлено: {publication.added}; изменено: {publication.changed}; удалено: {publication.removed}; без изменений: {publication.unchanged}.</p>
