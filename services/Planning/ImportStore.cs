@@ -120,7 +120,7 @@ sealed class ImportStore(NpgsqlDataSource source, CatalogClient catalog, Occupan
         return Results.Ok(files);
     }
     private async Task<IResult> Change(Guid id, int version, HttpContext http, CancellationToken ct,
-        Func<Saved, Dictionary<string, CatalogItem[]>, Saved> change, int? checkLessonId = null)
+        Func<Saved, Dictionary<string, CatalogItem[]>, Saved> change, int? checkLessonId = null, bool checkAllLessons = false)
     {
         var data = await catalog.ReadAsync(http, ct);
         await using var connection = await source.OpenConnectionAsync(ct);
@@ -136,14 +136,10 @@ sealed class ImportStore(NpgsqlDataSource source, CatalogClient catalog, Occupan
         }
         if (saved.Version != version) return Results.Conflict(new { message = "Черновик изменён другим запросом. Обновите просмотр и повторите." });
         var updated = change(saved, data) with { Version = saved.Version + 1 };
-        if(checkLessonId is {} lid)
+        if(checkLessonId is not null || checkAllLessons)
         {
-            var model=new ScheduleOccupancy(data);
-            var lesson=updated.Document.Lessons.Single(l=>l.Id==lid);
-            var old=saved.Document.Lessons.Single(l=>l.Id==lid);
-            var result=await occupancy.Check(connection,tx,data,
-                model.Imported("текущий черновик",lesson,DgtuImport.Map(updated.Document,data).ToDictionary(x=>x.Key)),
-                model.Imported("текущий черновик",old,DgtuImport.Map(saved.Document,data).ToDictionary(x=>x.Key)),saved.Id,null,ct);
+            var ids=checkLessonId is {} lid?[lid]:updated.Document.Lessons.Select(l=>l.Id).ToArray();
+            var result=await occupancy.CheckImport(connection,tx,data,saved.Id,saved.Document,updated.Document,ids,ct,allowPreviousConflicts:!checkAllLessons);
             if(result.Error is {} error) throw new InvalidDataException(error);
             updated=updated with {Document=updated.Document with {ValidationWarnings=result.Warnings}};
         }
@@ -190,14 +186,21 @@ sealed class ImportStore(NpgsqlDataSource source, CatalogClient catalog, Occupan
             RemovedLessons = (saved.Document.RemovedLessons ?? []).Append(lesson).ToArray()
         } };
     });
-    public Task<IResult> RestoreLesson(Guid id, int lessonId, LessonRemoval input, HttpContext http, CancellationToken ct) => Change(id, input.Version, http, ct, (saved, _) => {
+    public Task<IResult> RestoreLesson(Guid id, int lessonId, LessonRemoval input, HttpContext http, CancellationToken ct) => Change(id, input.Version, http, ct, (saved, data) => {
         if (saved.State != "draft") throw new InvalidDataException("Сначала подтвердите импорт в черновик.");
         var lesson = (saved.Document.RemovedLessons ?? []).SingleOrDefault(x => x.Id == lessonId) ?? throw new InvalidDataException("Удалённое занятие не найдено.");
+        if(DgtuImport.ValidTime(lesson) && lesson.Source?.GetProperty("replacement").GetProperty("status").GetString()!="cancelled")
+        {
+            var restored=saved.Document with {Lessons=saved.Document.Lessons.Append(lesson).ToArray()};
+            lesson=ImportedLessonEditor.Assign(restored,lesson,lesson,null,null,data);
+            if(DraftScheduler.Unavailable(lesson,restored,DgtuImport.Map(restored,data).ToDictionary(x=>x.Key)))
+                throw new InvalidDataException("Преподаватель или аудитория недоступны во время восстанавливаемого занятия.");
+        }
         return saved with { Document = saved.Document with {
             Lessons = saved.Document.Lessons.Append(lesson).OrderBy(x => x.Id).ToArray(),
             RemovedLessons = (saved.Document.RemovedLessons ?? []).Where(x => x.Id != lessonId).ToArray()
         } };
-    });
+    }, lessonId);
     public Task<IResult> Availability(Guid id, AvailabilityInput input, HttpContext http, CancellationToken ct) => Change(id, input.Version, http, ct, (saved, data) => {
         if (saved.State != "draft") throw new InvalidDataException("Сначала подтвердите импорт в черновик.");
         DraftScheduler.ValidateAvailability(input.Blocks, DgtuImport.Map(saved.Document, data));
@@ -232,6 +235,6 @@ sealed class ImportStore(NpgsqlDataSource source, CatalogClient catalog, Occupan
             if (fresh.Unplaced.Length > 0 || !JsonSerializer.Serialize(fresh.Placed, Json).Equals(JsonSerializer.Serialize(result.Placed, Json), StringComparison.Ordinal))
                 throw new InvalidDataException("Условия изменились после расчёта. Выполните расчёт снова.");
             return saved with { Document = saved.Document with { Lessons = result.Placed } };
-        });
+        }, checkAllLessons:true);
     }
 }

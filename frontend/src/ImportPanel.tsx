@@ -255,11 +255,12 @@ export default function ImportPanel({ session, data, onCatalogApplied }: { sessi
           <ul>{calculation.unplaced.slice(0, 100).map(x => <li key={x.id}>№{x.id}: {x.reason}</li>)}</ul>
           <ul>{calculation.placed.slice(0, 100).map(x => <li key={x.id}>№{x.id}: {x.date} · {x.startsAt}–{x.endsAt} · {x.subject}</li>)}</ul>
           <button onClick={() => download(new Blob([JSON.stringify(calculation, null, 2)], { type: 'application/json' }), `StudyFlow-calculation-${calculation.id}.json`)}>Скачать результат расчёта</button>
+          <p>Перед применением проверяется общая занятость. При конфликте весь черновик останется прежним.</p>
           {canEdit && <button disabled={busy || calculation.unplaced.length > 0} onClick={() => void action(() => api<View>(`/api/planning/imports/${view.id}/calculations/${calculation.id}/apply`, { method: 'POST' }, session.token), 'Расчёт применён к отдельному черновику. Расписание не опубликовано.')}>Применить весь расчёт к черновику</button>}
         </>}
       </details>}
       <h4>Занятия импортированного черновика</h4>
-      <p>Удалено из черновика: {view.removedLessons ?? 0}. Удаление можно отменить восстановлением. До подтверждения публикации расписание остаётся прежним.</p>
+      <p>Удалено из черновика: {view.removedLessons ?? 0}. При восстановлении проверяется занятость и доступность. До подтверждения публикации расписание остаётся прежним.</p>
       <label><input type="checkbox" checked={removed} disabled={busy} onChange={e => { setRows(null); setRemoved(e.target.checked); setPage(1); setEditing(null); setRemoving(null) }} />Показать удалённые занятия</label>
       {canEdit && view.state === 'draft' && <button disabled={busy || loadingRows || !rows?.lessons.length} onClick={() => {
         setPublication(null); setAcknowledged(false)

@@ -1,7 +1,7 @@
 using StudyFlow.Shared;
 
 record OccupiedGroup(string[] Keys,int Subgroup);
-record OccupiedLesson(string Area,int Id,string Date,string StartsAt,string EndsAt,OccupiedGroup[] Groups,string[] Teachers,string[] Rooms,bool Uncertain=false);
+record OccupiedLesson(string Area,int Id,string Date,string StartsAt,string EndsAt,OccupiedGroup[] Groups,string[] Teachers,string[] Rooms,bool Uncertain=false,string? OriginKey=null);
 record OccupancyResult(string? Error,string[] Warnings);
 
 // ID имеет приоритет над подписью. Старые подписи сопоставляются консервативно.
@@ -44,7 +44,7 @@ sealed class ScheduleOccupancy(Dictionary<string,CatalogItem[]> catalog)
             groups.Add(new(Keys("groups",p.GroupId,p.Group,ref uncertain),p.Subgroup));
         var teachers=Keys("teachers",lesson.TeacherId,lesson.Teacher,ref uncertain);
         var rooms=Keys("rooms",lesson.RoomId,lesson.Room,ref uncertain);
-        return new(area,lesson.Id,lesson.Date,lesson.StartsAt,lesson.EndsAt,groups.ToArray(),teachers,rooms,uncertain);
+        return new(area,lesson.Id,lesson.Date,lesson.StartsAt,lesson.EndsAt,groups.ToArray(),teachers,rooms,uncertain,lesson.OriginKey??$"manual:{lesson.Id}");
     }
     private static string[] Conflicts(OccupiedLesson a,OccupiedLesson b)
     {
