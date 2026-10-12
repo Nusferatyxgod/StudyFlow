@@ -1,5 +1,57 @@
 import { expect, test } from '@playwright/test'
 
+test('Ресурсы импортированной пары: поиск, сохранение и отдельная публикация', async ({ page, request }) => {
+  test.skip(process.env.RUN_PUBLICATION_TEST !== '1', 'Нужен подготовленный API-сценарий ресурсов')
+  test.setTimeout(90000)
+  let login = await request.post('/api/auth/login', { data: { login: 'dispatcher', password: process.env.DISPATCHER_PASSWORD } })
+  const deadline = Date.now() + 65000
+  while (login.status() === 429 && Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 2000))
+    login = await request.post('/api/auth/login', { data: { login: 'dispatcher', password: process.env.DISPATCHER_PASSWORD } })
+  }
+  expect(login.ok()).toBeTruthy()
+  const headers = { Authorization: `Bearer ${(await login.json()).token}` }
+  const subjects = await (await request.get('/api/catalog/subjects', { headers })).json()
+  const subject = subjects.find((s: { name: string }) => s.name === 'Ресурсы — дисциплина')
+  const teacherName = `Ресурсы — третий ${Date.now()}`
+  const roomName = `Ресурсы — запасная ${Date.now()}`
+  const teacher = await request.post('/api/catalog/teachers', { headers, data: { name: teacherName, subjectIds: [subject.id] } })
+  expect(teacher.status()).toBe(201)
+  const room = await request.post('/api/catalog/rooms', { headers, data: { name: roomName, capacity: 50, roomType: 'Лекционная' } })
+  expect(room.status()).toBe(201)
+  const drafts = await (await request.get('/api/planning/imports', { headers })).json()
+  const draft = drafts.find((d: { name: string }) => d.name === 'Ресурсы API проверка')
+  const root = `/api/planning/imports/${draft.id}`
+  const before = await (await request.get(`${root}/lessons`, { headers })).json()
+  const row = before.lessons[0]
+  const publicBefore = await (await request.get('/api/public/version')).json()
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Справочники и вход', exact: true }).click()
+  await page.getByLabel('Логин', { exact: true }).fill('dispatcher')
+  await page.getByLabel('Пароль', { exact: true }).fill(process.env.DISPATCHER_PASSWORD!)
+  await page.getByRole('button', { name: 'Войти', exact: true }).click()
+  await page.getByRole('button', { name: 'Планирование', exact: true }).click()
+  await page.getByLabel('Сохранённые импорты').selectOption(draft.id)
+  await page.getByRole('button', { name: `Изменить импортированное занятие №${row.id}`, exact: true }).click()
+  await page.getByLabel('Найти преподавателя для импортированной пары').fill(teacherName)
+  await page.getByRole('button', { name: `Назначить преподавателя ${teacherName}`, exact: true }).click()
+  await page.getByLabel('Найти аудиторию для импортированной пары').fill(roomName)
+  await page.getByRole('button', { name: `Назначить аудиторию ${roomName}`, exact: true }).click()
+  await page.locator('form').filter({ has: page.getByRole('heading', { name: `Изменение импортированного занятия №${row.id}`, exact: true }) }).screenshot({ path: '../output/playwright/imported-resource-editor.png' })
+  await page.getByRole('button', { name: 'Сохранить импортированное занятие', exact: true }).click()
+  await expect(page.getByText('Занятие изменено в отдельном черновике и выбрано для публикации. Исходный архив сохранён.', { exact: true })).toBeVisible()
+  const after = await (await request.get(`${root}/lessons`, { headers })).json()
+  expect(after.lessons[0].teacher).toBe(teacherName)
+  expect(after.lessons[0].room).toBe(roomName)
+  expect(after.lessons[0].source).toEqual(row.source)
+  expect(after.lessons[1]).toEqual(before.lessons[1])
+  expect(await (await request.get('/api/public/version')).json()).toEqual(publicBefore)
+  const response = await request.post(`${root}/publication-preview`, { headers, data: { version: after.version, lessonIds: [row.id] } })
+  const plan = await response.json()
+  expect(plan.changed).toBe(1)
+  expect(plan.changes[0].after.teacher).toBe(teacherName)
+})
+
 test('Публикация снимка: просмотр, подтверждение и публичные учебные поля', async ({ page, request }) => {
   test.skip(process.env.RUN_PUBLICATION_TEST !== '1', 'Выполняется после проверки API публикации')
   test.setTimeout(90000)

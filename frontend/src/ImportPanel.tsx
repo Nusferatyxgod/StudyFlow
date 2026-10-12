@@ -6,7 +6,7 @@ import CatalogImportPanel from './CatalogImportPanel'
 import type { Data, Session } from './CatalogPanel'
 
 type Participant = { sourceGroupId: number | null; name: string; subgroup: number }
-type Lesson = { id: number; date: string; startsAt: string; endsAt: string; subjectLabel: string; subject: string; kind: string; teacher: string; room: string; weekTypeId: number; weekTypeName: string | null; lessonNumber: number; isReplacement: boolean; participants: Participant[]; sourceIndices: number[]; sourceRowIds: number[]; source?: Record<string, unknown> }
+type Lesson = { id: number; date: string; startsAt: string; endsAt: string; subjectLabel: string; subject: string; kind: string; teacher: string; room: string; weekTypeId: number; weekTypeName: string | null; lessonNumber: number; isReplacement: boolean; participants: Participant[]; sourceIndices: number[]; sourceRowIds: number[]; source?: Record<string, unknown>; externalSubjectKey?: string | null; assignedTeacherId?: number | null; assignedRoomId?: number | null }
 type Mapping = { key: string; kind: keyof Data; label: string; catalogId: number | null; status: string; candidates: number[] }
 type Candidate = { key: string; lessonIds: number[]; date: string; subject: string; groups: string[] }
 type Report = { sourceRows: number; lessons: number; groups: number; emptyGroups: number; subgroupRows: number; replacements: number; unmapped: number; ambiguous: number; conflictCount: number; conflictScanIncomplete: boolean; issuesTruncated: boolean; mappings: Mapping[]; streamCandidates: Candidate[]; issues: { code: string; message: string; lessonIds: number[] }[]; warnings: string[] }
@@ -46,6 +46,10 @@ export default function ImportPanel({ session, data, onCatalogApplied }: { sessi
   const [editingVersion, setEditingVersion] = useState(0)
   const [removing, setRemoving] = useState<{ lesson: Lesson; version: number } | null>(null)
   const [editing, setEditing] = useState<Lesson | null>(null)
+  const [teacherId, setTeacherId] = useState<number | null>(null)
+  const [roomId, setRoomId] = useState<number | null>(null)
+  const [teacherSearch, setTeacherSearch] = useState('')
+  const [roomSearch, setRoomSearch] = useState('')
   const [block, setBlock] = useState<Omit<Block, 'id'>>({ key: '', date: '', startsAt: '09:00', endsAt: '10:30', reason: '' })
   const [slots, setSlots] = useState<Slot[]>([{ startsAt: '08:30', endsAt: '10:05' }, { startsAt: '10:15', endsAt: '11:50' }, { startsAt: '12:00', endsAt: '13:35' }])
   const [calculation, setCalculation] = useState<Calculation | null>(null)
@@ -94,11 +98,15 @@ export default function ImportPanel({ session, data, onCatalogApplied }: { sessi
     setGroup(''); setFrom(''); setTo(''); setPage(1); setMappingPage(1); setCandidatePage(1)
     void action(() => api<View>('/api/planning/imports/json/preview', { method: 'POST', body }, session.token), 'JSON проверены. Просмотрите сопоставления и подтвердите отдельный черновик. Расписание не опубликовано.')
   }
+  const subjectKey = editing?.externalSubjectKey ? `subjects:source:${editing.externalSubjectKey}` : `subjects:${editing?.subject}`
+  const subjectId = view?.report.mappings.find(m => m.key === subjectKey && m.status !== 'missing')?.catalogId
+  const allowedTeachers = subjectId ? data.teachers.filter(t => t.subjectIds.includes(subjectId)) : []
+  const findResources = (items: { id: number; name: string }[], text: string) => text.trim() ? items.filter(e => e.name.toLocaleLowerCase('ru').includes(text.trim().toLocaleLowerCase('ru'))).slice(0, 10) : []
   const mappings = view?.report.mappings.filter(m => `${kinds[m.kind]} ${m.label} ${statuses[m.status]}`.toLocaleLowerCase('ru').includes(search.toLocaleLowerCase('ru'))) ?? []
   function saveLesson(event: FormEvent) {
     event.preventDefault()
     if (!editing || !view) return
-    void action(() => api<View>(`/api/planning/imports/${view.id}/lessons/${editing.id}`, { method: 'PUT', body: JSON.stringify({ ...editing, version: editingVersion }) }, session.token), 'Занятие изменено в отдельном черновике и выбрано для публикации. Исходный архив сохранён.', editing.id)
+    void action(() => api<View>(`/api/planning/imports/${view.id}/lessons/${editing.id}`, { method: 'PUT', body: JSON.stringify({ ...editing, version: editingVersion, teacherId, roomId }) }, session.token), 'Занятие изменено в отдельном черновике и выбрано для публикации. Исходный архив сохранён.', editing.id)
   }
   function selectLesson(id: number, checked: boolean) {
     setPublication(null); setAcknowledged(false)
@@ -201,7 +209,7 @@ export default function ImportPanel({ session, data, onCatalogApplied }: { sessi
         <label>Поиск сопоставления<input value={search} onChange={e => { setSearch(e.target.value); setMappingPage(1) }} /></label>
         <p>Совпадение по полному названию — предложение. Проверьте его, особенно при смешении учебных годов.</p>
         <ul className="catalog-list">{mappings.slice((mappingPage - 1) * 25, mappingPage * 25).map(m => <li key={m.key}>
-          <label>{kinds[m.kind]}: {m.label || 'Без названия'} · {statuses[m.status]}<select value={m.catalogId ?? ''} disabled={busy || !canEdit} onChange={e => void action(() => api<View>(`/api/planning/imports/${view.id}/mapping`, { method: 'PUT', body: JSON.stringify({ version: view.version, key: m.key, catalogId: e.target.value ? Number(e.target.value) : null }) }, session.token), 'Сопоставление сохранено.')}>
+          <label>{kinds[m.kind]}: {m.label || 'Без названия'} · {statuses[m.status]}<select value={m.catalogId ?? ''} disabled={busy || !canEdit || (m.key.startsWith('teachers:catalog:') || m.key.startsWith('rooms:catalog:'))} onChange={e => void action(() => api<View>(`/api/planning/imports/${view.id}/mapping`, { method: 'PUT', body: JSON.stringify({ version: view.version, key: m.key, catalogId: e.target.value ? Number(e.target.value) : null }) }, session.token), 'Сопоставление сохранено.')}>
             <option value="">Не сопоставлено</option>{data[m.kind].map(item => <option key={item.id} value={item.id}>{item.name} · №{item.id}</option>)}
           </select></label>
         </li>)}</ul>
@@ -274,6 +282,18 @@ export default function ImportPanel({ session, data, onCatalogApplied }: { sessi
         <label>Начало импортированного занятия<input type="time" required value={editing.startsAt} onChange={e => setEditing({ ...editing, startsAt: e.target.value })} /></label>
         <label>Окончание импортированного занятия<input type="time" required value={editing.endsAt} onChange={e => setEditing({ ...editing, endsAt: e.target.value })} /></label>
         <label>Вид импортированного занятия<input required maxLength={100} value={editing.kind} onChange={e => setEditing({ ...editing, kind: e.target.value })} /></label>
+        <p>Дисциплина: {editing.subject}</p>
+        <p>Преподаватель: {teacherId ? data.teachers.find(t => t.id === teacherId)?.name ?? 'Запись удалена' : editing.teacher || 'Не указан'}</p>
+        <label>Найти преподавателя для импортированной пары<input type="search" value={teacherSearch} disabled={!subjectId || busy} onChange={e => setTeacherSearch(e.target.value)} /></label>
+        {!subjectId && <p>Сначала сопоставьте дисциплину со справочником.</p>}
+        {teacherSearch.trim() && <ul aria-label="Преподаватели дисциплины">{findResources(allowedTeachers, teacherSearch).map(t => <li key={t.id}><button type="button" disabled={busy} onClick={() => { setTeacherId(t.id); setTeacherSearch('') }}>Назначить преподавателя {t.name}</button></li>)}</ul>}
+        {teacherSearch.trim() && !findResources(allowedTeachers, teacherSearch).length && <p>Подходящих закреплённых преподавателей не найдено.</p>}
+        <p>Аудитория: {roomId ? data.rooms.find(r => r.id === roomId)?.name ?? 'Запись удалена' : editing.room || 'Не указана'}</p>
+        <label>Найти аудиторию для импортированной пары<input type="search" value={roomSearch} disabled={busy} onChange={e => setRoomSearch(e.target.value)} /></label>
+        {roomSearch.trim() && <ul aria-label="Аудитории для назначения">{findResources(data.rooms, roomSearch).map(r => <li key={r.id}><button type="button" disabled={busy} onClick={() => { setRoomId(r.id); setRoomSearch('') }}>Назначить аудиторию {r.name}</button></li>)}</ul>}
+        {roomSearch.trim() && !findResources(data.rooms, roomSearch).length && <p>Аудитории не найдены.</p>}
+        <p>Смена ресурсов относится только к этой паре. Публикация выполняется отдельно.</p>
+        <p role="note">Занятость проверяется внутри этого черновика. Другие черновики и требования оснащения пока не проверяются.</p>
         {editing.participants.map((p, i) => <label key={i}>Подгруппа {p.name} (0 — вся группа)<input type="number" min={0} required value={p.subgroup} onChange={e => setEditing({ ...editing, participants: editing.participants.map((q, j) => j === i ? { ...q, subgroup: Number(e.target.value) } : q) })} /></label>)}
         <button disabled={busy} type="submit">Сохранить импортированное занятие</button><button disabled={busy} type="button" onClick={() => setEditing(null)}>Отменить изменение импортированного занятия</button>
       </form>}
@@ -287,7 +307,7 @@ export default function ImportPanel({ session, data, onCatalogApplied }: { sessi
         {canEdit && view.state === 'draft' && (removed
           ? <button disabled={busy} onClick={() => restoreLesson(l)}>Восстановить импортированное занятие №{l.id}</button>
           : <div className="actions">
-            <button disabled={busy} onClick={() => { setRemoving(null); setEditing(l); setEditingVersion(rows!.version) }}>Изменить импортированное занятие №{l.id}</button>
+            <button disabled={busy} onClick={() => { setRemoving(null); setEditing(l); setEditingVersion(rows!.version); setTeacherId(l.assignedTeacherId ?? null); setRoomId(l.assignedRoomId ?? null); setTeacherSearch(''); setRoomSearch('') }}>Изменить импортированное занятие №{l.id}</button>
             <button disabled={busy} onClick={() => { setEditing(null); setRemoving({ lesson: l, version: rows!.version }) }}>Удалить импортированное занятие №{l.id}</button>
           </div>)}
       </li>)}</ul>

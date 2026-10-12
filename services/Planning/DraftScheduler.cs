@@ -49,10 +49,19 @@ static class DraftScheduler
     public static bool Unavailable(ImportedLesson l, ImportDocument document, Dictionary<string, ImportMapping> mappings) =>
         (document.Availability ?? []).Any(b => b.Date == l.Date && Overlap(l.StartsAt, l.EndsAt, b.StartsAt, b.EndsAt)
             && (Same(b.Key, DgtuImport.TeacherKey(l), mappings) || Same(b.Key, DgtuImport.RoomKey(l), mappings)));
-    private static bool Conflicts(ImportedLesson a, ImportedLesson b, Dictionary<string, ImportMapping> mappings) =>
+    internal static bool Conflicts(ImportedLesson a, ImportedLesson b, Dictionary<string, ImportMapping> mappings) =>
         a.Date == b.Date && Overlap(a.StartsAt, a.EndsAt, b.StartsAt, b.EndsAt) && (
             Same(DgtuImport.TeacherKey(a), DgtuImport.TeacherKey(b), mappings) || Same(DgtuImport.RoomKey(a), DgtuImport.RoomKey(b), mappings) ||
             a.Participants.Any(p => b.Participants.Any(q => Same(DgtuImport.GroupKey(p), DgtuImport.GroupKey(q), mappings) && (p.Subgroup == 0 || q.Subgroup == 0 || p.Subgroup == q.Subgroup))));
+    internal static string[] ConflictKinds(ImportedLesson a, ImportedLesson b, Dictionary<string, ImportMapping> mappings)
+    {
+        if (a.Date != b.Date || !Overlap(a.StartsAt, a.EndsAt, b.StartsAt, b.EndsAt)) return [];
+        var kinds = new List<string>();
+        if (Same(DgtuImport.TeacherKey(a), DgtuImport.TeacherKey(b), mappings)) kinds.Add("преподаватель");
+        if (Same(DgtuImport.RoomKey(a), DgtuImport.RoomKey(b), mappings)) kinds.Add("аудитория");
+        if (a.Participants.Any(p => b.Participants.Any(q => Same(DgtuImport.GroupKey(p), DgtuImport.GroupKey(q), mappings) && (p.Subgroup == 0 || q.Subgroup == 0 || p.Subgroup == q.Subgroup)))) kinds.Add("группа/подгруппа");
+        return kinds.ToArray();
+    }
     public static CalculationResult Calculate(ImportDocument document, int version, TimeSlot[]? slots, Dictionary<string, CatalogItem[]> catalog, CancellationToken ct = default)
     {
         if (slots is null || slots.Length is < 1 or > 20 || slots.Any(s => s is null || !Time(s.StartsAt) || !Time(s.EndsAt) || string.CompareOrdinal(s.StartsAt, s.EndsAt) >= 0))

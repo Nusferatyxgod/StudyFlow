@@ -17,7 +17,8 @@ record ImportedLesson(int Id, string Date, string StartsAt, string EndsAt, strin
     string Subject, string Kind, int? SourceTeacherId, string Teacher, string Room,
     int WeekTypeId, string? WeekTypeName, int LessonNumber, bool IsReplacement,
     Participant[] Participants, int[] SourceIndices, long[] SourceRowIds,
-    string? ExternalTeacherKey = null, string? ExternalRoomKey = null, string? ExternalSubjectKey = null, JsonElement? Source = null, bool StreamConfirmed = false);
+    string? ExternalTeacherKey = null, string? ExternalRoomKey = null, string? ExternalSubjectKey = null, JsonElement? Source = null, bool StreamConfirmed = false,
+    int? AssignedTeacherId = null, int? AssignedRoomId = null);
 record ImportMapping(string Key, string Kind, string Label, int? CatalogId, string Status, int[] Candidates);
 record StreamCandidate(string Key, int[] LessonIds, string Date, string Subject, string[] Groups);
 record ImportIssue(string Code, string Message, int[] LessonIds);
@@ -149,7 +150,7 @@ static partial class DgtuImport
 
     private static string Signature(ImportedLesson l) => JsonSerializer.Serialize(new {
         l.Date, l.StartsAt, l.EndsAt, l.SubjectLabel, l.Subject, l.Kind, l.SourceTeacherId, l.Teacher, l.Room,
-        l.WeekTypeId, l.WeekTypeName, l.LessonNumber, l.IsReplacement, l.ExternalTeacherKey, l.ExternalRoomKey, l.ExternalSubjectKey
+        l.WeekTypeId, l.WeekTypeName, l.LessonNumber, l.IsReplacement, l.ExternalTeacherKey, l.ExternalRoomKey, l.ExternalSubjectKey, l.AssignedTeacherId, l.AssignedRoomId
     }, Json);
     private static ImportedLesson Combine(ImportedLesson[] lessons) => lessons[0] with {
         Participants = lessons.SelectMany(x => x.Participants).Distinct().ToArray(),
@@ -178,9 +179,9 @@ static partial class DgtuImport
     }
 
     public static string GroupKey(Participant p) => p.SourceGroupId is { } id ? $"groups:{id}" : $"groups:label:{p.Name}";
-    public static string TeacherKey(ImportedLesson l) => l.ExternalTeacherKey is { } key ? $"teachers:source:{key}" : $"teachers:{l.SourceTeacherId?.ToString() ?? "null"}:{l.Teacher}";
+    public static string TeacherKey(ImportedLesson l) => l.AssignedTeacherId is { } assigned ? $"teachers:catalog:{assigned}" : l.ExternalTeacherKey is { } key ? $"teachers:source:{key}" : $"teachers:{l.SourceTeacherId?.ToString() ?? "null"}:{l.Teacher}";
     public static string SubjectKey(ImportedLesson l) => l.ExternalSubjectKey is { } key ? $"subjects:source:{key}" : $"subjects:{l.Subject}";
-    public static string RoomKey(ImportedLesson l) => l.ExternalRoomKey is { } key ? $"rooms:source:{key}" : $"rooms:{l.Room}";
+    public static string RoomKey(ImportedLesson l) => l.AssignedRoomId is { } assigned ? $"rooms:catalog:{assigned}" : l.ExternalRoomKey is { } key ? $"rooms:source:{key}" : $"rooms:{l.Room}";
     public static ImportMapping[] Map(ImportDocument document, Dictionary<string, CatalogItem[]> catalog)
     {
         var labels = new Dictionary<string, (string Kind, string Label)>();
@@ -197,6 +198,11 @@ static partial class DgtuImport
         return labels.OrderBy(x => x.Value.Kind).ThenBy(x => x.Value.Label).Select(pair =>
         {
             var (kind, label) = pair.Value;
+            if (pair.Key.StartsWith(kind + ":catalog:", StringComparison.Ordinal))
+            {
+                var id = int.Parse(pair.Key[(kind.Length + 9)..]);
+                return new ImportMapping(pair.Key, kind, label, id, catalog[kind].Any(x => x.Id == id) ? "manual" : "missing", [id]);
+            }
             var externalId = kind == "groups" ? document.Groups.FirstOrDefault(g => pair.Key == $"groups:{g.Id}")?.ExternalId
                 : pair.Key.StartsWith(kind + ":source:", StringComparison.Ordinal) ? pair.Key[(kind.Length + 8)..] : null;
             var candidates = externalId is null ? [] : catalog[kind].Where(x => x.SourceIds?.Contains(externalId) == true).Select(x => x.Id).ToArray();

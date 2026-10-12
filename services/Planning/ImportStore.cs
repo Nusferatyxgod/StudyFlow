@@ -6,7 +6,7 @@ using NpgsqlTypes;
 
 record ConfirmImport(int Version, string Name, string[]? StreamKeys);
 record MappingChange(int Version, string Key, int? CatalogId);
-record LessonChange(int Version, string Date, string StartsAt, string EndsAt, string Kind, Participant[] Participants);
+record LessonChange(int Version, string Date, string StartsAt, string EndsAt, string Kind, Participant[] Participants, int? TeacherId = null, int? RoomId = null);
 record LessonRemoval(int Version);
 record MergeChange(int Version, string[] StreamKeys);
 sealed class ImportStore(NpgsqlDataSource source, CatalogClient catalog)
@@ -148,6 +148,7 @@ sealed class ImportStore(NpgsqlDataSource source, CatalogClient catalog)
         return saved with { Name = input.Name.Trim(), State = "draft", Document = DgtuImport.Merge(saved.Document, input.StreamKeys ?? []) };
     });
     public Task<IResult> Mapping(Guid id, MappingChange input, HttpContext http, CancellationToken ct) => Change(id, input.Version, http, ct, (saved, data) => {
+        if ((input.Key?.StartsWith("teachers:catalog:", StringComparison.Ordinal) == true || input.Key?.StartsWith("rooms:catalog:", StringComparison.Ordinal) == true)) throw new InvalidDataException("Назначение конкретной пары меняется в редакторе занятия.");
         var mappings = DgtuImport.Map(saved.Document, data);
         var mapping = mappings.SingleOrDefault(x => x.Key == input.Key) ?? throw new InvalidDataException("Неизвестная запись источника.");
         if (input.CatalogId is { } target && !data[mapping.Kind].Any(x => x.Id == target)) throw new InvalidDataException("Запись справочника не существует.");
@@ -157,7 +158,7 @@ sealed class ImportStore(NpgsqlDataSource source, CatalogClient catalog)
         if (input.StreamKeys is null) throw new InvalidDataException("Выберите общие занятия для объединения.");
         return saved with { Document = DgtuImport.Merge(saved.Document, input.StreamKeys) };
     });
-    public Task<IResult> Lesson(Guid id, int lessonId, LessonChange input, HttpContext http, CancellationToken ct) => Change(id, input.Version, http, ct, (saved, _) => {
+    public Task<IResult> Lesson(Guid id, int lessonId, LessonChange input, HttpContext http, CancellationToken ct) => Change(id, input.Version, http, ct, (saved, data) => {
         if (saved.State != "draft") throw new InvalidDataException("Сначала подтвердите импорт в черновик.");
         var previous = saved.Document.Lessons.SingleOrDefault(x => x.Id == lessonId) ?? throw new InvalidDataException("Занятие не найдено.");
         if (string.IsNullOrWhiteSpace(input.Kind) || input.Kind.Length > 100 || input.Participants is null || input.Participants.Length is < 1 or > 500 ||
@@ -166,6 +167,7 @@ sealed class ImportStore(NpgsqlDataSource source, CatalogClient catalog)
             throw new InvalidDataException("Сохраните состав групп; укажите корректные подгруппы и вид занятия.");
         var lesson = previous with { Date = input.Date, StartsAt = input.StartsAt, EndsAt = input.EndsAt, Kind = input.Kind.Trim(), Participants = input.Participants.Distinct().ToArray() };
         if (!DgtuImport.ValidTime(lesson)) throw new InvalidDataException("Укажите дату 2000–2100 и время HH:mm; начало раньше окончания.");
+        lesson = ImportedLessonEditor.Assign(saved.Document, previous, lesson, input.TeacherId, input.RoomId, data);
         return saved with { Document = saved.Document with { Lessons = saved.Document.Lessons.Select(x => x.Id == lessonId ? lesson : x).ToArray() } };
     });
     public Task<IResult> RemoveLesson(Guid id, int lessonId, int version, HttpContext http, CancellationToken ct) => Change(id, version, http, ct, (saved, _) => {

@@ -22,6 +22,7 @@ python3 scripts/json_import_check.py
 python3 scripts/catalog_import_check.py
 python3 scripts/characteristics_check.py
 python3 scripts/publication_check.py
+python3 scripts/imported_resources_check.py
 (cd frontend && RUN_PUBLICATION_TEST=1 npm run test:e2e -- tests/publication.spec.ts tests/public-search.spec.ts)
 python3 scripts/resource_catalog_check.py
 docker compose stop identity

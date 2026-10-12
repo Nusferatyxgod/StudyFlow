@@ -9,6 +9,7 @@
     <Compile Include="../Catalog/Characteristics.cs" Link="Characteristics.cs" />
     <Compile Include="../Catalog/CatalogImportModel.cs" Link="CatalogImportModel.cs" />
     <Compile Include="../Planning/DraftScheduler.cs" Link="DraftScheduler.cs" />
+    <Compile Include="../Planning/ImportedLessonEditor.cs" Link="ImportedLessonEditor.cs" />
     <ProjectReference Include="../Shared/Shared.csproj" />
   </ItemGroup>
 </Project>

@@ -137,3 +137,5 @@ if (args.Length == 2 && args[0] == "--json-folder")
     Check(report.SourceRows == 29684 && report.Groups == 319 && report.SubgroupRows == 3174 && !report.ConflictScanIncomplete, "Реальный JSON снимок обработан с потерями.");
     Console.WriteLine(JsonSerializer.Serialize(new { report.SourceRows, report.Groups, report.SubgroupRows, report.EmptyGroups, report.ConflictCount }, DgtuImport.Json));
 }
+
+ImportedLessonEditorChecks.Run();
