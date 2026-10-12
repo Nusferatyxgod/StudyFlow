@@ -8,8 +8,10 @@ record ImportPublicationPlan(Guid Id, Guid DraftId, int SourceVersion, long Base
 static class ImportPublicationModel
 {
     public const string Notice = "Опубликован снимок источника с возможными ошибками. Вместимость, оснащение, квалификация и все пересечения не подтверждены. Это не результат автоматического составления расписания.";
-    public static ImportPublicationPlan Build(Guid draftId, int version, ImportDocument document, ScheduleSnapshot current, int[]? lessonIds = null)
+    public static ImportPublicationPlan Build(Guid draftId, int version, ImportDocument document, ScheduleSnapshot current, int[]? lessonIds = null, Dictionary<string,CatalogItem[]>? catalog = null)
     {
+        var mappings = catalog is null ? document.Mappings.ToDictionary(m=>m.Key) : DgtuImport.Map(document,catalog).ToDictionary(m=>m.Key);
+        int? Id(string key) => mappings.TryGetValue(key,out var mapping) && mapping.Status!="missing" ? mapping.CatalogId : null;
         if (lessonIds is not null && (lessonIds.Length is < 1 or > 100000 || lessonIds.Any(x => x <= 0) || lessonIds.Distinct().Count() != lessonIds.Length))
             throw new InvalidDataException("Выберите от 1 до 100000 разных занятий этого черновика.");
         var selected = lessonIds?.ToHashSet();
@@ -33,14 +35,15 @@ static class ImportPublicationModel
         {
             var key = prefix + l.Id;
             owned.TryGetValue(key, out var old);
-            var participants = l.Participants.Select(p => new PublicParticipant(p.Name, p.Subgroup)).Distinct().ToArray();
+            var participants = l.Participants.Select(p => new PublicParticipant(p.Name, p.Subgroup,Id(DgtuImport.GroupKey(p)))).Distinct().ToArray();
             if (participants.Length == 0) throw new InvalidDataException("Нет участников занятия.");
             if (participants.Length > 500 || participants.Any(p => string.IsNullOrWhiteSpace(p.Group) || p.Group.Length > 150 || p.Subgroup < 0) || new[] { l.Subject, l.Teacher, l.Room }.Any(x => x.Length > 2000))
                 throw new InvalidDataException("Занятие превышает допустимые размеры публичной модели: до 500 участников, названия групп до 150 и остальные подписи до 2000 символов.");
             var lesson = new PublicLesson(old?.Id ?? checked(++maxId), participants[0].Group,
                 DateOnly.ParseExact(l.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture).ToString("dd.MM.yyyy"), l.StartsAt, l.EndsAt,
                 l.Subject, l.Teacher, l.Room, l.Date, participants, l.Kind, l.WeekTypeName ?? $"Тип недели источника №{l.WeekTypeId}",
-                l.LessonNumber, l.IsReplacement, key, l.Source?.GetProperty("replacement").GetProperty("status").GetString());
+                l.LessonNumber, l.IsReplacement, key, l.Source?.GetProperty("replacement").GetProperty("status").GetString(),
+                l.AssignedTeacherId??Id(DgtuImport.TeacherKey(l)),l.AssignedRoomId??Id(DgtuImport.RoomKey(l)),participants[0].GroupId);
             imported.Add(lesson);
             if (old is null) { added++; changes.Add(new("added", null, lesson)); }
             else if (JsonSerializer.Serialize(old, DgtuImport.Json) != JsonSerializer.Serialize(lesson, DgtuImport.Json)) { changed++; changes.Add(new("changed", old, lesson)); }

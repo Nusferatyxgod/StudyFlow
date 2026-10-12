@@ -18,6 +18,7 @@ export default function PlanningPanel({ session, data, loadingCatalog, onCatalog
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
+  const [validationWarnings, setValidationWarnings] = useState<string[]>([])
   const [refresh, setRefresh] = useState(0)
   const canEdit = ['dispatcher', 'admin'].includes(session.user.role)
   useEffect(() => {
@@ -36,7 +37,7 @@ export default function PlanningPanel({ session, data, loadingCatalog, onCatalog
   }
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    void action(() => api(`/api/planning/lessons${editing === null ? '' : `/${editing}`}`, { method: editing === null ? 'POST' : 'PUT', body: JSON.stringify(input) }, session.token), 'Занятие сохранено в черновике. Для студентов изменения появятся после публикации.')
+    void action(async () => { const result = await api<{ validationWarnings?: string[] }>(`/api/planning/lessons${editing === null ? '' : `/${editing}`}`, { method: editing === null ? 'POST' : 'PUT', body: JSON.stringify(input) }, session.token); setValidationWarnings(result.validationWarnings ?? []) }, 'Занятие сохранено в черновике. Для студентов изменения появятся после публикации.')
   }
   const name = (kind: keyof Data, id: number) => data[kind].find(x => x.id === id)?.name ?? `Удалённая запись №${id}`
   const selectors: { field: 'groupId' | 'teacherId' | 'subjectId' | 'roomId'; kind: keyof Data; label: string }[] = [
@@ -64,6 +65,7 @@ export default function PlanningPanel({ session, data, loadingCatalog, onCatalog
       <p>Оборудование: {(lesson.input.equipmentIds ?? []).map(id => name('equipment', id)).join(', ') || 'Не требуется'}</p>
       {canEdit && <div className="actions"><button disabled={busy} onClick={() => { reset(); setEditing(lesson.id); setInput({ ...lesson.input, startsAt: lesson.input.startsAt.slice(0, 5), endsAt: lesson.input.endsAt.slice(0, 5) }); setError('') }}>Изменить занятие №{lesson.id}</button><button disabled={busy} onClick={() => setDeleting(lesson.id)}>Удалить занятие №{lesson.id}</button></div>}
     </li>)}</ul>{!lessons.length && <p>Черновик пуст. Добавьте первое занятие.</p>}</>}
+    {validationWarnings.map(w => <p role="note" key={w}>{w}</p>)}
     {deleting !== null && <div className="card"><p>Удалить занятие №{deleting} из черновика?</p><button disabled={busy} onClick={() => void action(() => api(`/api/planning/lessons/${deleting}`, { method: 'DELETE' }, session.token), 'Занятие удалено из черновика.')}>Подтвердить удаление занятия</button> <button disabled={busy} onClick={() => setDeleting(null)}>Отмена</button></div>}
     {canEdit && <form onSubmit={save} className="card"><h3>{editing === null ? 'Новое занятие' : `Изменение занятия №${editing}`}</h3><fieldset disabled={busy || loading || loadingCatalog}>
       {selectors.map(({ field, kind, label }) => <div key={field}><label htmlFor={`lesson-${field}`}>{label}</label><select id={`lesson-${field}`} required disabled={field === 'teacherId' && !input.subjectId} value={input[field] || ''} onChange={e => select(field, Number(e.target.value))}><option value="">{field === 'teacherId' && !input.subjectId ? 'Сначала выберите дисциплину' : 'Выберите запись'}</option>{field === 'teacherId' && !!input.teacherId && !selectedTeacherAllowed && <option value={input.teacherId} disabled>{name('teachers', input.teacherId)} · нет закрепления</option>}{(field === 'teacherId' ? qualifiedTeachers : data[kind]).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></div>)}

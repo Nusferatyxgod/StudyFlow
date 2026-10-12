@@ -5,7 +5,7 @@ using StudyFlow.Shared;
 
 record PublicationPreviewInput(int Version, int[]? LessonIds = null);
 record PublicationConfirmation(bool AcknowledgeSourceWarnings);
-sealed class ImportPublisher(NpgsqlDataSource source, IHttpClientFactory clients, IConfiguration config, PlanningStore planning)
+sealed class ImportPublisher(NpgsqlDataSource source, IHttpClientFactory clients, IConfiguration config, PlanningStore planning, CatalogClient catalog)
 {
     private async Task<ScheduleSnapshot> Current(CancellationToken ct)
     {
@@ -15,7 +15,7 @@ sealed class ImportPublisher(NpgsqlDataSource source, IHttpClientFactory clients
         response.EnsureSuccessStatusCode();
         return (await response.Content.ReadFromJsonAsync<ScheduleSnapshot>(cancellationToken: ct))!;
     }
-    public async Task<IResult> Preview(Guid id, PublicationPreviewInput input, CancellationToken ct)
+    public async Task<IResult> Preview(Guid id, PublicationPreviewInput input, HttpContext http, CancellationToken ct)
     {
         ImportDocument document;
         await using (var read = source.CreateCommand("SELECT state,version,payload::text FROM imported_drafts WHERE id=$1"))
@@ -27,7 +27,7 @@ sealed class ImportPublisher(NpgsqlDataSource source, IHttpClientFactory clients
                 return Results.Conflict(new { message = "Черновик изменился или импорт ещё не подтверждён. Обновите отчёт." });
             document = JsonSerializer.Deserialize<ImportDocument>(reader.GetString(2), DgtuImport.Json)!;
         }
-        var plan = ImportPublicationModel.Build(id, input.Version, document, await Current(ct), input.LessonIds);
+        var plan = ImportPublicationModel.Build(id, input.Version, document, await Current(ct), input.LessonIds, await catalog.ReadAsync(http,ct));
         await using var save = source.CreateCommand("INSERT INTO import_publication_plans(id,draft_id,payload) VALUES ($1,$2,$3)");
         save.Parameters.AddWithValue(plan.Id); save.Parameters.AddWithValue(id);
         save.Parameters.AddWithValue(NpgsqlDbType.Jsonb, JsonSerializer.Serialize(plan, DgtuImport.Json));

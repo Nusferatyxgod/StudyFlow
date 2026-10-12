@@ -23,7 +23,7 @@ record ImportMapping(string Key, string Kind, string Label, int? CatalogId, stri
 record StreamCandidate(string Key, int[] LessonIds, string Date, string Subject, string[] Groups);
 record ImportIssue(string Code, string Message, int[] LessonIds);
 record ImportDocument(JsonElement Metadata, SourceGroup[] Groups, ImportedLesson[] Lessons,
-    ImportMapping[] Mappings, string[] Warnings, AvailabilityBlock[]? Availability = null, ImportMapping[]? SourceMappings = null, ImportedLesson[]? RemovedLessons = null);
+    ImportMapping[] Mappings, string[] Warnings, AvailabilityBlock[]? Availability = null, ImportMapping[]? SourceMappings = null, ImportedLesson[]? RemovedLessons = null, string[]? ValidationWarnings = null);
 record ImportReport(int SourceRows, int Lessons, int Groups, int EmptyGroups, int SubgroupRows,
     int Replacements, int Unmapped, int Ambiguous, int ConflictCount, bool IssuesTruncated,
     ImportMapping[] Mappings, StreamCandidate[] StreamCandidates, ImportIssue[] Issues, string[] Warnings, Dictionary<string, int> IssueCounts, bool ConflictScanIncomplete);

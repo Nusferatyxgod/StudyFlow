@@ -14,7 +14,7 @@ type Summary = { id: string; name: string; state: string; version: number }
 type Block = { id: string; key: string; date: string; startsAt: string; endsAt: string; reason: string }
 type Slot = { startsAt: string; endsAt: string }
 type Calculation = { id: string; sourceVersion: number; placed: Lesson[]; unplaced: { id: number; reason: string }[]; notice: string }
-type View = Summary & { removedLessons: number; hash: string; metadata: { academicYear: string; sourceFormat?: string; referenceCounts?: Record<string, number>; dateRange: { from: string | null; to: string | null } }; groups: { id: number; name: string }[]; report: Report; availability: Block[]; workload: { notice: string; invalidTimes: number; teachers: { teacher: string; subject: string; kind: string; lessons: number; minutes: number }[]; groups: { group: string; subgroup: number; lessons: number; minutes: number }[] } }
+type View = Summary & { validationWarnings?: string[]; removedLessons: number; hash: string; metadata: { academicYear: string; sourceFormat?: string; referenceCounts?: Record<string, number>; dateRange: { from: string | null; to: string | null } }; groups: { id: number; name: string }[]; report: Report; availability: Block[]; workload: { notice: string; invalidTimes: number; teachers: { teacher: string; subject: string; kind: string; lessons: number; minutes: number }[]; groups: { group: string; subgroup: number; lessons: number; minutes: number }[] } }
 type Page = { version: number; total: number; lessons: Lesson[] }
 type PublishedLesson = { day: string; startsAt: string; endsAt: string; subject: string; teacher: string; room: string; kind?: string; weekType?: string; replacementStatus?: string; participants?: { group: string; subgroup: number }[] }
 type PublicationPlan = { id: string; sourceVersion: number; baseRevision: number; added: number; changed: number; removed: number; unchanged: number; changesTruncated: boolean; lessonIds: number[] | null; notice: string; changes: { action: string; before: PublishedLesson | null; after: PublishedLesson | null }[] }
@@ -276,6 +276,7 @@ export default function ImportPanel({ session, data, onCatalogApplied }: { sessi
         <button disabled={busy} onClick={removeLesson}>Подтвердить удаление из черновика</button>
         <button disabled={busy} onClick={() => setRemoving(null)}>Отменить удаление из черновика</button>
       </section>}
+      {view.validationWarnings?.map(w => <p role="note" key={w}>{w}</p>)}
       {editing && <form onSubmit={saveLesson} className="card">
         <h4>Изменение импортированного занятия №{editing.id}</h4>
         <label>Дата импортированного занятия<input type="date" required value={editing.date} onChange={e => setEditing({ ...editing, date: e.target.value })} /></label>
@@ -293,7 +294,7 @@ export default function ImportPanel({ session, data, onCatalogApplied }: { sessi
         {roomSearch.trim() && <ul aria-label="Аудитории для назначения">{findResources(data.rooms, roomSearch).map(r => <li key={r.id}><button type="button" disabled={busy} onClick={() => { setRoomId(r.id); setRoomSearch('') }}>Назначить аудиторию {r.name}</button></li>)}</ul>}
         {roomSearch.trim() && !findResources(data.rooms, roomSearch).length && <p>Аудитории не найдены.</p>}
         <p>Смена ресурсов относится только к этой паре. Публикация выполняется отдельно.</p>
-        <p role="note">Занятость проверяется внутри этого черновика. Другие черновики и требования оснащения пока не проверяются.</p>
+        <p role="note">Занятость проверяется по черновикам и опубликованному расписанию. Требования оснащения пока не проверяются.</p>
         {editing.participants.map((p, i) => <label key={i}>Подгруппа {p.name} (0 — вся группа)<input type="number" min={0} required value={p.subgroup} onChange={e => setEditing({ ...editing, participants: editing.participants.map((q, j) => j === i ? { ...q, subgroup: Number(e.target.value) } : q) })} /></label>)}
         <button disabled={busy} type="submit">Сохранить импортированное занятие</button><button disabled={busy} type="button" onClick={() => setEditing(null)}>Отменить изменение импортированного занятия</button>
       </form>}

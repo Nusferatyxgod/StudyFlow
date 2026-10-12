@@ -9,7 +9,7 @@ record MappingChange(int Version, string Key, int? CatalogId);
 record LessonChange(int Version, string Date, string StartsAt, string EndsAt, string Kind, Participant[] Participants, int? TeacherId = null, int? RoomId = null);
 record LessonRemoval(int Version);
 record MergeChange(int Version, string[] StreamKeys);
-sealed class ImportStore(NpgsqlDataSource source, CatalogClient catalog)
+sealed class ImportStore(NpgsqlDataSource source, CatalogClient catalog, OccupancyReader occupancy)
 {
     private record Saved(Guid Id, string Name, string State, int Version, string Hash, DateTime CreatedAt, ImportDocument Document);
     private static readonly JsonSerializerOptions Json = DgtuImport.Json;
@@ -62,7 +62,7 @@ sealed class ImportStore(NpgsqlDataSource source, CatalogClient catalog)
     private static IResult View(Saved saved, Dictionary<string, CatalogItem[]> data) => Results.Ok(new {
         saved.Id, saved.Name, saved.State, saved.Version, saved.Hash, saved.CreatedAt,
         saved.Document.Metadata, saved.Document.Groups, report = DgtuImport.Report(saved.Document, data),
-        removedLessons = (saved.Document.RemovedLessons ?? []).Length,
+        removedLessons = (saved.Document.RemovedLessons ?? []).Length, validationWarnings = saved.Document.ValidationWarnings ?? [],
         availability = saved.Document.Availability ?? [], workload = DraftScheduler.Workload(saved.Document)
     });
     public async Task<IResult> Get(Guid id, HttpContext http, CancellationToken ct)
@@ -120,11 +120,12 @@ sealed class ImportStore(NpgsqlDataSource source, CatalogClient catalog)
         return Results.Ok(files);
     }
     private async Task<IResult> Change(Guid id, int version, HttpContext http, CancellationToken ct,
-        Func<Saved, Dictionary<string, CatalogItem[]>, Saved> change)
+        Func<Saved, Dictionary<string, CatalogItem[]>, Saved> change, int? checkLessonId = null)
     {
         var data = await catalog.ReadAsync(http, ct);
         await using var connection = await source.OpenConnectionAsync(ct);
         await using var tx = await connection.BeginTransactionAsync(ct);
+        await PlanningStore.Lock(connection,tx,ct);
         Saved saved;
         await using (var read = new NpgsqlCommand($"SELECT {Columns} FROM imported_drafts WHERE id=$1 FOR UPDATE", connection, tx))
         {
@@ -135,6 +136,17 @@ sealed class ImportStore(NpgsqlDataSource source, CatalogClient catalog)
         }
         if (saved.Version != version) return Results.Conflict(new { message = "Черновик изменён другим запросом. Обновите просмотр и повторите." });
         var updated = change(saved, data) with { Version = saved.Version + 1 };
+        if(checkLessonId is {} lid)
+        {
+            var model=new ScheduleOccupancy(data);
+            var lesson=updated.Document.Lessons.Single(l=>l.Id==lid);
+            var old=saved.Document.Lessons.Single(l=>l.Id==lid);
+            var result=await occupancy.Check(connection,tx,data,
+                model.Imported("текущий черновик",lesson,DgtuImport.Map(updated.Document,data).ToDictionary(x=>x.Key)),
+                model.Imported("текущий черновик",old,DgtuImport.Map(saved.Document,data).ToDictionary(x=>x.Key)),saved.Id,null,ct);
+            if(result.Error is {} error) throw new InvalidDataException(error);
+            updated=updated with {Document=updated.Document with {ValidationWarnings=result.Warnings}};
+        }
         await using var save = new NpgsqlCommand("UPDATE imported_drafts SET name=$1,state=$2,version=$3,payload=$4 WHERE id=$5", connection, tx);
         save.Parameters.AddWithValue(updated.Name); save.Parameters.AddWithValue(updated.State); save.Parameters.AddWithValue(updated.Version);
         save.Parameters.AddWithValue(NpgsqlDbType.Jsonb, JsonSerializer.Serialize(updated.Document, Json)); save.Parameters.AddWithValue(id);
@@ -169,7 +181,7 @@ sealed class ImportStore(NpgsqlDataSource source, CatalogClient catalog)
         if (!DgtuImport.ValidTime(lesson)) throw new InvalidDataException("Укажите дату 2000–2100 и время HH:mm; начало раньше окончания.");
         lesson = ImportedLessonEditor.Assign(saved.Document, previous, lesson, input.TeacherId, input.RoomId, data);
         return saved with { Document = saved.Document with { Lessons = saved.Document.Lessons.Select(x => x.Id == lessonId ? lesson : x).ToArray() } };
-    });
+    }, lessonId);
     public Task<IResult> RemoveLesson(Guid id, int lessonId, int version, HttpContext http, CancellationToken ct) => Change(id, version, http, ct, (saved, _) => {
         if (saved.State != "draft") throw new InvalidDataException("Сначала подтвердите импорт в черновик.");
         var lesson = saved.Document.Lessons.SingleOrDefault(x => x.Id == lessonId) ?? throw new InvalidDataException("Занятие не найдено.");

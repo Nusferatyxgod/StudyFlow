@@ -30,6 +30,6 @@ sealed class CatalogClient(IHttpClientFactory clients)
     {
         var i=lesson.Input;
         string Name(string kind,int id)=>data[kind].Single(x=>x.Id==id).Name;
-        return new(lesson.Id,Name("groups",i.GroupId),i.Date.ToString("dd.MM.yyyy"),i.StartsAt.ToString("HH:mm"),i.EndsAt.ToString("HH:mm"),Name("subjects",i.SubjectId),Name("teachers",i.TeacherId),Name("rooms",i.RoomId),i.Date.ToString("yyyy-MM-dd"));
+        return new(lesson.Id,Name("groups",i.GroupId),i.Date.ToString("dd.MM.yyyy"),i.StartsAt.ToString("HH:mm"),i.EndsAt.ToString("HH:mm"),Name("subjects",i.SubjectId),Name("teachers",i.TeacherId),Name("rooms",i.RoomId),i.Date.ToString("yyyy-MM-dd"),TeacherId:i.TeacherId,RoomId:i.RoomId,GroupId:i.GroupId);
     }
 }

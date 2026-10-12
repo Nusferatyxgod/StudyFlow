@@ -6,7 +6,7 @@ builder.Services.AddProblemDetails();builder.AddDatabase();
 if((builder.Configuration["Publication:Key"]?.Length??0)<32)throw new InvalidOperationException("Publication__Key must contain at least 32 characters.");
 foreach(var (name,key,fallback) in new[]{("identity","Identity:BaseUrl","http://localhost:5104/"),("catalog","Catalog:BaseUrl","http://localhost:5101/"),("published","Published:BaseUrl","http://localhost:5103/")})
     builder.Services.AddHttpClient(name,client=>{client.BaseAddress=new Uri(builder.Configuration[key]??fallback);client.Timeout=TimeSpan.FromSeconds(5);});
-builder.Services.AddSingleton<CatalogClient>();builder.Services.AddSingleton<PlanningStore>();builder.Services.AddSingleton<ImportStore>();builder.Services.AddSingleton<ImportPublisher>();
+builder.Services.AddSingleton<PublishedClient>();builder.Services.AddSingleton<OccupancyReader>();builder.Services.AddSingleton<CatalogClient>();builder.Services.AddSingleton<PlanningStore>();builder.Services.AddSingleton<ImportStore>();builder.Services.AddSingleton<ImportPublisher>();
 var app=builder.Build();app.UseExceptionHandler();app.MapDatabaseHealth();
 await app.MigrateAsync(typeof(PlanningStore).Assembly);
 var routes=app.MapGroup("/api/planning").AddEndpointFilter<AccessFilter>();
@@ -33,7 +33,7 @@ routes.MapGet("/imports/{id:guid}/lessons",(Guid id,string? group,string? from,s
 routes.MapGet("/imports/{id:guid}/archive",(Guid id,ImportStore store,CancellationToken ct)=>store.Archive(id,ct));
 routes.MapPost("/imports/{id:guid}/catalog-files",(Guid id,ImportStore store,CancellationToken ct)=>store.CatalogFiles(id,ct));
 routes.MapPost("/imports/{id:guid}/confirm",(Guid id,ConfirmImport input,ImportStore store,HttpContext http,CancellationToken ct)=>store.Confirm(id,input,http,ct));
-routes.MapPost("/imports/{id:guid}/publication-preview",(Guid id,PublicationPreviewInput input,ImportPublisher store,CancellationToken ct)=>store.Preview(id,input,ct));
+routes.MapPost("/imports/{id:guid}/publication-preview",(Guid id,PublicationPreviewInput input,ImportPublisher store,HttpContext http,CancellationToken ct)=>store.Preview(id,input,http,ct));
 routes.MapPost("/imports/{id:guid}/publication-plans/{planId:guid}/confirm",(Guid id,Guid planId,PublicationConfirmation input,ImportPublisher store,CancellationToken ct)=>store.Confirm(id,planId,input,ct));
 routes.MapPut("/imports/{id:guid}/mapping",(Guid id,MappingChange input,ImportStore store,HttpContext http,CancellationToken ct)=>store.Mapping(id,input,http,ct));
 routes.MapPost("/imports/{id:guid}/merge",(Guid id,MergeChange input,ImportStore store,HttpContext http,CancellationToken ct)=>store.Merge(id,input,http,ct));

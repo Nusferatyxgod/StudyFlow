@@ -2,7 +2,7 @@ using System.Text.Json;
 using Npgsql;
 using NpgsqlTypes;
 using StudyFlow.Shared;
-sealed class PlanningStore(NpgsqlDataSource source,IHttpClientFactory clients,IConfiguration config,CatalogClient catalog)
+sealed class PlanningStore(NpgsqlDataSource source,IHttpClientFactory clients,IConfiguration config,CatalogClient catalog,OccupancyReader occupancy)
 {
     private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
     public static string? Validate(LessonInput i)=>
@@ -14,7 +14,7 @@ sealed class PlanningStore(NpgsqlDataSource source,IHttpClientFactory clients,IC
         await using var cmd=new NpgsqlCommand("SELECT pg_advisory_xact_lock(402001)",connection,tx);
         await cmd.ExecuteNonQueryAsync(ct);
     }
-    private static async Task<List<DraftLesson>> Read(NpgsqlConnection connection,NpgsqlTransaction? tx,CancellationToken ct)
+    internal static async Task<List<DraftLesson>> Read(NpgsqlConnection connection,NpgsqlTransaction? tx,CancellationToken ct)
     {
         await using var cmd=new NpgsqlCommand("SELECT id,payload::text FROM lessons ORDER BY payload->>'date',payload->>'startsAt',id",connection,tx);
         await using var reader=await cmd.ExecuteReaderAsync(ct);
@@ -50,13 +50,17 @@ sealed class PlanningStore(NpgsqlDataSource source,IHttpClientFactory clients,IC
         var data=await catalog.ReadAsync(http,ct);
         error=CatalogClient.Validate(input,data)??Conflicts(input,lessons,id);
         if(error is not null)return Results.Conflict(new {message=error});
+        var model=new ScheduleOccupancy(data);
+        var old=lessons.SingleOrDefault(l=>l.Id==id);
+        var checkedOccupancy=await occupancy.Check(connection,tx,data,model.Manual(new(id??0,input)),old is null?null:model.Manual(old),null,id,ct);
+        if(checkedOccupancy.Error is {} conflict) return Results.Conflict(new {message=conflict});
         input=input with {EquipmentIds=(input.EquipmentIds??[]).Distinct().Order().ToArray()};
         await using var cmd=new NpgsqlCommand(id is null?"INSERT INTO lessons(payload) VALUES ($1) RETURNING id":"UPDATE lessons SET payload=$1 WHERE id=$2 RETURNING id",connection,tx);
         cmd.Parameters.AddWithValue(NpgsqlDbType.Jsonb,JsonSerializer.Serialize(input,Json));
         if(id is not null)cmd.Parameters.AddWithValue(id.Value);
         var saved=(int)(await cmd.ExecuteScalarAsync(ct))!;
         await tx.CommitAsync(ct);
-        return Results.Ok(new DraftLesson(saved,input));
+        return Results.Ok(new {id=saved,input,validationWarnings=checkedOccupancy.Warnings});
     }
     public async Task<IResult> Delete(int id,CancellationToken ct)
     {
