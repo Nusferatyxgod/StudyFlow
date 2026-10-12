@@ -39,6 +39,8 @@ dataset_id='draft-api-'+str(uuid.uuid4())
 for name in files:
     if not name.startswith('raw/'):
         value=json.loads(files[name]);value['datasetId']=dataset_id
+        if name=='lessons.json':
+            for lesson in value['items']: lesson['date']='2026-11-20' if lesson['date']=='2026-10-05' else '2026-11-21'
         files[name]=json.dumps(value).encode()
 manifest=json.loads(files['manifest.json'])
 manifest['datasetId']=dataset_id
@@ -81,7 +83,7 @@ assert lessons['total'] == 2 and len(lessons['lessons'][0]['participants']) == 2
 assert lessons['lessons'][0]['sourceIndices'] == [0, 1]
 assert request('GET', root + '/lessons?group=' + urllib.parse.quote('ИС-22'), token=dispatcher)['total'] == 1
 assert request('GET', root + '/lessons?page=2', token=dispatcher)['lessons'] == []
-assert request('GET', root + '/lessons?from=2026-10-06', token=dispatcher)['total'] == 1
+assert request('GET', root + '/lessons?from=2026-11-21', token=dispatcher)['total'] == 1
 request('GET', root + '/lessons?page=0', token=dispatcher, expected=400)
 mapping = confirmed['report']['mappings'][0]
 changed = request('PUT', root + '/mapping', {'version': confirmed['version'], 'key': mapping['key'], 'catalogId': None}, dispatcher)
@@ -96,7 +98,8 @@ with concurrent.futures.ThreadPoolExecutor(2) as pool:
             return 200
         except AssertionError as error:
             return error.args[0][2]
-    assert sorted(pool.map(concurrent_change, range(2))) == [200, 409]
+    outcomes=sorted(pool.map(concurrent_change, range(2)))
+    assert outcomes == [200, 409],outcomes
 current = request('GET', root, token=dispatcher)
 assert current['version'] == changed['version'] + 1
 assert request('GET', root + '/lessons', token=dispatcher)['lessons'][0]['startsAt'] == '11:00'
@@ -109,7 +112,7 @@ room = catalog_before['rooms'][0]
 request('PUT', '/api/catalog/rooms/' + str(room['id']), {'name': room['name'], 'capacity': 60, 'roomType': room['roomType'], 'equipmentIds': room['equipmentIds']}, dispatcher)
 teacher_key = next(x['key'] for x in current['report']['mappings'] if x['kind'] == 'teachers' and x['label'] == lesson['teacher'])
 import uuid
-block = {'id': str(uuid.uuid4()), 'key': teacher_key, 'date': '2026-10-05', 'startsAt': '11:00', 'endsAt': '12:30', 'reason': 'Проверка недоступности'}
+block = {'id': str(uuid.uuid4()), 'key': teacher_key, 'date': '2026-11-20', 'startsAt': '11:00', 'endsAt': '12:30', 'reason': 'Проверка недоступности'}
 current = request('PUT', root + '/availability', {'version': current['version'], 'blocks': [block]}, dispatcher)
 assert current['report']['issueCounts']['availability'] == 1
 slots = [{'startsAt': '09:00', 'endsAt': '10:30'}, {'startsAt': '11:00', 'endsAt': '12:30'}]
