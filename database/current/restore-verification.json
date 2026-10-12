@@ -2,14 +2,14 @@
   {
     "database": "catalog",
     "restored": true,
-    "sha256": "b142f2650e158e63a0f967f7ffbbb4e00770f16f3c2fd6560e508aa44c3deed4",
+    "sha256": "6bc6f6c24e03b2264bb91ae65c4d7ebf2d79aa1df8ab2f86b596f0a3dfd85392",
     "tables": {
-      "catalog_characteristics": 1954,
+      "catalog_characteristics": 1953,
       "catalog_import_plans": 15,
       "catalog_source_bindings": 2005,
       "equipment": 7,
-      "room_equipment": 153,
-      "rooms": 369,
+      "room_equipment": 152,
+      "rooms": 368,
       "schema_migrations": 3,
       "student_groups": 321,
       "subjects": 618,

@@ -10,6 +10,7 @@ sealed class CatalogStore(NpgsqlDataSource source)
     public static string? Validate(string kind,CatalogInput input)
     {
         if(string.IsNullOrWhiteSpace(input.Name) || input.Name.Trim().Length>150) return "Название должно содержать от 1 до 150 символов.";
+        if(kind=="rooms" && !input.Name.Any(char.IsLetterOrDigit)) return "Укажите номер или название реальной аудитории. Обозначения из одних символов (+, -, ?) не являются аудиториями.";
         if(kind=="rooms" && (input.Capacity is <1 or >10000 || input.RoomType is not (null or "Лекционная" or "Компьютерная" or "Лаборатория"))) return "Вместимость — 1–10000 или неизвестна; тип аудитории — из списка или неизвестен.";
         if(kind=="groups" && input.StudentCount is <1 or >10000) return "Численность группы — 1–10000 или неизвестна.";
         if(kind=="subjects" && input.Code is not null && (string.IsNullOrWhiteSpace(input.Code) || input.Code.Trim().Length>50)) return "Код дисциплины — 1–50 символов или неизвестен.";

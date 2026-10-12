@@ -17,6 +17,13 @@ static class CatalogImportChecks
         static void Check(bool ok,string message) { if(!ok) throw new Exception(message); }
         var data=CatalogImportModel.Kinds.ToDictionary(k=>k,_=>new List<CatalogEntry>());
         data["groups"].Add(new(1,"ИС-21",null,null,20,null,[],[]));
+        foreach(var label in new[] { "+", "(+)", "-", "?" }) {
+            var malformed = new Dictionary<string,byte[]> { ["rooms.json"]=File("rooms",JsonSerializer.Serialize(new[] { new { id="room:placeholder",label } })) };
+            var rejected=CatalogImportModel.Build("dgtu",malformed,data,[],[]);
+            Check(rejected.Rows.Single().Action=="conflict","Заглушка аудитории должна блокироваться до импорта.");
+            Check(CatalogStore.Validate("rooms",new CatalogInput(label)) is not null,"CRUD принял заглушку аудитории.");
+        }
+        Check(CatalogStore.Validate("rooms",new CatalogInput("Онлайн (ссылка)")) is null,"Дистанционная площадка ошибочно запрещена.");
         var plan=CatalogImportModel.Build("dgtu",Fixture(),data,[],[]);
         Check(plan.Rows.Count(r=>r.Action=="create")==5 && plan.Rows.Count(r=>r.Action=="conflict")==1,"Совпадение имени ошибочно объединено.");
         plan=CatalogImportModel.Build("dgtu",Fixture(),data,[],new() { ["groups:group:existing"]=1 });
