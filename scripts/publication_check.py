@@ -40,6 +40,9 @@ for name in list(files):
     item = json.loads(files[name]); item['datasetId'] = 'test-publication'
     if name == 'groups.json':
         for i, group in enumerate(item['items']): group['name'] = 'Импорт-группа-' + str(i + 1)
+    # Отдельные даты: другие подтверждённые импорты теперь резервируют общие ресурсы.
+    if name == 'lessons.json':
+        for lesson in item['items']: lesson['date'] = '2026-11-10' if lesson['date'] == '2026-10-05' else '2026-11-11'
     files[name] = json.dumps(item, ensure_ascii=False).encode()
 manifest = json.loads(files['manifest.json'])
 for entry in manifest['files']: entry['sha256'] = hashlib.sha256(files[entry['path']]).hexdigest()

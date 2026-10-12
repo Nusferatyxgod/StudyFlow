@@ -14,7 +14,7 @@ test('Ручное занятие, конфликт, публикация и п�
     await expect(page.getByLabel('Преподаватель занятия').getByRole('option', { name: 'Петров И. С.', exact: true })).toHaveCount(0)
     await page.getByLabel('Преподаватель занятия').selectOption({ label: 'Иванова А. В.' })
     await page.getByLabel('Аудитория занятия').selectOption({ label: 'Аудитория 201' })
-    await page.getByLabel('Дата занятия').fill('2026-10-05')
+    await page.getByLabel('Дата занятия').fill('2026-11-04')
   }
   await fill()
   await page.getByRole('button', { name: 'Сохранить занятие', exact: true }).click()
@@ -28,7 +28,7 @@ test('Ручное занятие, конфликт, публикация и п�
   await page.getByRole('button', { name: 'Выйти', exact: true }).click()
   await page.getByRole('button', { name: 'Расписание', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Базы данных', exact: true })).toBeVisible()
-  await expect(page.getByText('05.10.2026 · 09:00–10:30')).toBeVisible()
+  await expect(page.getByText('04.11.2026 · 09:00–10:30')).toBeVisible()
   // Clean draft only; API checks run afterwards and replace the public snapshot.
   await page.getByRole('button', { name: 'Справочники и вход' }).click()
   await page.getByLabel('Логин', { exact: true }).fill('dispatcher')

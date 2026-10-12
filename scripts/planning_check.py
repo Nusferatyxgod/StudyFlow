@@ -111,7 +111,7 @@ data=request('GET','/api/catalog/snapshot',token=dispatcher)
 group=next(x for x in data['groups'] if x['name']=='ИС-21')
 room=next(x for x in data['rooms'] if x['capacity']>=group['studentCount'])
 teacher=next(x for x in data['teachers'] if x['subjectIds'] and x['id'] not in teachers)
-base={**a,'groupId':group['id'],'teacherId':teacher['id'],'subjectId':teacher['subjectIds'][0],'roomId':room['id'],'equipmentIds':[]}
+base={**a,'date':'2026-11-05','groupId':group['id'],'teacherId':teacher['id'],'subjectId':teacher['subjectIds'][0],'roomId':room['id'],'equipmentIds':[]}
 save(base);save({**base,'startsAt':'10:30','endsAt':'12:00'})
 request('POST','/api/planning/publish',token=dispatcher)
 # Remove temporary fixtures in dependency order.
