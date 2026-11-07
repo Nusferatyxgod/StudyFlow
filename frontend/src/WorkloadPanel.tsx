@@ -59,7 +59,7 @@ export default function WorkloadPanel({ session, data, loadingCatalog, draftRevi
   function toggle(field: 'teacherIds' | 'equipmentIds', id: number) {
     setInput(x => ({ ...x, [field]: x[field].includes(id) ? x[field].filter(value => value !== id) : [...x[field], id] }))
   }
-  return <details className="card"><summary>Учебная нагрузка</summary>
+  return <details className="card planning-option"><summary><span className="option-icon" aria-hidden="true">01</span><span className="option-copy"><strong>Учебная нагрузка</strong><small>Укажите дисциплины, группы и количество занятий.</small></span></summary>
     <p>Здесь задаются потребности в занятиях. Сохранение нагрузки не создаёт и не публикует расписание; автоматический расчёт по ней ещё разрабатывается. Длительность указывается в астрономических минутах.</p>
     {error && <p role="alert" className="error">{error}</p>}<p role="status">{loading ? 'Загружаем нагрузку…' : message}</p>
     <button disabled={busy || loading} onClick={reload}>Обновить нагрузку</button>

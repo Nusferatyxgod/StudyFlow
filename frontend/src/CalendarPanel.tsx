@@ -62,8 +62,8 @@ export default function CalendarPanel({ session }: { session: Session }) {
     try { await api(`/api/planning/calendars/${deleting.id}?version=${deleting.version}`, { method: 'DELETE' }, session.token); reset(); setMessage('Календарь удалён.'); reload() }
     catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
   }
-  return <details className="card"><summary>Учебный календарь</summary>
-    <p>Задайте собственные учебные дни, интервалы и исключённые даты. Дни и звонки не заполняются автоматически. Календарь сохраняется для будущего пакетного расчёта и пока не влияет на ручной редактор.</p>
+  return <details className="card planning-option"><summary><span className="option-icon" aria-hidden="true">02</span><span className="option-copy"><strong>Учебный календарь</strong><small>Задайте период, дни и время занятий.</small></span></summary>
+    <p>Задайте учебные дни, интервалы и исключённые даты. Дни и звонки не заполняются автоматически. Календарь используется в расчёте по нагрузке и не влияет на ручной редактор.</p>
     {error && <p role="alert" className="error">{error}</p>}<p role="status">{loading ? 'Загружаем календари…' : message}</p>
     <button disabled={busy || loading} onClick={reload}>Обновить календари</button>
     {!loading && <><p>Календарей: {items.length}</p><ul className="catalog-list">{items.map(item => <li className="card" key={item.id}><h3>{item.input.name}</h3>

@@ -37,7 +37,7 @@ export default function UnavailabilityPanel({ session, data, loadingCatalog }: {
     try { await api(`/api/planning/unavailability/${deleting.id}?version=${deleting.version}`, { method: 'DELETE' }, session.token); setDeleting(null); setMessage('Ограничение удалено.'); reload() }
     catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
   }
-  return <details className="card"><summary>Недоступность ресурсов</summary>
+  return <details className="card planning-option"><summary><span className="option-icon" aria-hidden="true">03</span><span className="option-copy"><strong>Недоступность ресурсов</strong><small>Отметьте, когда группы, преподаватели и аудитории заняты.</small></span></summary>
     <p>Укажите конкретную дату или повторение по дням недели для преподавателей, аудиторий и групп. Подбор, сохранение ручной пары и публикация общего черновика учитывают эти ограничения. Ранее созданные занятия не изменяются; проверьте их перед публикацией. Импортированные черновики пока используют свои ограничения.</p>
     {error && <p role="alert" className="error">{error}</p>}<p role="status">{loading ? 'Загружаем ограничения…' : message}</p>
     <button disabled={busy || loading} onClick={reload}>Обновить ограничения</button>

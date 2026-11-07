@@ -7,6 +7,8 @@ test('Ручное занятие, конфликт, публикация и п�
   await page.getByLabel('Пароль', { exact: true }).fill(process.env.DISPATCHER_PASSWORD!)
   await page.getByRole('button', { name: 'Войти', exact: true }).click()
   await page.getByRole('button', { name: 'Планирование', exact: true }).click()
+  await expect(page.getByText('Укажите дисциплины, группы и количество занятий.')).toBeVisible()
+  await page.screenshot({ path: '../output/playwright/planning-overview.png' })
   await page.getByText('Учебный календарь', { exact: true }).click()
   await page.getByLabel('Название календаря').fill('Учебный период')
   await page.getByLabel('Начало учебного периода').fill('2026-09-01')

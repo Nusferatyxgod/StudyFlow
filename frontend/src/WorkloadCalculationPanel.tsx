@@ -96,7 +96,7 @@ export default function WorkloadCalculationPanel({ session, data, onDraftChanged
   const selectedRows = workloads.filter(w => selected.includes(w.id))
   const remaining = selectedRows.reduce((sum, w) => sum + Math.max(0, w.input.lessonCount - w.assignedCount), 0)
   const matchesDraftSearch = (lesson: Lesson) => `${lesson.date} ${lesson.startsAt} ${lesson.endsAt} ${lesson.workloadId} ${lesson.kind} ${lesson.weekLabel ?? ''} ${name('subjects', lesson.subjectId)} ${name('teachers', lesson.teacherId)} ${name('rooms', lesson.roomId)} ${lesson.participants.map(p => name('groups', p.groupId)).join(' ')}`.toLocaleLowerCase('ru-RU').includes(draftSearch.toLocaleLowerCase('ru-RU'))
-  return <details className="card"><summary>Расчёт по нагрузке</summary>
+  return <details className="card planning-option"><summary><span className="option-icon" aria-hidden="true">04</span><span className="option-copy"><strong>Расчёт по нагрузке</strong><small>Получите черновик, проверьте его и опубликуйте изменения.</small></span></summary>
     <p>Выберите сохранённый календарь и нагрузку. Поиск учитывает группы, подгруппы, преподавателей, аудитории, вместимость, оборудование, занятость и ограничения доступности. Полный результат можно сохранить в отдельный черновик, а затем отдельно просмотреть и подтвердить его публикацию.</p>
     {error && <p role="alert" className="error">{error}</p>}<p role="status">{loading ? 'Загружаем данные для расчёта…' : busy ? 'Обрабатываем запрос…' : message}</p>
     <button disabled={busy || loading} onClick={() => { setLoading(true); setResult(null); setCalendarId(0); setSelected([]); setRefresh(x => x + 1) }}>Обновить данные расчёта</button>

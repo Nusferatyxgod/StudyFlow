@@ -73,12 +73,15 @@ export default function PlanningPanel({ session, data, loadingCatalog, onCatalog
     <p className="planning-intro">Сначала подготовьте данные, затем рассчитайте расписание и проверьте результат перед публикацией.</p>
     <div className="planning-steps" aria-label="Этапы создания расписания"><div><b>01</b><span><strong>Подготовьте</strong><small>Нагрузка и календарь</small></span></div><div><b>02</b><span><strong>Рассчитайте</strong><small>Проверьте ограничения</small></span></div><div><b>03</b><span><strong>Опубликуйте</strong><small>После просмотра изменений</small></span></div></div>
     {Object.values(data).some(entries => entries.some(e => e.characteristics?.status === 'test')) && <p role="note" className="source-notice">Часть вместимости и оснащения заполнена предположительно. Перед публикацией уточните реальные условия.</p>}
+    <div className="planning-sections">
     <WorkloadPanel session={session} data={data} loadingCatalog={loadingCatalog} draftRevision={draftRevision} />
     <CalendarPanel session={session} />
     <UnavailabilityPanel session={session} data={data} loadingCatalog={loadingCatalog} />
     <WorkloadCalculationPanel session={session} data={data} onDraftChanged={() => setDraftRevision(value => value + 1)} />
+    </div>
+    <div className="other-methods"><h3>Другие способы работы</h3><p>Добавляйте отдельные занятия вручную или работайте с ранее загруженными данными.</p></div>
     <ImportPanel session={session} data={data} onCatalogApplied={onCatalogApplied} />
-    <details className="card"><summary>Создание занятий вручную</summary>
+    <details className="card planning-option"><summary><span className="option-icon" aria-hidden="true">✎</span><span className="option-copy"><strong>Создание занятий вручную</strong><small>Добавьте отдельную пару и проверьте занятость ресурсов.</small></span></summary>
     <p>Ручной редактор ниже работает с общим черновиком. Импорты хранятся отдельно и публикуются через просмотр изменений выше. Даты и время — по Москве. В ручном редакторе проверяются пересечения, вместимость, дисциплины преподавателя и оборудование. Публикация общего черновика заменяет расписание всех групп целиком; после публикации импортированных занятий эта операция заблокирована для защиты остальных пар.</p>
     {error && <p role="alert" className="error">{error}</p>}
     <p role="status" aria-live="polite">{loading ? 'Загружаем черновик…' : message}</p>
