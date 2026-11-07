@@ -59,6 +59,24 @@ call('POST',f"/api/planning/generated-drafts/{draft['id']}/publication-plans/{se
 both=call('GET','/api/public/schedule?group='+urllib.parse.quote('Расчётная группа'))
 assert len(both)==2 and generated[0] in both,both
 assert call('GET','/api/public/schedule?group='+urllib.parse.quote('ИС-21'))==before
+lesson_path=f"/api/planning/generated-drafts/{draft['id']}/lessons/{work['id']}/1"
+removed=call('DELETE',lesson_path+'?version=1',token=token)
+assert removed['version']==2 and call('GET','/api/public/schedule?group='+urllib.parse.quote('Расчётная группа'))==both
+remove_plan=preview(1)
+assert remove_plan['removed']==1 and len(remove_plan['removedLessons'])==1,remove_plan
+call('POST',f"/api/planning/generated-drafts/{draft['id']}/publication-plans/{remove_plan['id']}/confirm",token=token)
+remaining=call('GET','/api/public/schedule?group='+urllib.parse.quote('Расчётная группа'))
+assert len(remaining)==1 and remaining[0]['date']=='2027-06-08',remaining
+manual=call('POST','/api/planning/lessons',{'groupId':group,'teacherId':teacher,'subjectId':subject,'roomId':room,'date':'2027-06-07','startsAt':'09:00','endsAt':'10:30','equipmentIds':[]},token)
+call('PUT',lesson_path+'/restore',{'version':2},token,409)
+call('DELETE',f"/api/planning/lessons/{manual['id']}",token=token,expected=204)
+restored=call('PUT',lesson_path+'/restore',{'version':2},token)
+assert restored['version']==3
+restore_plan=preview(1)
+assert restore_plan['added']==1 and restore_plan['removed']==0,restore_plan
+call('POST',f"/api/planning/generated-drafts/{draft['id']}/publication-plans/{restore_plan['id']}/confirm",token=token)
+assert len(call('GET','/api/public/schedule?group='+urllib.parse.quote('Расчётная группа')))==2
+assert call('GET','/api/public/schedule?group='+urllib.parse.quote('ИС-21'))==before
 call('DELETE',f"/api/planning/generated-drafts/{draft['id']}",token=token,expected=409)
 call('POST','/api/planning/publish',token=token,expected=409)
-print('Selected generated publication preserves other lessons, rejects stale plans and unavailable resources, and is idempotent')
+print('Selected publication, removal, conflict-aware restoration and preservation of other lessons passed')

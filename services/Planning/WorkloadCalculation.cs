@@ -11,7 +11,7 @@ record WorkloadCalculationSnapshot(int CalendarId, int CalendarVersion, Workload
     CalculatedLesson[] Placed, UnplacedWorkload[] Unplaced, string[] Warnings);
 record GeneratedLessonChange(int Version, DateOnly Date, TimeOnly StartsAt, TimeOnly EndsAt, int TeacherId, int RoomId);
 
-sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog, OccupancyReader occupancy)
+sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog, OccupancyReader occupancy, PublishedClient published)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     public async Task<IResult> Preview(WorkloadCalculationInput request, HttpContext http, CancellationToken ct)
@@ -194,11 +194,58 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
 
     public async Task<IResult> Drafts(CancellationToken ct)
     {
-        await using var cmd = source.CreateCommand("SELECT id,created_at,payload::text,version FROM generated_drafts ORDER BY created_at DESC");
+        await using var cmd = source.CreateCommand("SELECT id,created_at,payload::text,version,removed_payload::text FROM generated_drafts ORDER BY created_at DESC");
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         var drafts = new List<object>();
-        while (await reader.ReadAsync(ct)) drafts.Add(new { id = reader.GetGuid(0), createdAt = reader.GetDateTime(1), lessons = JsonSerializer.Deserialize<CalculatedLesson[]>(reader.GetString(2), Json)!, version = reader.GetInt32(3) });
+        while (await reader.ReadAsync(ct)) drafts.Add(new { id = reader.GetGuid(0), createdAt = reader.GetDateTime(1), lessons = JsonSerializer.Deserialize<CalculatedLesson[]>(reader.GetString(2), Json)!, version = reader.GetInt32(3), removedLessons = JsonSerializer.Deserialize<CalculatedLesson[]>(reader.GetString(4), Json)! });
         return Results.Ok(drafts);
+    }
+    public async Task<IResult> ChangeRemoval(Guid draftId, int workloadId, int number, int version, bool restore, HttpContext http, CancellationToken ct)
+    {
+        var data = restore ? await catalog.ReadAsync(http, ct) : null;
+        await using var connection = await source.OpenConnectionAsync(ct);
+        await using var tx = await connection.BeginTransactionAsync(ct);
+        await PlanningStore.Lock(connection, tx, ct);
+        CalculatedLesson[] active, removed; Guid calculationId;
+        await using (var cmd = new NpgsqlCommand("SELECT payload::text,removed_payload::text,version,calculation_id FROM generated_drafts WHERE id=$1 FOR UPDATE", connection, tx))
+        {
+            cmd.Parameters.AddWithValue(draftId); await using var reader = await cmd.ExecuteReaderAsync(ct);
+            if (!await reader.ReadAsync(ct)) return Results.NotFound();
+            if (reader.GetInt32(2) != version) return Results.Conflict(new { message = "Черновик изменился. Обновите список." });
+            active = JsonSerializer.Deserialize<CalculatedLesson[]>(reader.GetString(0), Json)!;
+            removed = JsonSerializer.Deserialize<CalculatedLesson[]>(reader.GetString(1), Json)!; calculationId = reader.GetGuid(3);
+        }
+        var selected = (restore ? removed : active).SingleOrDefault(l => l.WorkloadId == workloadId && l.Number == number);
+        if (selected is null) return Results.NotFound();
+        var warnings = Array.Empty<string>();
+        if (restore)
+        {
+            WorkloadCalculationSnapshot snapshot;
+            await using (var cmd = new NpgsqlCommand("SELECT payload::text FROM workload_calculations WHERE id=$1", connection, tx))
+            { cmd.Parameters.AddWithValue(calculationId); snapshot = JsonSerializer.Deserialize<WorkloadCalculationSnapshot>((string)(await cmd.ExecuteScalarAsync(ct))!, Json)!; }
+            await using (var cmd = new NpgsqlCommand("SELECT version FROM planning_calendars WHERE id=$1", connection, tx))
+            { cmd.Parameters.AddWithValue(snapshot.CalendarId); if (await cmd.ExecuteScalarAsync(ct) is not int current || current != snapshot.CalendarVersion) return Results.Conflict(new { message = "Исходный календарь изменился или удалён. Выполните новый расчёт." }); }
+            await using (var cmd = new NpgsqlCommand("SELECT version FROM planning_workload WHERE id=$1", connection, tx))
+            { cmd.Parameters.AddWithValue(workloadId); if (await cmd.ExecuteScalarAsync(ct) is not int current || current != snapshot.WorkloadVersions.Single(w => w.Id == workloadId).Version) return Results.Conflict(new { message = "Исходная нагрузка изменилась или удалена. Выполните новый расчёт." }); }
+            if (GeneratedPublisher.Validate(selected, data!) is {} invalid) return Results.Conflict(new { message = invalid });
+            var input = new StudyFlow.Shared.LessonInput(selected.Participants[0].GroupId, selected.TeacherId, selected.SubjectId, selected.RoomId, selected.Date, selected.StartsAt, selected.EndsAt, selected.EquipmentIds);
+            if (UnavailabilityStore.Conflict(input, await UnavailabilityStore.Read(connection, tx, ct, selected.Date)) is {} blocked) return Results.Conflict(new { message = blocked });
+            var origin = Origin(draftId, selected);
+            var candidate = ToOccupancy("восстанавливаемая пара", selected.Number, selected, origin);
+            var occupied = await occupancy.Read(connection, tx, data!, [selected.Date.ToString("yyyy-MM-dd")], null, null, ct);
+            var result = ScheduleOccupancy.Validate(candidate, null, occupied.Where(x => x.OriginKey != origin));
+            if (result.Error is {} conflict) return Results.Conflict(new { message = conflict });
+            warnings = result.Warnings;
+            active = active.Append(selected).ToArray(); removed = removed.Where(l => l != selected).ToArray();
+        }
+        else { active = active.Where(l => l != selected).ToArray(); removed = removed.Append(selected).ToArray(); }
+        await using (var cmd = new NpgsqlCommand("UPDATE generated_drafts SET payload=$1,removed_payload=$2,version=version+1 WHERE id=$3", connection, tx))
+        {
+            cmd.Parameters.AddWithValue(NpgsqlDbType.Jsonb, JsonSerializer.Serialize(active, Json)); cmd.Parameters.AddWithValue(NpgsqlDbType.Jsonb, JsonSerializer.Serialize(removed, Json)); cmd.Parameters.AddWithValue(draftId);
+            await cmd.ExecuteNonQueryAsync(ct);
+        }
+        await tx.CommitAsync(ct);
+        return Results.Ok(new { version = version + 1, warnings });
     }
     public async Task<IResult> EditLesson(Guid draftId, int workloadId, int number, GeneratedLessonChange change, HttpContext http, CancellationToken ct)
     {
@@ -263,10 +310,20 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
         await using var connection = await source.OpenConnectionAsync(ct);
         await using var tx = await connection.BeginTransactionAsync(ct);
         await PlanningStore.Lock(connection, tx, ct);
-        await using (var check = new NpgsqlCommand("SELECT EXISTS (SELECT 1 FROM publications p, jsonb_array_elements(p.payload->'lessons') lesson WHERE lesson->>'originKey' LIKE $1)", connection, tx))
+        var current = await published.Read(ct);
+        var prefix = $"generated:{id}:";
+        if (current.Lessons.Any(l => l.OriginKey?.StartsWith(prefix, StringComparison.Ordinal) == true))
+            return Results.Conflict(new { message = "Занятия черновика опубликованы. Сначала опубликуйте их удаление." });
+        await using (var check = new NpgsqlCommand("SELECT payload::text FROM publications WHERE revision>$1", connection, tx))
         {
-            check.Parameters.AddWithValue($"generated:{id}:%");
-            if ((bool)(await check.ExecuteScalarAsync(ct))!) return Results.Conflict(new { message = "Для этого черновика создана версия публикации. Удаление заблокировано; отмена публикации пока не реализована." });
+            check.Parameters.AddWithValue(current.Revision);
+            await using var reader = await check.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+            {
+                var pending = JsonSerializer.Deserialize<StudyFlow.Shared.ScheduleSnapshot>(reader.GetString(0), Json)!;
+                if ((pending.BaseRevision is null || pending.BaseRevision == current.Revision) && pending.Lessons.Any(l => l.OriginKey?.StartsWith(prefix, StringComparison.Ordinal) == true))
+                    return Results.Conflict(new { message = "Версия с занятиями черновика ожидает доставки. Удаление пока невозможно." });
+            }
         }
         await using var cmd = new NpgsqlCommand("DELETE FROM generated_drafts WHERE id=$1", connection, tx);
         cmd.Parameters.AddWithValue(id);
