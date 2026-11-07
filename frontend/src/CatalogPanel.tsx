@@ -13,7 +13,7 @@ type Draft = { name: string; capacity: string; roomType: string; studentCount: s
 const kinds: Kind[] = ['rooms', 'groups', 'teachers', 'subjects', 'equipment']
 const labels: Record<Kind, string> = { rooms: 'Аудитории', groups: 'Группы', teachers: 'Преподаватели', subjects: 'Дисциплины', equipment: 'Оборудование' }
 const emptyData: Data = { rooms: [], groups: [], teachers: [], subjects: [], equipment: [] }
-function blank(): Draft { return { name: '', capacity: '30', roomType: 'Лекционная', studentCount: '20', code: '', equipmentIds: [], teacherIds: [], expectedTeacherIds: [], equipmentKnown: true } }
+function blank(): Draft { return { name: '', capacity: '', roomType: '', studentCount: '', code: '', equipmentIds: [], teacherIds: [], expectedTeacherIds: [], equipmentKnown: false } }
 
 export default function CatalogPanel() {
   const [session, setSession] = useState<Session | null>(null)
