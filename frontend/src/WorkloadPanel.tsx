@@ -1,0 +1,78 @@
+import { useEffect, useState } from 'react'
+import type { FormEvent } from 'react'
+import { api, errorMessage } from './api'
+import type { Data, Session } from './CatalogPanel'
+
+type Participant = { groupId: number; subgroup: number }
+type Input = { kind: string; subjectId: number; participants: Participant[]; teacherIds: number[]; from: string; to: string; lessonCount: number; durationMinutes: number; equipmentIds: number[] }
+type Item = { id: number; version: number; input: Input }
+const blank = (): Input => ({ kind: '', subjectId: 0, participants: [], teacherIds: [], from: '', to: '', lessonCount: 0, durationMinutes: 0, equipmentIds: [] })
+
+export default function WorkloadPanel({ session, data, loadingCatalog }: { session: Session; data: Data; loadingCatalog: boolean }) {
+  const [items, setItems] = useState<Item[]>([])
+  const [input, setInput] = useState<Input>(blank)
+  const [editing, setEditing] = useState<Item | null>(null)
+  const [deleting, setDeleting] = useState<Item | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [message, setMessage] = useState('')
+  const [refresh, setRefresh] = useState(0)
+  const canEdit = ['dispatcher', 'admin'].includes(session.user.role)
+  useEffect(() => {
+    const controller = new AbortController()
+    api<Item[]>('/api/planning/workload', { signal: controller.signal }, session.token)
+      .then(rows => { setItems(rows); setLoading(false) })
+      .catch(e => { if (!controller.signal.aborted) { setError(errorMessage(e)); setLoading(false) } })
+    return () => controller.abort()
+  }, [session.token, refresh])
+  function reset() { setEditing(null); setDeleting(null); setInput(blank()) }
+  function reload() { setLoading(true); setRefresh(x => x + 1) }
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); setError(''); setMessage(''); setBusy(true)
+    try {
+      await api(`/api/planning/workload${editing ? `/${editing.id}` : ''}`, { method: editing ? 'PUT' : 'POST', body: JSON.stringify({ version: editing?.version ?? 0, input }) }, session.token)
+      reset(); setMessage('Нагрузка сохранена. Занятия ещё не созданы.'); reload()
+    } catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
+  }
+  async function remove() {
+    if (!deleting) return
+    setError(''); setMessage(''); setBusy(true)
+    try { await api(`/api/planning/workload/${deleting.id}?version=${deleting.version}`, { method: 'DELETE' }, session.token); reset(); setMessage('Запись нагрузки удалена.'); reload() }
+    catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
+  }
+  const name = (kind: keyof Data, id: number) => data[kind].find(x => x.id === id)?.name ?? `Удалённая запись №${id}`
+  const teachers = data.teachers.filter(t => t.subjectIds.includes(input.subjectId))
+  function toggle(field: 'teacherIds' | 'equipmentIds', id: number) {
+    setInput(x => ({ ...x, [field]: x[field].includes(id) ? x[field].filter(value => value !== id) : [...x[field], id] }))
+  }
+  return <details className="card"><summary>Учебная нагрузка</summary>
+    <p>Здесь задаются потребности в занятиях. Сохранение нагрузки не создаёт и не публикует расписание; автоматический расчёт по ней ещё разрабатывается. Длительность указывается в астрономических минутах.</p>
+    {error && <p role="alert" className="error">{error}</p>}<p role="status">{loading ? 'Загружаем нагрузку…' : message}</p>
+    <button disabled={busy || loading} onClick={reload}>Обновить нагрузку</button>
+    {!loading && <><p>Записей нагрузки: {items.length}</p><ul className="catalog-list">{items.map(item => <li className="card" key={item.id}>
+      <h3>{name('subjects', item.input.subjectId)} · {item.input.kind}</h3>
+      <p>{item.input.from} – {item.input.to} · {item.input.lessonCount} занятий по {item.input.durationMinutes} мин.</p>
+      <p>Участники: {item.input.participants.map(p => `${name('groups', p.groupId)}${p.subgroup ? `, подгруппа ${p.subgroup}` : ', вся группа'}`).join('; ')}</p>
+      <p>Допустимые преподаватели: {item.input.teacherIds.map(id => name('teachers', id)).join(', ') || 'не указаны'}</p>
+      <p>Необходимое оборудование: {item.input.equipmentIds.map(id => name('equipment', id)).join(', ') || 'не задано'}</p>
+      {canEdit && <div className="actions"><button disabled={busy} onClick={() => { setEditing(item); setDeleting(null); setInput(item.input); setError(''); setMessage('') }}>Изменить нагрузку №{item.id}</button><button disabled={busy} onClick={() => setDeleting(item)}>Удалить нагрузку №{item.id}</button></div>}
+    </li>)}</ul>{!items.length && <p>Записей пока нет.</p>}</>}
+    {deleting && <div className="card"><p>Удалить нагрузку №{deleting.id}?</p><button disabled={busy} onClick={() => void remove()}>Подтвердить удаление нагрузки</button> <button disabled={busy} onClick={() => setDeleting(null)}>Отмена</button></div>}
+    {canEdit && <form className="card" onSubmit={save}><h3>{editing ? `Изменение нагрузки №${editing.id}` : 'Новая нагрузка'}</h3><fieldset disabled={busy || loading || loadingCatalog}>
+      <label htmlFor="workload-subject">Дисциплина нагрузки</label><select id="workload-subject" required value={input.subjectId || ''} onChange={e => setInput({ ...input, subjectId: Number(e.target.value), teacherIds: [] })}><option value="">Выберите дисциплину</option>{data.subjects.map(x => <option value={x.id} key={x.id}>{x.name}</option>)}</select>
+      <label htmlFor="workload-kind">Вид занятия</label><input id="workload-kind" required maxLength={100} value={input.kind} onChange={e => setInput({ ...input, kind: e.target.value })} placeholder="Например, лекция" />
+      <label htmlFor="workload-from">Начало периода</label><input id="workload-from" type="date" min="2000-01-01" max="2100-12-31" required value={input.from} onChange={e => setInput({ ...input, from: e.target.value })} />
+      <label htmlFor="workload-to">Конец периода</label><input id="workload-to" type="date" min="2000-01-01" max="2100-12-31" required value={input.to} onChange={e => setInput({ ...input, to: e.target.value })} />
+      <label htmlFor="workload-count">Количество занятий</label><input id="workload-count" type="number" min={1} max={1000} required value={input.lessonCount || ''} onChange={e => setInput({ ...input, lessonCount: Number(e.target.value) })} />
+      <label htmlFor="workload-duration">Длительность занятия, минут</label><input id="workload-duration" type="number" min={1} max={720} required value={input.durationMinutes || ''} onChange={e => setInput({ ...input, durationMinutes: Number(e.target.value) })} />
+      <fieldset><legend>Группы и подгруппы</legend><p>Отметьте участников общей пары; 0 означает всю группу.</p>{data.groups.map(g => { const selected = input.participants.find(p => p.groupId === g.id); return <div key={g.id}><label className="check"><input type="checkbox" checked={!!selected} onChange={() => setInput({ ...input, participants: selected ? input.participants.filter(p => p.groupId !== g.id) : [...input.participants, { groupId: g.id, subgroup: 0 }] })} />{g.name}</label>{selected && <label>Подгруппа {g.name}<input type="number" min={0} max={100} value={selected.subgroup} onChange={e => setInput({ ...input, participants: input.participants.map(p => p.groupId === g.id ? { ...p, subgroup: Number(e.target.value) } : p) })} /></label>}</div> })}</fieldset>
+      <fieldset><legend>Допустимые преподаватели</legend><p>Не выбирайте преподавателей, если назначение пока неизвестно.</p>{teachers.map(t => <label className="check" key={t.id}><input type="checkbox" checked={input.teacherIds.includes(t.id)} onChange={() => toggle('teacherIds', t.id)} />{t.name}</label>)}{!teachers.length && <p>Закреплённые преподаватели не найдены.</p>}</fieldset>
+      <fieldset><legend>Требуемое оборудование</legend>{data.equipment.map(x => <label className="check" key={x.id}><input type="checkbox" checked={input.equipmentIds.includes(x.id)} onChange={() => toggle('equipmentIds', x.id)} />{x.name}</label>)}</fieldset>
+      {input.participants.filter(p => !data.groups.some(g => g.id === p.groupId)).map(p => <p key={p.groupId} role="alert">Группа №{p.groupId} удалена. <button type="button" onClick={() => setInput({ ...input, participants: input.participants.filter(x => x.groupId !== p.groupId) })}>Убрать группу №{p.groupId}</button></p>)}
+      {input.teacherIds.filter(id => !teachers.some(t => t.id === id)).map(id => <p key={id} role="alert">Преподаватель {name('teachers', id)} удалён или не закреплён за дисциплиной. <button type="button" onClick={() => toggle('teacherIds', id)}>Убрать преподавателя №{id}</button></p>)}
+      {input.equipmentIds.filter(id => !data.equipment.some(x => x.id === id)).map(id => <p key={id} role="alert">Оборудование №{id} удалено. <button type="button" onClick={() => toggle('equipmentIds', id)}>Убрать оборудование №{id}</button></p>)}
+      <button type="submit" disabled={!input.participants.length}>Сохранить нагрузку</button>{editing && <button type="button" onClick={reset}>Отменить изменение нагрузки</button>}
+    </fieldset></form>}
+  </details>
+}

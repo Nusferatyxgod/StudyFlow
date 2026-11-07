@@ -1,0 +1,55 @@
+using System.Text.Json;
+using Npgsql;
+using NpgsqlTypes;
+
+record WorkloadParticipant(int GroupId, int Subgroup);
+record WorkloadInput(string Kind, int SubjectId, WorkloadParticipant[] Participants, int[] TeacherIds,
+    DateOnly From, DateOnly To, int LessonCount, int DurationMinutes, int[] EquipmentIds);
+record WorkloadChange(int Version, WorkloadInput Input);
+record WorkloadItem(int Id, int Version, WorkloadInput Input);
+
+sealed class WorkloadStore(NpgsqlDataSource source, CatalogClient catalog)
+{
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    public async Task<IResult> List(CancellationToken ct)
+    {
+        await using var cmd = source.CreateCommand("SELECT id,version,payload::text FROM planning_workload ORDER BY id");
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        var items = new List<WorkloadItem>();
+        while (await reader.ReadAsync(ct)) items.Add(new(reader.GetInt32(0), reader.GetInt32(1), JsonSerializer.Deserialize<WorkloadInput>(reader.GetString(2), Json)!));
+        return Results.Ok(items);
+    }
+    public async Task<IResult> Save(int? id, WorkloadChange change, HttpContext http, CancellationToken ct)
+    {
+        var input = change.Input;
+        if (input is null || string.IsNullOrWhiteSpace(input.Kind) || input.Kind.Trim().Length > 100 ||
+            input.From.Year is < 2000 or > 2100 || input.To.Year is < 2000 or > 2100 || input.From > input.To ||
+            input.LessonCount is < 1 or > 1000 || input.DurationMinutes is < 1 or > 720 ||
+            input.Participants is null || input.Participants.Length is < 1 or > 100 || input.Participants.Any(p => p is null || p.GroupId <= 0 || p.Subgroup < 0 || p.Subgroup > 100) ||
+            input.Participants.Select(p => (p.GroupId, p.Subgroup)).Distinct().Count() != input.Participants.Length ||
+            input.TeacherIds is null || input.TeacherIds.Length > 100 || input.TeacherIds.Any(x => x <= 0) || input.TeacherIds.Distinct().Count() != input.TeacherIds.Length ||
+            input.EquipmentIds is null || input.EquipmentIds.Length > 100 || input.EquipmentIds.Any(x => x <= 0) || input.EquipmentIds.Distinct().Count() != input.EquipmentIds.Length ||
+            input.Participants.GroupBy(p => p.GroupId).Any(g => g.Count() > 1 && g.Any(p => p.Subgroup == 0)))
+            return Results.BadRequest(new { message = "Проверьте вид занятия, период, объём, длительность, участников и выбранные ресурсы." });
+        var data = await catalog.ReadAsync(http, ct);
+        if (!data["subjects"].Any(x => x.Id == input.SubjectId) || input.Participants.Any(p => !data["groups"].Any(g => g.Id == p.GroupId)) ||
+            input.TeacherIds.Any(t => !data["teachers"].Any(x => x.Id == t && x.SubjectIds.Contains(input.SubjectId))) ||
+            input.EquipmentIds.Any(e => !data["equipment"].Any(x => x.Id == e)))
+            return Results.Conflict(new { message = "Запись справочника не найдена или преподаватель не закреплён за дисциплиной. Обновите справочники." });
+        input = input with { Kind = input.Kind.Trim(), TeacherIds = input.TeacherIds.Order().ToArray(), EquipmentIds = input.EquipmentIds.Order().ToArray() };
+        await using var cmd = source.CreateCommand(id is null
+            ? "INSERT INTO planning_workload(payload) VALUES ($1) RETURNING id,version"
+            : "UPDATE planning_workload SET payload=$1,version=version+1 WHERE id=$2 AND version=$3 RETURNING id,version");
+        cmd.Parameters.AddWithValue(NpgsqlDbType.Jsonb, JsonSerializer.Serialize(input, Json));
+        if (id is not null) { cmd.Parameters.AddWithValue(id.Value); cmd.Parameters.AddWithValue(change.Version); }
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        if (!await reader.ReadAsync(ct)) return Results.Conflict(new { message = "Нагрузка изменена или удалена другим пользователем. Обновите список." });
+        return Results.Ok(new WorkloadItem(reader.GetInt32(0), reader.GetInt32(1), input));
+    }
+    public async Task<IResult> Delete(int id, int version, CancellationToken ct)
+    {
+        await using var cmd = source.CreateCommand("DELETE FROM planning_workload WHERE id=$1 AND version=$2");
+        cmd.Parameters.AddWithValue(id); cmd.Parameters.AddWithValue(version);
+        return await cmd.ExecuteNonQueryAsync(ct) == 1 ? Results.NoContent() : Results.Conflict(new { message = "Нагрузка изменена или удалена другим пользователем. Обновите список." });
+    }
+}

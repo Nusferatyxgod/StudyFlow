@@ -3,6 +3,7 @@ import type { FormEvent } from 'react'
 import { api, errorMessage } from './api'
 import type { Data, Session } from './CatalogPanel'
 import ImportPanel from './ImportPanel'
+import WorkloadPanel from './WorkloadPanel'
 type Input = { groupId: number; teacherId: number; subjectId: number; roomId: number; date: string; startsAt: string; endsAt: string; equipmentIds: number[] }
 type Lesson = { id: number; input: Input }
 type Publication = { revision: number; delivered: boolean; createdAt: string }
@@ -66,6 +67,7 @@ export default function PlanningPanel({ session, data, loadingCatalog, onCatalog
   return <section aria-labelledby="planning-title">
     <h2 id="planning-title">Планирование расписания</h2>
     {Object.values(data).some(entries => entries.some(e => e.characteristics?.status === 'test')) && <p role="note" className="source-notice">Часть вместимости и оснащения заполнена предположительно. Перед публикацией уточните реальные условия.</p>}
+    <WorkloadPanel session={session} data={data} loadingCatalog={loadingCatalog} />
     <ImportPanel session={session} data={data} onCatalogApplied={onCatalogApplied} />
     <details className="card"><summary>Создание занятий вручную</summary>
     <p>Ручной редактор ниже работает с общим черновиком. Импорты хранятся отдельно и публикуются через просмотр изменений выше. Даты и время — по Москве. В ручном редакторе проверяются пересечения, вместимость, дисциплины преподавателя и оборудование. Публикация общего черновика заменяет расписание всех групп целиком; после публикации импортированных занятий эта операция заблокирована для защиты остальных пар.</p>

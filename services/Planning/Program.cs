@@ -7,6 +7,7 @@ if((builder.Configuration["Publication:Key"]?.Length??0)<32)throw new InvalidOpe
 foreach(var (name,key,fallback) in new[]{("identity","Identity:BaseUrl","http://localhost:5104/"),("catalog","Catalog:BaseUrl","http://localhost:5101/"),("published","Published:BaseUrl","http://localhost:5103/")})
     builder.Services.AddHttpClient(name,client=>{client.BaseAddress=new Uri(builder.Configuration[key]??fallback);client.Timeout=TimeSpan.FromSeconds(5);});
 builder.Services.AddSingleton<PublishedClient>();builder.Services.AddSingleton<OccupancyReader>();builder.Services.AddSingleton<CatalogClient>();builder.Services.AddSingleton<PlanningStore>();builder.Services.AddSingleton<ImportStore>();builder.Services.AddSingleton<ImportPublisher>();
+builder.Services.AddSingleton<WorkloadStore>();
 var app=builder.Build();app.UseExceptionHandler();app.MapDatabaseHealth();
 await app.MigrateAsync(typeof(PlanningStore).Assembly);
 var routes=app.MapGroup("/api/planning").AddEndpointFilter<AccessFilter>();
@@ -20,6 +21,10 @@ routes.AddEndpointFilter(async (context,next)=>
 });
 routes.MapGet("/lessons",async (PlanningStore store,CancellationToken ct)=>Results.Ok(await store.List(ct)));
 routes.MapPost("/suggestions",(SuggestionInput input,PlanningStore store,HttpContext http,CancellationToken ct)=>store.Suggest(input,http,ct));
+routes.MapGet("/workload",(WorkloadStore store,CancellationToken ct)=>store.List(ct));
+routes.MapPost("/workload",(WorkloadChange input,WorkloadStore store,HttpContext http,CancellationToken ct)=>store.Save(null,input,http,ct));
+routes.MapPut("/workload/{id:int}",(int id,WorkloadChange input,WorkloadStore store,HttpContext http,CancellationToken ct)=>store.Save(id,input,http,ct));
+routes.MapDelete("/workload/{id:int}",(int id,int version,WorkloadStore store,CancellationToken ct)=>store.Delete(id,version,ct));
 routes.MapPost("/lessons",(LessonInput input,PlanningStore store,HttpContext http,CancellationToken ct)=>store.Save(null,input,http,ct));
 routes.MapPut("/lessons/{id:int}",(int id,LessonInput input,PlanningStore store,HttpContext http,CancellationToken ct)=>store.Save(id,input,http,ct));
 routes.MapDelete("/lessons/{id:int}",(int id,PlanningStore store,CancellationToken ct)=>store.Delete(id,ct));

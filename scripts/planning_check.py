@@ -47,6 +47,19 @@ equipment=entry('equipment','Оборудование планирования')
 groups=[entry('groups',f'Планирование-{i}',studentCount=25) for i in range(2)]
 teachers=[entry('teachers',f'Преподаватель планирования-{i}',subjectIds=[subject]) for i in range(2)]
 rooms=[entry('rooms',f'Аудитория планирования-{i}',capacity=30,roomType='Лекционная',equipmentIds=[equipment]) for i in range(2)]
+work={'kind':'Практика','subjectId':subject,'participants':[{'groupId':groups[0],'subgroup':1},{'groupId':groups[1],'subgroup':0}],
+      'teacherIds':[teachers[0]],'from':'2026-09-01','to':'2026-12-31','lessonCount':12,'durationMinutes':90,'equipmentIds':[equipment]}
+request('POST','/api/planning/workload',{'version':0,'input':work},student,403)
+request('POST','/api/planning/workload',{'version':0,'input':{**work,'lessonCount':0}},dispatcher,400)
+request('POST','/api/planning/workload',{'version':0,'input':{**work,'subjectId':999999}},dispatcher,409)
+created_work=request('POST','/api/planning/workload',{'version':0,'input':work},dispatcher)
+assert created_work['version']==1 and created_work['input']['participants']==work['participants']
+assert any(x['id']==created_work['id'] for x in request('GET','/api/planning/workload',token=student))
+edited_work=request('PUT',f"/api/planning/workload/{created_work['id']}",{'version':1,'input':{**work,'lessonCount':13}},dispatcher)
+assert edited_work['version']==2 and edited_work['input']['lessonCount']==13
+request('PUT',f"/api/planning/workload/{created_work['id']}",{'version':1,'input':work},dispatcher,409)
+request('DELETE',f"/api/planning/workload/{created_work['id']}?version=1",token=dispatcher,expected=409)
+assert request('GET','/api/planning/lessons',token=dispatcher)==[]
 a={'groupId':groups[0],'teacherId':teachers[0],'subjectId':subject,'roomId':rooms[0],'date':'2026-10-05','startsAt':'09:00','endsAt':'10:30','equipmentIds':[equipment]}
 def save(data, expected=200):return request('POST','/api/planning/lessons',data,dispatcher,expected)
 for changes in [{'endsAt':'08:00'},{'date':'1999-10-05'},{'startsAt':'09:00:01'},{'equipmentIds':[-1]}]:save({**a,**changes},400)
@@ -109,6 +122,8 @@ request('POST',f'/api/planning/publications/{failed}/retry',token=dispatcher)
 assert len(request('GET','/api/public/schedule?group='+urllib.parse.quote('Планирование-0')))==2
 request('POST',f'/api/planning/publications/{revision}/retry',token=dispatcher,expected=409)
 compose('restart','planning','published');wait('/api/planning/lessons',dispatcher);wait('/api/public/version')
+assert next(x for x in request('GET','/api/planning/workload',token=dispatcher) if x['id']==created_work['id'])['version']==2
+request('DELETE',f"/api/planning/workload/{created_work['id']}?version=2",token=dispatcher,expected=204)
 assert len(request('GET','/api/planning/lessons',token=dispatcher))==2
 assert request('GET','/api/public/version')['revision']==failed
 # A deleted reference blocks new publication but cannot invalidate a published snapshot.
