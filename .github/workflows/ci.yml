@@ -53,4 +53,5 @@ jobs:
             output/playwright/workload-calculation.png
             output/playwright/public-schedule.png
             output/playwright/planning-overview.png
+            output/playwright/calendar-form.png
           if-no-files-found: error
