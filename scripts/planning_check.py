@@ -122,6 +122,29 @@ retry_result=request('POST','/api/planning/workload-calculation/preview',{'calen
 assert not retry_result['unplaced'] and {x['workloadId']:x['date'] for x in retry_result['placed']}=={retry_constrained['id']:'2026-10-05',retry_flexible['id']:'2026-10-12'},retry_result
 for row in (retry_flexible,retry_constrained): request('DELETE',f"/api/planning/workload/{row['id']}?version=1",token=dispatcher,expected=204)
 request('DELETE',f"/api/planning/unavailability/{retry_block['id']}?version=1",token=dispatcher,expected=204)
+third_teacher=entry('teachers','Преподаватель ограниченного поиска',subjectIds=[subject])
+search_calendar=request('POST','/api/planning/calendars',{'version':0,'input':{'name':'Поиск с возвратом','from':'2026-10-05','to':'2026-10-19','slots':[{'weekday':1,'startsAt':'09:00','endsAt':'10:30'}],'excludedDates':[]}},dispatcher)
+search_blocks=[]
+for teacher_id,date in [(teachers[0],'2026-10-19'),(teachers[1],'2026-10-12'),(teachers[1],'2026-10-19'),(third_teacher,'2026-10-12')]:
+    search_blocks.append(request('POST','/api/planning/unavailability',{'version':0,'input':{'kind':'teachers','resourceId':teacher_id,'date':date,'startsAt':'09:00','endsAt':'10:30','reason':'Недоступен'}},dispatcher))
+search_rows=[]
+for teacher_id in (teachers[0],teachers[1],third_teacher):
+    search_rows.append(request('POST','/api/planning/workload',{'version':0,'input':{**flexible_input,'to':'2026-10-19','teacherIds':[teacher_id]}},dispatcher))
+searched=request('POST','/api/planning/workload-calculation/preview',{'calendarId':search_calendar['id'],'workloadIds':[row['id'] for row in search_rows]},dispatcher)
+assert not searched['unplaced'] and {x['workloadId']:x['date'] for x in searched['placed']}=={search_rows[1]['id']:'2026-10-05',search_rows[0]['id']:'2026-10-12',search_rows[2]['id']:'2026-10-19'},searched
+searched_draft=request('POST',f"/api/planning/workload-calculation/{searched['calculationId']}/apply",token=dispatcher)
+assert searched_draft['lessons']==3
+request('DELETE',f"/api/planning/generated-drafts/{searched_draft['id']}",token=dispatcher,expected=204)
+impossible_block=request('POST','/api/planning/unavailability',{'version':0,'input':{'kind':'teachers','resourceId':third_teacher,'date':'2026-10-19','startsAt':'09:00','endsAt':'10:30','reason':'Недоступен'}},dispatcher)
+impossible=request('POST','/api/planning/workload-calculation/preview',{'calendarId':search_calendar['id'],'workloadIds':[row['id'] for row in search_rows]},dispatcher)
+assert len(impossible['placed'])==2 and sum(x['count'] for x in impossible['unplaced'])==1,impossible
+request('POST',f"/api/planning/workload-calculation/{impossible['calculationId']}/apply",token=dispatcher,expected=409)
+request('DELETE',f"/api/planning/unavailability/{impossible_block['id']}?version=1",token=dispatcher,expected=204)
+for row in search_rows: request('DELETE',f"/api/planning/workload/{row['id']}?version=1",token=dispatcher,expected=204)
+for row in search_blocks: request('DELETE',f"/api/planning/unavailability/{row['id']}?version=1",token=dispatcher,expected=204)
+request('DELETE',f"/api/planning/calendars/{search_calendar['id']}?version=1",token=dispatcher,expected=204)
+request('DELETE',f'/api/catalog/teachers/{third_teacher}',token=dispatcher,expected=204)
+created.remove(('teachers',third_teacher))
 calculation_work=request('POST','/api/planning/workload',{'version':0,'input':{**work,'participants':[{'groupId':groups[0],'subgroup':1}],'from':'2026-10-05','to':'2026-10-12','lessonCount':2}},dispatcher)
 calculation={'calendarId':created_calendar['id'],'workloadIds':[calculation_work['id']]}
 request('POST','/api/planning/workload-calculation/preview',calculation,student,403)

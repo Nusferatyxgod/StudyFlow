@@ -174,6 +174,12 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
         var finalPlaced = bestPlaced!;
         var finalUnplaced = bestUnplaced!;
         var finalWarnings = bestWarnings!;
+        if (finalUnplaced.Count > 0 && workloads.Sum(w => w.Input.LessonCount - assigned.GetValueOrDefault(w.Id)) <= 12)
+        {
+            var search = BoundedScheduleSearch.Find(workloads.ToArray(), assigned, slots.ToArray(), data, byDate, blocks, weeks, ct);
+            if (search.Found) { finalPlaced = search.Lessons.ToList(); finalUnplaced = []; finalWarnings = search.Warnings.ToHashSet(); }
+            else if (search.LimitReached) finalWarnings.Add("Ограниченный поиск остановлен по пределу; показан лучший последовательный результат.");
+        }
         var calculationId = Guid.NewGuid();
         var snapshot = new WorkloadCalculationSnapshot(calendar.Id, calendar.Version, workloads.Select(w => new WorkloadVersion(w.Id, w.Version)).ToArray(), finalPlaced.ToArray(), finalUnplaced.ToArray(), finalWarnings.ToArray(), workloads.ToDictionary(w => w.Id, w => assigned.GetValueOrDefault(w.Id)));
         await using (var cmd = new NpgsqlCommand("INSERT INTO workload_calculations(id,payload) VALUES ($1,$2)", connection, tx))
@@ -184,7 +190,7 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
         await tx.CommitAsync(ct);
         return Results.Ok(new { calculationId, calendarId = calendar.Id, calendarVersion = calendar.Version, workloadVersions = snapshot.WorkloadVersions, placed = finalPlaced, unplaced = finalUnplaced, warnings = finalWarnings,
             alreadyScheduled = workloads.Select(w => new { workloadId = w.Id, count = assigned.GetValueOrDefault(w.Id), target = w.Input.LessonCount }),
-            notice = "Предварительный последовательный расчёт без оптимизации. Вместимость подгрупп проверяется по численности полных групп. Результат не публикуется; полный результат можно отдельно сохранить в черновик." });
+            notice = "Предварительный расчёт без гарантии оптимума; для небольших задач при неудаче выполняется ограниченный поиск. Вместимость подгрупп проверяется по численности полных групп. Результат не публикуется; полный результат можно отдельно сохранить в черновик." });
     }
 
     public async Task<IResult> Apply(Guid id, HttpContext http, CancellationToken ct)
