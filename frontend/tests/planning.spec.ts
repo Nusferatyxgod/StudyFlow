@@ -170,7 +170,9 @@ test('Ручное занятие, конфликт, публикация и п�
   await page.getByRole('button', { name: 'Выйти', exact: true }).click()
   await page.getByRole('button', { name: 'Расписание', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Базы данных', exact: true })).toBeVisible()
-  await expect(page.getByText('04.11.2026 · 09:00–10:30')).toBeVisible()
+  const publishedLesson = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'Базы данных', exact: true }) })
+  await expect(publishedLesson.getByText('04.11.2026', { exact: true })).toBeVisible()
+  await expect(publishedLesson.getByText('09:00–10:30', { exact: true })).toBeVisible()
   // Clean draft only; API checks run afterwards and replace the public snapshot.
   await page.getByRole('button', { name: 'Справочники и вход' }).click()
   await page.getByLabel('Логин', { exact: true }).fill('dispatcher')
