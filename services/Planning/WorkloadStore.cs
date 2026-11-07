@@ -4,7 +4,7 @@ using NpgsqlTypes;
 
 record WorkloadParticipant(int GroupId, int Subgroup);
 record WorkloadInput(string Kind, int SubjectId, WorkloadParticipant[] Participants, int[] TeacherIds,
-    DateOnly From, DateOnly To, int LessonCount, int DurationMinutes, int[] EquipmentIds);
+    DateOnly From, DateOnly To, int LessonCount, int DurationMinutes, int[] EquipmentIds, int? MaxPerWeek = null);
 record WorkloadChange(int Version, WorkloadInput Input);
 record WorkloadItem(int Id, int Version, WorkloadInput Input);
 
@@ -13,10 +13,18 @@ sealed class WorkloadStore(NpgsqlDataSource source, CatalogClient catalog)
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     public async Task<IResult> List(CancellationToken ct)
     {
-        await using var cmd = source.CreateCommand("SELECT id,version,payload::text FROM planning_workload ORDER BY id");
+        await using var cmd = source.CreateCommand("""
+            WITH assigned AS (
+                SELECT (lesson->>'workloadId')::int AS workload_id, count(*)::int AS amount
+                FROM generated_drafts d, jsonb_array_elements(d.payload) lesson
+                GROUP BY (lesson->>'workloadId')::int
+            )
+            SELECT w.id,w.version,w.payload::text,COALESCE(a.amount,0)
+            FROM planning_workload w LEFT JOIN assigned a ON a.workload_id=w.id ORDER BY w.id
+            """);
         await using var reader = await cmd.ExecuteReaderAsync(ct);
-        var items = new List<WorkloadItem>();
-        while (await reader.ReadAsync(ct)) items.Add(new(reader.GetInt32(0), reader.GetInt32(1), JsonSerializer.Deserialize<WorkloadInput>(reader.GetString(2), Json)!));
+        var items = new List<object>();
+        while (await reader.ReadAsync(ct)) items.Add(new { id = reader.GetInt32(0), version = reader.GetInt32(1), input = JsonSerializer.Deserialize<WorkloadInput>(reader.GetString(2), Json)!, assignedCount = reader.GetInt32(3) });
         return Results.Ok(items);
     }
     public async Task<IResult> Save(int? id, WorkloadChange change, HttpContext http, CancellationToken ct)
@@ -24,7 +32,7 @@ sealed class WorkloadStore(NpgsqlDataSource source, CatalogClient catalog)
         var input = change.Input;
         if (input is null || string.IsNullOrWhiteSpace(input.Kind) || input.Kind.Trim().Length > 100 ||
             input.From.Year is < 2000 or > 2100 || input.To.Year is < 2000 or > 2100 || input.From > input.To ||
-            input.LessonCount is < 1 or > 1000 || input.DurationMinutes is < 1 or > 720 ||
+            input.LessonCount is < 1 or > 1000 || input.DurationMinutes is < 1 or > 720 || input.MaxPerWeek is < 1 or > 50 ||
             input.Participants is null || input.Participants.Length is < 1 or > 100 || input.Participants.Any(p => p is null || p.GroupId <= 0 || p.Subgroup < 0 || p.Subgroup > 100) ||
             input.Participants.Select(p => (p.GroupId, p.Subgroup)).Distinct().Count() != input.Participants.Length ||
             input.TeacherIds is null || input.TeacherIds.Length > 100 || input.TeacherIds.Any(x => x <= 0) || input.TeacherIds.Distinct().Count() != input.TeacherIds.Length ||

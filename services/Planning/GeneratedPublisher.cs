@@ -117,6 +117,20 @@ sealed class GeneratedPublisher(NpgsqlDataSource source, CatalogClient catalog, 
                 if (plan.Selection is not null) lessons = lessons.Where(l => plan.Selection.Any(x => x.WorkloadId == l.WorkloadId && x.Number == l.Number)).ToArray();
                 if (plan.Selection is not null) removed = removed.Where(l => plan.Selection.Any(x => x.WorkloadId == l.WorkloadId && x.Number == l.Number)).ToArray();
                 foreach (var lesson in lessons) if (Validate(lesson, data) is {} error) return Results.Conflict(new { message = error });
+                var workloadIds = lessons.Select(l => l.WorkloadId).Distinct().ToArray();
+                var workloadData = new Dictionary<int, WorkloadInput>();
+                if (workloadIds.Length > 0)
+                {
+                    await using var cmd = new NpgsqlCommand("SELECT id,payload::text FROM planning_workload WHERE id=ANY($1)", connection, tx);
+                    cmd.Parameters.AddWithValue(workloadIds);
+                    await using var reader = await cmd.ExecuteReaderAsync(ct);
+                    while (await reader.ReadAsync(ct)) workloadData.Add(reader.GetInt32(0), JsonSerializer.Deserialize<WorkloadInput>(reader.GetString(1), Json)!);
+                }
+                if (workloadData.Count != workloadIds.Length) return Results.Conflict(new { message = "Исходная нагрузка удалена. Публикация невозможна." });
+                var counts = await WorkloadCalculation.AssignedCounts(connection, tx, workloadIds, ct);
+                var weeks = await WorkloadCalculation.AssignedWeeks(connection, tx, workloadData.Where(x => x.Value.MaxPerWeek is not null).Select(x => x.Key).ToArray(), ct);
+                if (workloadData.Any(x => counts.GetValueOrDefault(x.Key) > x.Value.LessonCount || x.Value.MaxPerWeek is {} max && weeks.Any(w => w.Key.WorkloadId == x.Key && w.Value > max)))
+                    return Results.Conflict(new { message = "Размещённый объём превышает текущую нагрузку или её недельный предел. Исправьте черновики." });
                 var current = await published.Read(ct);
                 if (current.Revision != plan.BaseRevision) return Results.Conflict(new { message = "Публичное расписание изменилось. Подготовьте новый просмотр." });
                 var fresh = Build(id, version, lessons, removed, current, data, plan.Selection);

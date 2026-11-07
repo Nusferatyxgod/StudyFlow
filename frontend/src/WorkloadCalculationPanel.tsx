@@ -12,7 +12,7 @@ type Edit = { draftId: string; workloadId: number; number: number; version: numb
 type PublicRow = { id: number; date: string; startsAt: string; endsAt: string; subject: string; teacher: string; room: string; participants: { group: string; subgroup: number }[] }
 type PublicationPlan = { draftId: string; id: string; baseRevision: number; added: number; updated: number; removed: number; selection: { workloadId: number; number: number }[] | null; lessons: PublicRow[]; removedLessons: PublicRow[] }
 type SelectedLesson = { draftId: string; workloadId: number; number: number }
-export default function WorkloadCalculationPanel({ session, data }: { session: Session; data: Data }) {
+export default function WorkloadCalculationPanel({ session, data, onDraftChanged }: { session: Session; data: Data; onDraftChanged: () => void }) {
   const [calendars, setCalendars] = useState<Calendar[]>([])
   const [workloads, setWorkloads] = useState<Workload[]>([])
   const [drafts, setDrafts] = useState<GeneratedDraft[]>([])
@@ -46,13 +46,13 @@ export default function WorkloadCalculationPanel({ session, data }: { session: S
     setBusy(true); setError(''); setMessage('')
     try {
       const saved = await api<{ message: string; warnings: string[] }>(`/api/planning/workload-calculation/${result.calculationId}/apply`, { method: 'POST' }, session.token)
-      setMessage([saved.message, ...saved.warnings].join(' ')); setResult(null); setLoading(true); setRefresh(x => x + 1)
+      setMessage([saved.message, ...saved.warnings].join(' ')); setResult(null); setLoading(true); setRefresh(x => x + 1); onDraftChanged()
     } catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
   }
   async function removeDraft() {
     if (!deleting) return
     setBusy(true); setError(''); setMessage('')
-    try { await api(`/api/planning/generated-drafts/${deleting}`, { method: 'DELETE' }, session.token); setDeleting(null); setMessage('Черновик расчёта удалён.'); setLoading(true); setRefresh(x => x + 1) }
+    try { await api(`/api/planning/generated-drafts/${deleting}`, { method: 'DELETE' }, session.token); setDeleting(null); setMessage('Черновик расчёта удалён.'); setLoading(true); setRefresh(x => x + 1); onDraftChanged() }
     catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
   }
   async function previewPublication(draftId: string, selectedOnly = false) {
@@ -81,7 +81,7 @@ export default function WorkloadCalculationPanel({ session, data }: { session: S
     const path = `/api/planning/generated-drafts/${item.draftId}/lessons/${item.workloadId}/${item.number}`
     try {
       const result = await api<{ warnings: string[] }>(restore ? `${path}/restore` : `${path}?version=${item.version}`, { method: restore ? 'PUT' : 'DELETE', ...(restore ? { body: JSON.stringify({ version: item.version }) } : {}) }, session.token)
-      setMessage([restore ? 'Занятие восстановлено в черновике; публикация не менялась.' : 'Занятие удалено из черновика; публикация не менялась.', ...result.warnings].join(' ')); setRemoving(null); setEditing(null); setPublication(null); setLoading(true); setRefresh(x => x + 1)
+      setMessage([restore ? 'Занятие восстановлено в черновике; публикация не менялась.' : 'Занятие удалено из черновика; публикация не менялась.', ...result.warnings].join(' ')); setRemoving(null); setEditing(null); setPublication(null); setLoading(true); setRefresh(x => x + 1); onDraftChanged()
     } catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
   }
   function editValue(draft: GeneratedDraft, lesson: Lesson): Edit { return { draftId: draft.id, workloadId: lesson.workloadId, number: lesson.number, version: draft.version, date: lesson.date, startsAt: lesson.startsAt.slice(0, 5), endsAt: lesson.endsAt.slice(0, 5), teacherId: lesson.teacherId, roomId: lesson.roomId } }

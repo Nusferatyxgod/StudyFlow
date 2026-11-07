@@ -25,6 +25,7 @@ export default function PlanningPanel({ session, data, loadingCatalog, onCatalog
   const [message, setMessage] = useState('')
   const [validationWarnings, setValidationWarnings] = useState<string[]>([])
   const [refresh, setRefresh] = useState(0)
+  const [draftRevision, setDraftRevision] = useState(0)
   const [intervals, setIntervals] = useState('09:00-10:30, 10:45-12:15')
   const [suggestions, setSuggestions] = useState<Suggestions | null>(null)
   const canEdit = ['dispatcher', 'admin'].includes(session.user.role)
@@ -70,10 +71,10 @@ export default function PlanningPanel({ session, data, loadingCatalog, onCatalog
   return <section aria-labelledby="planning-title">
     <h2 id="planning-title">Планирование расписания</h2>
     {Object.values(data).some(entries => entries.some(e => e.characteristics?.status === 'test')) && <p role="note" className="source-notice">Часть вместимости и оснащения заполнена предположительно. Перед публикацией уточните реальные условия.</p>}
-    <WorkloadPanel session={session} data={data} loadingCatalog={loadingCatalog} />
+    <WorkloadPanel session={session} data={data} loadingCatalog={loadingCatalog} draftRevision={draftRevision} />
     <CalendarPanel session={session} />
     <UnavailabilityPanel session={session} data={data} loadingCatalog={loadingCatalog} />
-    <WorkloadCalculationPanel session={session} data={data} />
+    <WorkloadCalculationPanel session={session} data={data} onDraftChanged={() => setDraftRevision(value => value + 1)} />
     <ImportPanel session={session} data={data} onCatalogApplied={onCatalogApplied} />
     <details className="card"><summary>Создание занятий вручную</summary>
     <p>Ручной редактор ниже работает с общим черновиком. Импорты хранятся отдельно и публикуются через просмотр изменений выше. Даты и время — по Москве. В ручном редакторе проверяются пересечения, вместимость, дисциплины преподавателя и оборудование. Публикация общего черновика заменяет расписание всех групп целиком; после публикации импортированных занятий эта операция заблокирована для защиты остальных пар.</p>

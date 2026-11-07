@@ -77,6 +77,31 @@ too_long=request('POST','/api/planning/workload',{'version':0,'input':{**flexibl
 no_slot=request('POST','/api/planning/workload-calculation/preview',{'calendarId':created_calendar['id'],'workloadIds':[too_long['id']]},dispatcher)
 assert not no_slot['placed'] and 'длительности' in no_slot['unplaced'][0]['reason'],no_slot
 for row in (flexible,constrained,too_long): request('DELETE',f"/api/planning/workload/{row['id']}?version=1",token=dispatcher,expected=204)
+weekly_calendar=request('POST','/api/planning/calendars',{'version':0,'input':{'name':'Недельный предел','from':'2026-10-05','to':'2026-10-13','slots':[{'weekday':1,'startsAt':'09:00','endsAt':'10:30'},{'weekday':2,'startsAt':'09:00','endsAt':'10:30'}],'excludedDates':[]}},dispatcher)
+weekly_input={**flexible_input,'to':'2026-10-13','lessonCount':2,'maxPerWeek':1}
+request('POST','/api/planning/workload',{'version':0,'input':{**weekly_input,'maxPerWeek':0}},dispatcher,400)
+weekly_work=request('POST','/api/planning/workload',{'version':0,'input':weekly_input},dispatcher)
+weekly_plan=request('POST','/api/planning/workload-calculation/preview',{'calendarId':weekly_calendar['id'],'workloadIds':[weekly_work['id']]},dispatcher)
+assert [x['date'] for x in weekly_plan['placed']]==['2026-10-05','2026-10-12'] and not weekly_plan['unplaced'],weekly_plan
+weekly_draft=request('POST',f"/api/planning/workload-calculation/{weekly_plan['calculationId']}/apply",token=dispatcher)
+weekly_path=f"/api/planning/generated-drafts/{weekly_draft['id']}/lessons/{weekly_work['id']}"
+weekly_edit={'version':1,'date':'2026-10-13','startsAt':'09:00','endsAt':'10:30','teacherId':teachers[0],'roomId':rooms[0]}
+request('PUT',weekly_path+'/1',weekly_edit,dispatcher,409)
+request('DELETE',weekly_path+'/2?version=1',token=dispatcher)
+request('PUT',weekly_path+'/1',{**weekly_edit,'version':2},dispatcher)
+request('PUT',weekly_path+'/2/restore',{'version':3},dispatcher,409)
+request('DELETE',f"/api/planning/generated-drafts/{weekly_draft['id']}",token=dispatcher,expected=204)
+request('DELETE',f"/api/planning/workload/{weekly_work['id']}?version=1",token=dispatcher,expected=204)
+unlimited=request('POST','/api/planning/workload',{'version':0,'input':{**weekly_input,'maxPerWeek':None}},dispatcher)
+unlimited_plan=request('POST','/api/planning/workload-calculation/preview',{'calendarId':weekly_calendar['id'],'workloadIds':[unlimited['id']]},dispatcher)
+assert [x['date'] for x in unlimited_plan['placed']]==['2026-10-05','2026-10-06'],unlimited_plan
+unlimited_draft=request('POST',f"/api/planning/workload-calculation/{unlimited_plan['calculationId']}/apply",token=dispatcher)
+request('PUT',f"/api/planning/workload/{unlimited['id']}",{'version':1,'input':{**weekly_input,'maxPerWeek':1}},dispatcher)
+weekly_publish=request('POST',f"/api/planning/generated-drafts/{unlimited_draft['id']}/publication-preview",token=dispatcher)
+request('POST',f"/api/planning/generated-drafts/{unlimited_draft['id']}/publication-plans/{weekly_publish['id']}/confirm",token=dispatcher,expected=409)
+request('DELETE',f"/api/planning/generated-drafts/{unlimited_draft['id']}",token=dispatcher,expected=204)
+request('DELETE',f"/api/planning/workload/{unlimited['id']}?version=2",token=dispatcher,expected=204)
+request('DELETE',f"/api/planning/calendars/{weekly_calendar['id']}?version=1",token=dispatcher,expected=204)
 retry_block=request('POST','/api/planning/unavailability',{'version':0,'input':{'kind':'teachers','resourceId':teachers[0],'date':'2026-10-12','startsAt':'09:00','endsAt':'10:30','reason':'Заседание'}},dispatcher)
 retry_flexible=request('POST','/api/planning/workload',{'version':0,'input':{**flexible_input,'teacherIds':[teachers[1]]}},dispatcher)
 retry_constrained=request('POST','/api/planning/workload',{'version':0,'input':{**flexible_input,'teacherIds':[teachers[0]]}},dispatcher)
@@ -113,6 +138,7 @@ with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
 assert sorted(x[0] for x in applied)==[200,409],applied
 draft=next(x[1] for x in applied if x[0]==200)
 assert draft['lessons']==2
+assert next(x for x in request('GET','/api/planning/workload',token=dispatcher) if x['id']==calculation_work['id'])['assignedCount']==2
 overlap_result=request('POST',f"/api/planning/workload-calculation/{parallel_preview['calculationId']}/apply",token=dispatcher,expected=409)
 assert 'нагрузки уже размещена' in overlap_result['message'],overlap_result
 again=request('POST','/api/planning/workload-calculation/preview',calculation,dispatcher)
@@ -136,6 +162,7 @@ request('POST','/api/planning/lessons',{'groupId':groups[1],'teacherId':teachers
 assert request('GET','/api/planning/lessons',token=dispatcher)==[]
 removed_one=request('DELETE',edit_path+'?version=2',token=dispatcher)
 assert removed_one['version']==3
+assert next(x for x in request('GET','/api/planning/workload',token=dispatcher) if x['id']==calculation_work['id'])['assignedCount']==1
 replacement=request('POST','/api/planning/workload-calculation/preview',calculation,dispatcher)
 assert len(replacement['placed'])==1 and replacement['alreadyScheduled'][0]['count']==1,replacement
 replacement_draft=request('POST',f"/api/planning/workload-calculation/{replacement['calculationId']}/apply",token=dispatcher)
