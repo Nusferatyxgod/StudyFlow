@@ -49,5 +49,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: calculation-preview
-          path: output/playwright/workload-calculation.png
+          path: |
+            output/playwright/workload-calculation.png
+            output/playwright/public-schedule.png
           if-no-files-found: error
