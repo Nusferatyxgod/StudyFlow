@@ -83,6 +83,17 @@ save(options['options'][0],200)
 save(options['options'][1],409) # Same group became occupied after the preview.
 added=next(x for x in request('GET','/api/planning/lessons',token=dispatcher) if x['id']!=first['id'])
 request('DELETE',f"/api/planning/lessons/{added['id']}",token=dispatcher,expected=204)
+block={'kind':'teachers','resourceId':teachers[0],'date':'2026-10-05','startsAt':'10:30','endsAt':'12:00','reason':'Заседание'}
+request('POST','/api/planning/unavailability',{'version':0,'input':block},student,403)
+request('POST','/api/planning/unavailability',{'version':0,'input':{**block,'endsAt':'09:00'}},dispatcher,400)
+blocked=request('POST','/api/planning/unavailability',{'version':0,'input':block},dispatcher)
+limited=request('POST','/api/planning/suggestions',suggestion,dispatcher)
+assert len(limited['options'])==2 and all(x['teacherId']==teachers[1] for x in limited['options']),limited
+save({**a,'startsAt':'10:30','endsAt':'12:00'},409)
+request('DELETE',f"/api/planning/unavailability/{blocked['id']}?version=1",token=dispatcher,expected=204)
+publication_block=request('POST','/api/planning/unavailability',{'version':0,'input':{**block,'startsAt':'09:00','endsAt':'10:30'}},dispatcher)
+request('POST','/api/planning/publish',token=dispatcher,expected=409)
+request('DELETE',f"/api/planning/unavailability/{publication_block['id']}?version=1",token=dispatcher,expected=204)
 # Each resource is checked independently, adjacent times and different dates are allowed.
 for field in ['groupId','teacherId','roomId']:
     candidate={**a,'groupId':groups[1],'teacherId':teachers[1],'roomId':rooms[1],field:a[field]}

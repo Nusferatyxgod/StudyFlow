@@ -50,7 +50,8 @@ sealed class PlanningStore(NpgsqlDataSource source,IHttpClientFactory clients,IC
         await using var tx = await connection.BeginTransactionAsync(ct);
         await Lock(connection, tx, ct);
         var occupied = await occupancy.Read(connection, tx, data, [request.Date.ToString("yyyy-MM-dd")], null, null, ct);
-        if ((long)teachers.Length * rooms.Length * intervals.Count * Math.Max(occupied.Length, 1) > 5000000)
+        var blocks = await UnavailabilityStore.Read(connection, tx, ct, request.Date);
+        if ((long)teachers.Length * rooms.Length * intervals.Count * Math.Max(occupied.Length + blocks.Count, 1) > 5000000)
             return Results.BadRequest(new { message = "Слишком много сочетаний для полной проверки занятости. Сократите число интервалов." });
         var model = new ScheduleOccupancy(data);
         var options = new List<LessonInput>();
@@ -64,6 +65,7 @@ sealed class PlanningStore(NpgsqlDataSource source,IHttpClientFactory clients,IC
                     var candidate = new LessonInput(request.GroupId, teacher.Id, request.SubjectId, room.Id, request.Date, slot.Start, slot.End, request.EquipmentIds ?? []);
                     if (CatalogClient.Validate(candidate, data) is not null) continue;
                     eligibleRooms.Add(room.Id);
+                    if (UnavailabilityStore.Conflict(candidate, blocks) is not null) continue;
                     var result = ScheduleOccupancy.Validate(model.Manual(new(0, candidate)), null, occupied);
                     if (result.Error is not null) continue;
                     warnings.UnionWith(result.Warnings);
@@ -71,7 +73,7 @@ sealed class PlanningStore(NpgsqlDataSource source,IHttpClientFactory clients,IC
                 }
         await tx.CommitAsync(ct);
         return Results.Ok(new { options, warnings, qualifiedTeachers = teachers.Length, eligibleRooms = eligibleRooms.Count,
-            notice = "Показано до 50 вариантов. Занятость и справочники повторно проверяются при сохранении. Нормативная нагрузка и доступность преподавателей вне сохранённых занятий пока не учитываются." });
+            notice = "Показано до 50 вариантов. Занятость, ограничения доступности и справочники повторно проверяются при сохранении. Нормативная нагрузка пока не учитывается." });
     }
     private static string? Conflicts(LessonInput input,IEnumerable<DraftLesson> lessons,int? except=null)
     {
@@ -98,6 +100,7 @@ sealed class PlanningStore(NpgsqlDataSource source,IHttpClientFactory clients,IC
         if(lessons.Count>=2000 && id is null)return Results.BadRequest(new {message="В одном черновике допустимо до 2000 занятий."});
         var data=await catalog.ReadAsync(http,ct);
         error=CatalogClient.Validate(input,data)??Conflicts(input,lessons,id);
+        error ??= UnavailabilityStore.Conflict(input, await UnavailabilityStore.Read(connection, tx, ct, input.Date));
         if(error is not null)return Results.Conflict(new {message=error});
         var model=new ScheduleOccupancy(data);
         var old=lessons.SingleOrDefault(l=>l.Id==id);
@@ -131,9 +134,10 @@ sealed class PlanningStore(NpgsqlDataSource source,IHttpClientFactory clients,IC
                     return Results.Conflict(new { message = "Опубликовано импортированное расписание. Полная замена общим ручным черновиком заблокирована, чтобы не удалить остальные занятия. Публикуйте изменения из импортированного черновика." });
             var lessons=await Read(connection,tx,ct);
             var data=await catalog.ReadAsync(http,ct);
+            var blocks=await UnavailabilityStore.Read(connection,tx,ct);
             foreach(var lesson in lessons)
             {
-                var error=CatalogClient.Validate(lesson.Input,data)??Conflicts(lesson.Input,lessons,lesson.Id);
+                var error=CatalogClient.Validate(lesson.Input,data)??Conflicts(lesson.Input,lessons,lesson.Id)??UnavailabilityStore.Conflict(lesson.Input,blocks);
                 if(error is not null)return Results.Conflict(new {message=$"Занятие №{lesson.Id}: {error}"});
             }
             // Freeze the entire snapshot before delivery; sequence ids are never reused after rollback.

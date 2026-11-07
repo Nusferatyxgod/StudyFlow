@@ -8,6 +8,7 @@ foreach(var (name,key,fallback) in new[]{("identity","Identity:BaseUrl","http://
     builder.Services.AddHttpClient(name,client=>{client.BaseAddress=new Uri(builder.Configuration[key]??fallback);client.Timeout=TimeSpan.FromSeconds(5);});
 builder.Services.AddSingleton<PublishedClient>();builder.Services.AddSingleton<OccupancyReader>();builder.Services.AddSingleton<CatalogClient>();builder.Services.AddSingleton<PlanningStore>();builder.Services.AddSingleton<ImportStore>();builder.Services.AddSingleton<ImportPublisher>();
 builder.Services.AddSingleton<WorkloadStore>();
+builder.Services.AddSingleton<UnavailabilityStore>();
 var app=builder.Build();app.UseExceptionHandler();app.MapDatabaseHealth();
 await app.MigrateAsync(typeof(PlanningStore).Assembly);
 var routes=app.MapGroup("/api/planning").AddEndpointFilter<AccessFilter>();
@@ -25,6 +26,10 @@ routes.MapGet("/workload",(WorkloadStore store,CancellationToken ct)=>store.List
 routes.MapPost("/workload",(WorkloadChange input,WorkloadStore store,HttpContext http,CancellationToken ct)=>store.Save(null,input,http,ct));
 routes.MapPut("/workload/{id:int}",(int id,WorkloadChange input,WorkloadStore store,HttpContext http,CancellationToken ct)=>store.Save(id,input,http,ct));
 routes.MapDelete("/workload/{id:int}",(int id,int version,WorkloadStore store,CancellationToken ct)=>store.Delete(id,version,ct));
+routes.MapGet("/unavailability",(UnavailabilityStore store,CancellationToken ct)=>store.List(ct));
+routes.MapPost("/unavailability",(UnavailabilityChange input,UnavailabilityStore store,HttpContext http,CancellationToken ct)=>store.Save(null,input,http,ct));
+routes.MapPut("/unavailability/{id:int}",(int id,UnavailabilityChange input,UnavailabilityStore store,HttpContext http,CancellationToken ct)=>store.Save(id,input,http,ct));
+routes.MapDelete("/unavailability/{id:int}",(int id,int version,UnavailabilityStore store,CancellationToken ct)=>store.Delete(id,version,ct));
 routes.MapPost("/lessons",(LessonInput input,PlanningStore store,HttpContext http,CancellationToken ct)=>store.Save(null,input,http,ct));
 routes.MapPut("/lessons/{id:int}",(int id,LessonInput input,PlanningStore store,HttpContext http,CancellationToken ct)=>store.Save(id,input,http,ct));
 routes.MapDelete("/lessons/{id:int}",(int id,PlanningStore store,CancellationToken ct)=>store.Delete(id,ct));
