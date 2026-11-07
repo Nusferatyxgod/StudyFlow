@@ -50,3 +50,5 @@ form input, form select { margin-bottom: .75rem; }select { max-width: 100%; }fie
 .calendar-inline { display: flex; align-items: baseline; flex-wrap: wrap; gap: 12px; }.calendar-inline input { max-width: 240px; }
 .calendar-save { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; border-top: 1px solid #e8ecf2; padding-top: 18px; }.calendar-save p { color: #718096; font-size: 13px; margin: 0; }.calendar-save button[type='submit'] { background: #424b9a; color: white; border-color: #424b9a; }
 @media (max-width: 700px) { .calendar-grid { grid-template-columns: 1fr; }.calendar-form { padding: 18px; }.calendar-form-heading { flex-direction: column; }.calendar-entries li { align-items: flex-start; flex-direction: column; } }
+.workload-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 14px; }.workload-grid select { width: 100%; }
+@media (max-width: 700px) { .workload-grid { grid-template-columns: 1fr; } }
