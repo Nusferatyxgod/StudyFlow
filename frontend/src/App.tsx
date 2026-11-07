@@ -52,16 +52,13 @@ function App() {
   const label = kind === 'groups' ? 'Группа' : kind === 'teachers' ? 'Преподаватель' : 'Аудитория'
   return <div className={large ? 'app large' : 'app'}>
     <a className="skip" href="#schedule">Перейти к содержимому</a>
-    <header><strong>StudyFlow</strong><nav aria-label="Основная навигация"><button aria-pressed={view === 'schedule'} onClick={() => { setView('schedule'); setError(''); setLoading(true); setRetry(x => x + 1) }}>Расписание</button> <button aria-pressed={view === 'catalog'} onClick={() => setView('catalog')}>Справочники и вход</button></nav><button type="button" aria-pressed={large} onClick={() => setLarge(!large)}>Крупный текст</button></header>
+    <header className="site-header"><div className="header-inner"><div className="brand"><span className="brand-mark" aria-hidden="true">S<span>✳</span></span><span><strong>StudyFlow</strong><small>Расписание с ясностью</small></span></div><nav aria-label="Основная навигация"><button aria-pressed={view === 'schedule'} onClick={() => { setView('schedule'); setError(''); setLoading(true); setRetry(x => x + 1) }}>Расписание</button> <button aria-pressed={view === 'catalog'} onClick={() => setView('catalog')}>Справочники и вход</button></nav><button className="text-size" type="button" aria-pressed={large} onClick={() => setLarge(!large)}><span aria-hidden="true">Аа</span> Крупный текст</button></div></header>
     <main id="schedule" tabIndex={-1}>
       <div hidden={view !== 'catalog'}><CatalogPanel /></div>
       <div hidden={view !== 'schedule'}>
-      <p className="eyebrow">Учебное расписание</p>
-      <h1>Расписание</h1>
-      <p>Учебный прототип. Время занятий — московское.</p>
+      <div className="page-intro"><div><p className="eyebrow"><span aria-hidden="true">✳</span> ВАШ УЧЕБНЫЙ ДЕНЬ</p><h1>Расписание занятий<span className="title-dot">.</span></h1><p className="intro-copy">Всё, что нужно знать о занятиях, в одном месте. Найдите свою группу, преподавателя или аудиторию.</p></div><div className="intro-aside"><span className="intro-icon" aria-hidden="true">◷</span><span><strong>Время по Москве</strong><small>Расписание доступно без входа</small></span></div></div>
       {notice && <p role="note" className="source-notice">{notice}</p>}
-      <button onClick={() => { setError(''); setLoading(true); setRetry(x => x + 1) }}>Обновить расписание</button>
-      <div className="schedule-filters">
+      <div className="schedule-layout"><aside className="filter-panel"><div className="filter-heading"><div><p className="section-kicker">НАСТРОЙТЕ ПРОСМОТР</p><h2>Найти занятия</h2></div><span aria-hidden="true">⌕</span></div><p className="filter-help">Выберите, чьё расписание показать, или воспользуйтесь поиском.</p><div className="schedule-filters">
       <label>Смотреть по<select aria-label="Смотреть по" value={kind} onChange={e => { const next = e.target.value as typeof kind; if (next !== kind) changeFilter(() => { setKind(next); setSelected([]); setGroups([]); setResourceSearch('') }) }}><option value="groups">Группам</option><option value="teachers">Преподавателям</option><option value="rooms">Аудиториям</option></select></label>
       <div className="resource-picker">
         <label>{label}<input type="search" aria-label={label} placeholder={`Введите ${kind === 'groups' ? 'название группы' : kind === 'teachers' ? 'ФИО преподавателя' : 'название аудитории'}`} value={resourceSearch} onChange={e => setResourceSearch(e.target.value)} /></label>
@@ -72,19 +69,19 @@ function App() {
       </div>
       <label className="schedule-query">Поиск в расписании<input type="search" placeholder="Группа, преподаватель, аудитория или предмет" value={query} onChange={e => changeFilter(() => setQuery(e.target.value))} /></label>
       <details><summary>Период</summary><div className="toolbar"><label>С даты<input type="date" value={from} onChange={e => changeFilter(() => setFrom(e.target.value))} /></label><label>По дату<input type="date" value={to} min={from || undefined} onChange={e => changeFilter(() => setTo(e.target.value))} /></label></div></details>
-      </div>
-      <div role="status" aria-live="polite">{loading ? 'Загружаем расписание…' : !error && !lessons.length ? 'Занятия не опубликованы.' : ''}</div>
+      </div><div className="filter-footer"><span aria-hidden="true">✦</span> Можно выбрать несколько значений</div></aside><section className="schedule-results" aria-label="Результаты расписания"><div className="results-heading"><div><p className="section-kicker">ОПУБЛИКОВАННОЕ РАСПИСАНИЕ</p><h2>Ваши занятия</h2><p>Выберите фильтры, чтобы найти нужные пары.</p></div><button className="refresh-button" onClick={() => { setError(''); setLoading(true); setRetry(x => x + 1) }}><span aria-hidden="true">↻</span> Обновить расписание</button></div>
+      <div role="status" aria-live="polite">{loading ? 'Загружаем расписание…' : !error && !lessons.length ? (selected.length || query || from || to ? 'По выбранным условиям занятия не найдены. Попробуйте изменить фильтры.' : 'Занятия пока не опубликованы.') : ''}</div>
       {error && <div role="alert"><p>{error}</p><button onClick={() => { setLoading(true); setError(''); setLessons([]); setRetry(retry + 1) }}>Повторить</button></div>}
       <ul className="lessons">{lessons.map(lesson => <li key={lesson.id}>
-        <p>{lesson.day} · {lesson.startsAt}–{lesson.endsAt}</p>
+        <div className="lesson-time"><span className="lesson-day">{lesson.day}</span><strong>{lesson.startsAt}–{lesson.endsAt}</strong></div><div className="lesson-content">
         {lesson.replacementStatus === 'cancelled' && <p><strong>Занятие отменено по данным источника</strong></p>}
-        <h2>{lesson.subject || 'Дисциплина не указана'}</h2><p>{lesson.teacher || 'Преподаватель не указан'} · {lesson.room || 'Аудитория не указана'}</p>
-        <p>{lesson.participants ? lesson.participants.map(p => `${p.group}${p.subgroup ? ` · п/г ${p.subgroup}` : ''}`).join('; ') : lesson.group}</p>
+        <h3>{lesson.subject || 'Дисциплина не указана'}</h3><p className="lesson-meta"><span>{lesson.teacher || 'Преподаватель не указан'}</span><span>{lesson.room || 'Аудитория не указана'}</span></p>
+        <p className="lesson-groups">{lesson.participants ? lesson.participants.map(p => `${p.group}${p.subgroup ? ` · п/г ${p.subgroup}` : ''}`).join('; ') : lesson.group}</p>
         {lesson.kind && <p>Вид занятия: {lessonKindLabel(lesson.kind, lesson.subject)}</p>}
         {lesson.weekType && <p>{lesson.weekType}{lesson.pairNumber ? ` · пара №${lesson.pairNumber}` : ''}{lesson.isReplacement ? ' · замена' : ''}</p>}
-      </li>)}</ul>
+      </div></li>)}</ul>
       {!loading && !error && <div className="toolbar"><p>Найдено занятий: {total} · страница {page} из {Math.max(1, Math.ceil(total / 50))}</p><button disabled={page === 1} onClick={() => { setLoading(true); setPage(p => p - 1) }}>Назад</button><button disabled={page * 50 >= total} onClick={() => { setLoading(true); setPage(p => p + 1) }}>Далее</button></div>}
-      </div>
+      </section></div></div>
     </main>
   </div>
 }

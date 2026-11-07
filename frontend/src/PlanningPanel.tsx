@@ -70,6 +70,8 @@ export default function PlanningPanel({ session, data, loadingCatalog, onCatalog
   }
   return <section aria-labelledby="planning-title">
     <h2 id="planning-title">Планирование расписания</h2>
+    <p className="planning-intro">Сначала подготовьте данные, затем рассчитайте расписание и проверьте результат перед публикацией.</p>
+    <div className="planning-steps" aria-label="Этапы создания расписания"><div><b>01</b><span><strong>Подготовьте</strong><small>Нагрузка и календарь</small></span></div><div><b>02</b><span><strong>Рассчитайте</strong><small>Проверьте ограничения</small></span></div><div><b>03</b><span><strong>Опубликуйте</strong><small>После просмотра изменений</small></span></div></div>
     {Object.values(data).some(entries => entries.some(e => e.characteristics?.status === 'test')) && <p role="note" className="source-notice">Часть вместимости и оснащения заполнена предположительно. Перед публикацией уточните реальные условия.</p>}
     <WorkloadPanel session={session} data={data} loadingCatalog={loadingCatalog} draftRevision={draftRevision} />
     <CalendarPanel session={session} />

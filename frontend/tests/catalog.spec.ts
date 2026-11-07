@@ -1,8 +1,9 @@
 import { expect, test } from '@playwright/test'
 test('Диспетчер добавляет, изменяет и удаляет аудиторию, студент имеет только чтение', async ({ page }) => {
   await page.goto('/')
-  await expect(page.getByRole('heading', { name: 'Расписание', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Расписание занятий.' })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Базы данных' })).toBeVisible()
+  await page.screenshot({ path: '../output/playwright/public-schedule.png' })
   await page.getByRole('button', { name: 'Крупный текст' }).click()
   await expect(page.getByRole('button', { name: 'Крупный текст' })).toHaveAttribute('aria-pressed', 'true')
   await page.getByRole('button', { name: 'Справочники и вход' }).click()
