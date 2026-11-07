@@ -6,7 +6,7 @@ import type { Data, Session } from './CatalogPanel'
 type Calendar = { id: number; version: number; input: { name: string; from: string; to: string } }
 type Workload = { id: number; version: number; input: { subjectId: number; kind: string; lessonCount: number; teacherIds: number[]; participants: { groupId: number; subgroup: number }[] } }
 type Lesson = { workloadId: number; number: number; subjectId: number; kind: string; participants: { groupId: number; subgroup: number }[]; teacherId: number; roomId: number; date: string; startsAt: string; endsAt: string }
-type Result = { calculationId: string; placed: Lesson[]; unplaced: { workloadId: number; count: number; reason: string }[]; warnings: string[]; notice: string }
+type Result = { calculationId: string; placed: Lesson[]; unplaced: { workloadId: number; count: number; reason: string }[]; alreadyScheduled: { workloadId: number; count: number; target: number }[]; warnings: string[]; notice: string }
 type GeneratedDraft = { id: string; version: number; createdAt: string; lessons: Lesson[]; removedLessons: Lesson[] }
 type Edit = { draftId: string; workloadId: number; number: number; version: number; date: string; startsAt: string; endsAt: string; teacherId: number; roomId: number }
 type PublicRow = { id: number; date: string; startsAt: string; endsAt: string; subject: string; teacher: string; room: string; participants: { group: string; subgroup: number }[] }
@@ -95,6 +95,7 @@ export default function WorkloadCalculationPanel({ session, data }: { session: S
       <button type="button" disabled={!calendarId || !selected.length} onClick={() => void calculate()}>Рассчитать предварительно</button>
     </fieldset>
     {result && <div><h3>Предварительный результат</h3><p role="status">Размещено: {result.placed.length}; не размещено: {result.unplaced.reduce((sum, item) => sum + item.count, 0)}.</p><p>{result.notice}</p>
+      {result.alreadyScheduled.some(item => item.count > 0) && <><h4>Уже сохранено в черновиках</h4><ul>{result.alreadyScheduled.filter(item => item.count > 0).map(item => <li key={item.workloadId}>Нагрузка №{item.workloadId}: {item.count} из {item.target} занятий.</li>)}</ul></>}
       {result.warnings.map(w => <p role="note" key={w}>{w}</p>)}
       {!!result.unplaced.length && <><h4>Не размещены</h4><ul>{result.unplaced.map(item => <li key={item.workloadId}>Нагрузка №{item.workloadId}: {item.count}. {item.reason}</li>)}</ul></>}
       {!!result.placed.length && <><h4>Предложенные занятия</h4><ul className="catalog-list">{result.placed.map(item => <li className="card" key={`${item.workloadId}-${item.number}`}><p>{item.date} · {item.startsAt.slice(0, 5)}–{item.endsAt.slice(0, 5)} · {name('subjects', item.subjectId)} · {item.kind}</p><p>{item.participants.map(p => `${name('groups', p.groupId)}${p.subgroup ? `, подгруппа ${p.subgroup}` : ''}`).join('; ')} · {name('teachers', item.teacherId)} · {name('rooms', item.roomId)}</p></li>)}</ul></>}

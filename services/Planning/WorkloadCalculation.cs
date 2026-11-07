@@ -8,12 +8,21 @@ record CalculatedLesson(int WorkloadId, int Number, int SubjectId, string Kind, 
 record UnplacedWorkload(int WorkloadId, int Count, string Reason);
 record WorkloadVersion(int Id, int Version);
 record WorkloadCalculationSnapshot(int CalendarId, int CalendarVersion, WorkloadVersion[] WorkloadVersions,
-    CalculatedLesson[] Placed, UnplacedWorkload[] Unplaced, string[] Warnings);
+    CalculatedLesson[] Placed, UnplacedWorkload[] Unplaced, string[] Warnings, Dictionary<int, int>? AssignedCounts = null);
 record GeneratedLessonChange(int Version, DateOnly Date, TimeOnly StartsAt, TimeOnly EndsAt, int TeacherId, int RoomId);
 
 sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog, OccupancyReader occupancy, PublishedClient published)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private static async Task<Dictionary<int, int>> AssignedCounts(NpgsqlConnection connection, NpgsqlTransaction tx, int[] workloadIds, CancellationToken ct)
+    {
+        await using var cmd = new NpgsqlCommand("SELECT (lesson->>'workloadId')::int,count(*)::int FROM generated_drafts d, jsonb_array_elements(d.payload) lesson WHERE (lesson->>'workloadId')::int=ANY($1) GROUP BY (lesson->>'workloadId')::int", connection, tx);
+        cmd.Parameters.AddWithValue(workloadIds);
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        var counts = new Dictionary<int, int>();
+        while (await reader.ReadAsync(ct)) counts.Add(reader.GetInt32(0), reader.GetInt32(1));
+        return counts;
+    }
     public async Task<IResult> Preview(WorkloadCalculationInput request, HttpContext http, CancellationToken ct)
     {
         if (request.CalendarId <= 0 || request.WorkloadIds is null || request.WorkloadIds.Length is < 1 or > 50 || request.WorkloadIds.Any(x => x <= 0) || request.WorkloadIds.Distinct().Count() != request.WorkloadIds.Length)
@@ -38,7 +47,10 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
             while (await reader.ReadAsync(ct)) workloads.Add(new(reader.GetInt32(0), reader.GetInt32(1), JsonSerializer.Deserialize<WorkloadInput>(reader.GetString(2), Json)!));
         }
         if (workloads.Count != request.WorkloadIds.Length) return Results.BadRequest(new { message = "Одна из записей нагрузки удалена. Обновите список." });
-        if (workloads.Sum(w => w.Input.LessonCount) > 200) return Results.BadRequest(new { message = "В одном расчёте допустимо не более 200 занятий." });
+        var assigned = await AssignedCounts(connection, tx, request.WorkloadIds, ct);
+        if (workloads.Any(w => assigned.GetValueOrDefault(w.Id) > w.Input.LessonCount))
+            return Results.Conflict(new { message = "В черновиках уже больше занятий, чем указано в изменённой нагрузке. Сначала исправьте нагрузку или черновики." });
+        if (workloads.Sum(w => w.Input.LessonCount - assigned.GetValueOrDefault(w.Id)) > 200) return Results.BadRequest(new { message = "В одном расчёте допустимо не более 200 ещё не размещённых занятий." });
         var slots = new List<(DateOnly Date, TimeOnly Start, TimeOnly End)>();
         for (var day = calendar.Input.From; day <= calendar.Input.To; day = day.AddDays(1))
         {
@@ -68,6 +80,8 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
         foreach (var workload in workloads.OrderBy(MatchingSlotCount).ThenBy(w => w.Input.TeacherIds.Length).ThenByDescending(w => w.Input.Participants.Length).ThenBy(w => pass == 0 ? w.Id : -w.Id))
         {
             var input = workload.Input;
+            var remaining = input.LessonCount - assigned.GetValueOrDefault(workload.Id);
+            if (remaining == 0) continue;
             var groups = input.Participants.Select(p => data["groups"].FirstOrDefault(g => g.Id == p.GroupId)).ToArray();
             var teachers = data["teachers"].Where(t => input.TeacherIds.Contains(t.Id) && t.SubjectIds.Contains(input.SubjectId)).OrderBy(t => t.Name).ThenBy(t => t.Id).ToArray();
             var invalid = !data["subjects"].Any(x => x.Id == input.SubjectId) || groups.Any(g => g is null) || input.EquipmentIds.Any(id => !data["equipment"].Any(e => e.Id == id));
@@ -77,9 +91,9 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
             string? reason = invalid ? "Запись справочника удалена; исправьте нагрузку." : input.TeacherIds.Length == 0 ? "Допустимые преподаватели не указаны." :
                 teachers.Length != input.TeacherIds.Length ? "Выбранный преподаватель удалён или больше не закреплён за дисциплиной." : missingSize ? "Численность группы неизвестна; вместимость проверить невозможно." :
                 rooms.Length == 0 ? "Нет аудитории с подтверждённой вместимостью и необходимым оснащением." : null;
-            if (reason is not null) { unplaced.Add(new(workload.Id, input.LessonCount, reason)); continue; }
+            if (reason is not null) { unplaced.Add(new(workload.Id, remaining, reason)); continue; }
             var matching = slots.Where(s => s.Date >= input.From && s.Date <= input.To && (s.End - s.Start).TotalMinutes >= input.DurationMinutes).ToArray();
-            for (var number = 1; number <= input.LessonCount; number++)
+            for (var number = 1; number <= remaining; number++)
             {
                 CalculatedLesson? chosen = null;
                 string? firstUnavailable = null, firstConflict = null;
@@ -128,7 +142,7 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
                     retryUseful |= firstConflict is not null;
                     var detail = matching.Length == 0 ? "В периоде нагрузки нет интервала календаря подходящей длительности." :
                         firstConflict is not null ? $"Один из конфликтов: {firstConflict}" : firstUnavailable is not null ? $"Одна из причин недоступности: {firstUnavailable}" : "Подходящие варианты не найдены.";
-                    unplaced.Add(new(workload.Id, input.LessonCount - number + 1, $"{detail} Последовательный поиск не гарантирует, что решения не существует.")); break;
+                    unplaced.Add(new(workload.Id, remaining - number + 1, $"{detail} Последовательный поиск не гарантирует, что решения не существует.")); break;
                 }
                 placed.Add(chosen);
             }
@@ -142,7 +156,7 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
         var finalUnplaced = bestUnplaced!;
         var finalWarnings = bestWarnings!;
         var calculationId = Guid.NewGuid();
-        var snapshot = new WorkloadCalculationSnapshot(calendar.Id, calendar.Version, workloads.Select(w => new WorkloadVersion(w.Id, w.Version)).ToArray(), finalPlaced.ToArray(), finalUnplaced.ToArray(), finalWarnings.ToArray());
+        var snapshot = new WorkloadCalculationSnapshot(calendar.Id, calendar.Version, workloads.Select(w => new WorkloadVersion(w.Id, w.Version)).ToArray(), finalPlaced.ToArray(), finalUnplaced.ToArray(), finalWarnings.ToArray(), workloads.ToDictionary(w => w.Id, w => assigned.GetValueOrDefault(w.Id)));
         await using (var cmd = new NpgsqlCommand("INSERT INTO workload_calculations(id,payload) VALUES ($1,$2)", connection, tx))
         {
             cmd.Parameters.AddWithValue(calculationId); cmd.Parameters.AddWithValue(NpgsqlDbType.Jsonb, JsonSerializer.Serialize(snapshot, Json));
@@ -150,6 +164,7 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
         }
         await tx.CommitAsync(ct);
         return Results.Ok(new { calculationId, calendarId = calendar.Id, calendarVersion = calendar.Version, workloadVersions = snapshot.WorkloadVersions, placed = finalPlaced, unplaced = finalUnplaced, warnings = finalWarnings,
+            alreadyScheduled = workloads.Select(w => new { workloadId = w.Id, count = assigned.GetValueOrDefault(w.Id), target = w.Input.LessonCount }),
             notice = "Предварительный последовательный расчёт без оптимизации. Вместимость подгрупп проверяется по численности полных групп. Результат не публикуется; полный результат можно отдельно сохранить в черновик." });
     }
 
@@ -176,15 +191,20 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
             if (await cmd.ExecuteScalarAsync(ct) is not int version || version != snapshot.CalendarVersion)
                 return Results.Conflict(new { message = "Календарь изменился. Выполните расчёт снова." });
         }
-        await using (var cmd = new NpgsqlCommand("SELECT id,version FROM planning_workload WHERE id=ANY($1)", connection, tx))
+        var workloads = new Dictionary<int, (int Version, int Count)>();
+        await using (var cmd = new NpgsqlCommand("SELECT id,version,payload::text FROM planning_workload WHERE id=ANY($1)", connection, tx))
         {
             cmd.Parameters.AddWithValue(snapshot.WorkloadVersions.Select(w => w.Id).ToArray());
             await using var reader = await cmd.ExecuteReaderAsync(ct);
-            var versions = new Dictionary<int, int>();
-            while (await reader.ReadAsync(ct)) versions.Add(reader.GetInt32(0), reader.GetInt32(1));
-            if (snapshot.WorkloadVersions.Any(w => !versions.TryGetValue(w.Id, out var v) || v != w.Version))
+            while (await reader.ReadAsync(ct)) workloads.Add(reader.GetInt32(0), (reader.GetInt32(1), JsonSerializer.Deserialize<WorkloadInput>(reader.GetString(2), Json)!.LessonCount));
+            if (snapshot.WorkloadVersions.Any(w => !workloads.TryGetValue(w.Id, out var v) || v.Version != w.Version))
                 return Results.Conflict(new { message = "Учебная нагрузка изменилась. Выполните расчёт снова." });
         }
+        var assigned = await AssignedCounts(connection, tx, snapshot.WorkloadVersions.Select(w => w.Id).ToArray(), ct);
+        if (snapshot.AssignedCounts is null || snapshot.WorkloadVersions.Any(w => !snapshot.AssignedCounts.TryGetValue(w.Id, out var expected) || assigned.GetValueOrDefault(w.Id) != expected))
+            return Results.Conflict(new { message = "За это время часть нагрузки уже размещена или удалена. Выполните расчёт снова." });
+        if (snapshot.Placed.GroupBy(l => l.WorkloadId).Any(g => !workloads.TryGetValue(g.Key, out var source) || assigned.GetValueOrDefault(g.Key) + g.Count() > source.Count))
+            return Results.Conflict(new { message = "За это время часть нагрузки уже размещена. Выполните расчёт снова." });
         var dates = snapshot.Placed.Select(p => p.Date.ToString("yyyy-MM-dd")).Distinct().ToArray();
         var occupied = (await occupancy.Read(connection, tx, data, dates, null, null, ct)).ToLookup(x => x.Date);
         var blocks = await UnavailabilityStore.Read(connection, tx, ct);
@@ -260,8 +280,15 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
             { cmd.Parameters.AddWithValue(calculationId); snapshot = JsonSerializer.Deserialize<WorkloadCalculationSnapshot>((string)(await cmd.ExecuteScalarAsync(ct))!, Json)!; }
             await using (var cmd = new NpgsqlCommand("SELECT version FROM planning_calendars WHERE id=$1", connection, tx))
             { cmd.Parameters.AddWithValue(snapshot.CalendarId); if (await cmd.ExecuteScalarAsync(ct) is not int current || current != snapshot.CalendarVersion) return Results.Conflict(new { message = "Исходный календарь изменился или удалён. Выполните новый расчёт." }); }
-            await using (var cmd = new NpgsqlCommand("SELECT version FROM planning_workload WHERE id=$1", connection, tx))
-            { cmd.Parameters.AddWithValue(workloadId); if (await cmd.ExecuteScalarAsync(ct) is not int current || current != snapshot.WorkloadVersions.Single(w => w.Id == workloadId).Version) return Results.Conflict(new { message = "Исходная нагрузка изменилась или удалена. Выполните новый расчёт." }); }
+            WorkloadInput workload;
+            await using (var cmd = new NpgsqlCommand("SELECT version,payload::text FROM planning_workload WHERE id=$1", connection, tx))
+            {
+                cmd.Parameters.AddWithValue(workloadId); await using var reader = await cmd.ExecuteReaderAsync(ct);
+                if (!await reader.ReadAsync(ct) || reader.GetInt32(0) != snapshot.WorkloadVersions.Single(w => w.Id == workloadId).Version) return Results.Conflict(new { message = "Исходная нагрузка изменилась или удалена. Выполните новый расчёт." });
+                workload = JsonSerializer.Deserialize<WorkloadInput>(reader.GetString(1), Json)!;
+            }
+            if ((await AssignedCounts(connection, tx, [workloadId], ct)).GetValueOrDefault(workloadId) >= workload.LessonCount)
+                return Results.Conflict(new { message = "Заданный объём нагрузки уже размещён. Удалите лишнее занятие перед восстановлением." });
             if (GeneratedPublisher.Validate(selected, data!) is {} invalid) return Results.Conflict(new { message = invalid });
             var input = new StudyFlow.Shared.LessonInput(selected.Participants[0].GroupId, selected.TeacherId, selected.SubjectId, selected.RoomId, selected.Date, selected.StartsAt, selected.EndsAt, selected.EquipmentIds);
             if (UnavailabilityStore.Conflict(input, await UnavailabilityStore.Read(connection, tx, ct, selected.Date), selected.Participants) is {} blocked) return Results.Conflict(new { message = blocked });

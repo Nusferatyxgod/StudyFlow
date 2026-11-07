@@ -107,11 +107,16 @@ request('DELETE',f"/api/planning/unavailability/{calc_block['id']}?version=1",to
 updated_calc_work=request('PUT',f"/api/planning/workload/{calculation_work['id']}",{'version':1,'input':{**calculation_work['input'],'kind':'Лабораторная'}},dispatcher)
 request('POST',f'/api/planning/workload-calculation/{full_result}/apply',token=dispatcher,expected=409)
 preview=request('POST','/api/planning/workload-calculation/preview',calculation,dispatcher)
+parallel_preview=request('POST','/api/planning/workload-calculation/preview',calculation,dispatcher)
 with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
     applied=list(pool.map(lambda _: request('POST',f"/api/planning/workload-calculation/{preview['calculationId']}/apply",token=dispatcher,expected=None),range(2)))
 assert sorted(x[0] for x in applied)==[200,409],applied
 draft=next(x[1] for x in applied if x[0]==200)
 assert draft['lessons']==2
+overlap_result=request('POST',f"/api/planning/workload-calculation/{parallel_preview['calculationId']}/apply",token=dispatcher,expected=409)
+assert 'нагрузки уже размещена' in overlap_result['message'],overlap_result
+again=request('POST','/api/planning/workload-calculation/preview',calculation,dispatcher)
+assert not again['placed'] and not again['unplaced'] and again['alreadyScheduled'][0]['count']==2,again
 request('POST',f"/api/planning/workload-calculation/{preview['calculationId']}/apply",token=dispatcher,expected=409)
 generated=next(x for x in request('GET','/api/planning/generated-drafts',token=dispatcher) if x['id']==draft['id'])
 assert generated['lessons'][0]['kind']=='Лабораторная' and generated['lessons'][0]['participants']==[{'groupId':groups[0],'subgroup':1}]
@@ -129,6 +134,14 @@ request('PUT',edit_path,edit,dispatcher,409)
 request('POST',f"/api/planning/generated-drafts/{draft['id']}/publication-plans/{publication_before_edit['id']}/confirm",token=dispatcher,expected=409)
 request('POST','/api/planning/lessons',{'groupId':groups[1],'teacherId':teachers[0],'subjectId':subject,'roomId':rooms[1],'date':'2026-10-05','startsAt':'09:00','endsAt':'10:30','equipmentIds':[equipment]},dispatcher,409)
 assert request('GET','/api/planning/lessons',token=dispatcher)==[]
+removed_one=request('DELETE',edit_path+'?version=2',token=dispatcher)
+assert removed_one['version']==3
+replacement=request('POST','/api/planning/workload-calculation/preview',calculation,dispatcher)
+assert len(replacement['placed'])==1 and replacement['alreadyScheduled'][0]['count']==1,replacement
+replacement_draft=request('POST',f"/api/planning/workload-calculation/{replacement['calculationId']}/apply",token=dispatcher)
+request('PUT',edit_path+'/restore',{'version':3},dispatcher,409)
+request('DELETE',f"/api/planning/generated-drafts/{replacement_draft['id']}",token=dispatcher,expected=204)
+request('PUT',edit_path+'/restore',{'version':3},dispatcher)
 request('DELETE',f"/api/planning/generated-drafts/{draft['id']}",token=dispatcher,expected=204)
 request('DELETE',f"/api/planning/workload/{calculation_work['id']}?version={updated_calc_work['version']}",token=dispatcher,expected=204)
 stream_room=entry('rooms','Аудитория потока',capacity=60,roomType='Лекционная',equipmentIds=[equipment])
