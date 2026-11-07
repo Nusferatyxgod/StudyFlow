@@ -3,11 +3,11 @@ using Npgsql;
 using NpgsqlTypes;
 using StudyFlow.Shared;
 
-record GeneratedPublicationPlan(Guid Id, Guid DraftId, long BaseRevision, ScheduleSnapshot Snapshot, int Added, int Updated);
+record GeneratedPublicationPlan(Guid Id, Guid DraftId, int DraftVersion, long BaseRevision, ScheduleSnapshot Snapshot, int Added, int Updated);
 sealed class GeneratedPublisher(NpgsqlDataSource source, CatalogClient catalog, PublishedClient published, OccupancyReader occupancy, PlanningStore planning)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
-    private static string? Validate(CalculatedLesson lesson, Dictionary<string, CatalogItem[]> data)
+    internal static string? Validate(CalculatedLesson lesson, Dictionary<string, CatalogItem[]> data)
     {
         var teacher = data["teachers"].FirstOrDefault(t => t.Id == lesson.TeacherId);
         var room = data["rooms"].FirstOrDefault(r => r.Id == lesson.RoomId);
@@ -18,7 +18,7 @@ sealed class GeneratedPublisher(NpgsqlDataSource source, CatalogClient catalog, 
             return $"Справочники изменились для нагрузки №{lesson.WorkloadId}; исправьте данные и выполните новый расчёт.";
         return null;
     }
-    private static GeneratedPublicationPlan Build(Guid draftId, CalculatedLesson[] lessons, ScheduleSnapshot current, Dictionary<string, CatalogItem[]> data)
+    private static GeneratedPublicationPlan Build(Guid draftId, int draftVersion, CalculatedLesson[] lessons, ScheduleSnapshot current, Dictionary<string, CatalogItem[]> data)
     {
         var keys = lessons.Select(l => WorkloadCalculation.Origin(draftId, l)).ToHashSet(StringComparer.Ordinal);
         var own = current.Lessons.Where(l => l.OriginKey is not null && keys.Contains(l.OriginKey)).ToDictionary(l => l.OriginKey!);
@@ -38,7 +38,7 @@ sealed class GeneratedPublisher(NpgsqlDataSource source, CatalogClient catalog, 
         }
         var all = current.Lessons.Where(l => l.OriginKey is null || !keys.Contains(l.OriginKey)).Concat(rows).OrderBy(l => l.Id).ToArray();
         var groups = (current.Groups ?? []).Concat(all.SelectMany(l => l.Participants?.Select(p => p.Group) ?? [l.Group])).Distinct().Order().ToArray();
-        return new(Guid.NewGuid(), draftId, current.Revision, new(0, "Europe/Moscow", all, current.Revision, groups, current.Notice), added, updated);
+        return new(Guid.NewGuid(), draftId, draftVersion, current.Revision, new(0, "Europe/Moscow", all, current.Revision, groups, current.Notice), added, updated);
     }
     public async Task<IResult> Preview(Guid id, HttpContext http, CancellationToken ct)
     {
@@ -46,15 +46,16 @@ sealed class GeneratedPublisher(NpgsqlDataSource source, CatalogClient catalog, 
         await using var connection = await source.OpenConnectionAsync(ct);
         await using var tx = await connection.BeginTransactionAsync(ct);
         await PlanningStore.Lock(connection, tx, ct);
-        CalculatedLesson[] lessons;
-        await using (var cmd = new NpgsqlCommand("SELECT payload::text FROM generated_drafts WHERE id=$1", connection, tx))
+        CalculatedLesson[] lessons; int version;
+        await using (var cmd = new NpgsqlCommand("SELECT payload::text,version FROM generated_drafts WHERE id=$1", connection, tx))
         {
             cmd.Parameters.AddWithValue(id);
-            if (await cmd.ExecuteScalarAsync(ct) is not string value) return Results.NotFound();
-            lessons = JsonSerializer.Deserialize<CalculatedLesson[]>(value, Json)!;
+            await using var reader = await cmd.ExecuteReaderAsync(ct);
+            if (!await reader.ReadAsync(ct)) return Results.NotFound();
+            lessons = JsonSerializer.Deserialize<CalculatedLesson[]>(reader.GetString(0), Json)!; version = reader.GetInt32(1);
         }
         foreach (var lesson in lessons) if (Validate(lesson, data) is {} error) return Results.Conflict(new { message = error });
-        var plan = Build(id, lessons, await published.Read(ct), data);
+        var plan = Build(id, version, lessons, await published.Read(ct), data);
         if (plan.Snapshot.Lessons.Length > 100000 || (plan.Snapshot.Groups?.Length ?? 0) > 5000) return Results.BadRequest(new { message = "Превышен предел публичного снимка." });
         await using var save = new NpgsqlCommand("INSERT INTO generated_publication_plans(id,draft_id,payload) VALUES ($1,$2,$3)", connection, tx);
         save.Parameters.AddWithValue(plan.Id); save.Parameters.AddWithValue(id); save.Parameters.AddWithValue(NpgsqlDbType.Jsonb, JsonSerializer.Serialize(plan, Json));
@@ -87,17 +88,19 @@ sealed class GeneratedPublisher(NpgsqlDataSource source, CatalogClient catalog, 
             }
             else
             {
-                CalculatedLesson[] lessons;
-                await using (var cmd = new NpgsqlCommand("SELECT payload::text FROM generated_drafts WHERE id=$1 FOR UPDATE", connection, tx))
+                CalculatedLesson[] lessons; int version;
+                await using (var cmd = new NpgsqlCommand("SELECT payload::text,version FROM generated_drafts WHERE id=$1 FOR UPDATE", connection, tx))
                 {
                     cmd.Parameters.AddWithValue(id);
-                    if (await cmd.ExecuteScalarAsync(ct) is not string value) return Results.NotFound();
-                    lessons = JsonSerializer.Deserialize<CalculatedLesson[]>(value, Json)!;
+                    await using var reader = await cmd.ExecuteReaderAsync(ct);
+                    if (!await reader.ReadAsync(ct)) return Results.NotFound();
+                    lessons = JsonSerializer.Deserialize<CalculatedLesson[]>(reader.GetString(0), Json)!; version = reader.GetInt32(1);
                 }
+                if (version != plan.DraftVersion) return Results.Conflict(new { message = "Черновик изменился. Подготовьте новый просмотр публикации." });
                 foreach (var lesson in lessons) if (Validate(lesson, data) is {} error) return Results.Conflict(new { message = error });
                 var current = await published.Read(ct);
                 if (current.Revision != plan.BaseRevision) return Results.Conflict(new { message = "Публичное расписание изменилось. Подготовьте новый просмотр." });
-                var fresh = Build(id, lessons, current, data);
+                var fresh = Build(id, version, lessons, current, data);
                 if (JsonSerializer.Serialize(fresh.Snapshot, Json) != JsonSerializer.Serialize(plan.Snapshot, Json))
                     return Results.Conflict(new { message = "Справочники изменились. Подготовьте новый просмотр публикации." });
                 var dates = lessons.Select(l => l.Date.ToString("yyyy-MM-dd")).Distinct().ToArray();

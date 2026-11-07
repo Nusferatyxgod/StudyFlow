@@ -9,6 +9,7 @@ record UnplacedWorkload(int WorkloadId, int Count, string Reason);
 record WorkloadVersion(int Id, int Version);
 record WorkloadCalculationSnapshot(int CalendarId, int CalendarVersion, WorkloadVersion[] WorkloadVersions,
     CalculatedLesson[] Placed, UnplacedWorkload[] Unplaced, string[] Warnings);
+record GeneratedLessonChange(int Version, DateOnly Date, TimeOnly StartsAt, TimeOnly EndsAt, int TeacherId, int RoomId);
 
 sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog, OccupancyReader occupancy)
 {
@@ -193,11 +194,69 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
 
     public async Task<IResult> Drafts(CancellationToken ct)
     {
-        await using var cmd = source.CreateCommand("SELECT id,created_at,payload::text FROM generated_drafts ORDER BY created_at DESC");
+        await using var cmd = source.CreateCommand("SELECT id,created_at,payload::text,version FROM generated_drafts ORDER BY created_at DESC");
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         var drafts = new List<object>();
-        while (await reader.ReadAsync(ct)) drafts.Add(new { id = reader.GetGuid(0), createdAt = reader.GetDateTime(1), lessons = JsonSerializer.Deserialize<CalculatedLesson[]>(reader.GetString(2), Json)! });
+        while (await reader.ReadAsync(ct)) drafts.Add(new { id = reader.GetGuid(0), createdAt = reader.GetDateTime(1), lessons = JsonSerializer.Deserialize<CalculatedLesson[]>(reader.GetString(2), Json)!, version = reader.GetInt32(3) });
         return Results.Ok(drafts);
+    }
+    public async Task<IResult> EditLesson(Guid draftId, int workloadId, int number, GeneratedLessonChange change, HttpContext http, CancellationToken ct)
+    {
+        if (change.Date.Year is < 2000 or > 2100 || change.StartsAt >= change.EndsAt || change.StartsAt.Second != 0 || change.EndsAt.Second != 0 ||
+            change.StartsAt.Ticks % TimeSpan.TicksPerMinute != 0 || change.EndsAt.Ticks % TimeSpan.TicksPerMinute != 0 || change.TeacherId <= 0 || change.RoomId <= 0)
+            return Results.BadRequest(new { message = "Укажите дату, время с точностью до минуты, преподавателя и аудиторию." });
+        var data = await catalog.ReadAsync(http, ct);
+        await using var connection = await source.OpenConnectionAsync(ct);
+        await using var tx = await connection.BeginTransactionAsync(ct);
+        await PlanningStore.Lock(connection, tx, ct);
+        CalculatedLesson[] lessons; Guid calculationId;
+        await using (var cmd = new NpgsqlCommand("SELECT payload::text,version,calculation_id FROM generated_drafts WHERE id=$1 FOR UPDATE", connection, tx))
+        {
+            cmd.Parameters.AddWithValue(draftId); await using var reader = await cmd.ExecuteReaderAsync(ct);
+            if (!await reader.ReadAsync(ct)) return Results.NotFound();
+            if (reader.GetInt32(1) != change.Version) return Results.Conflict(new { message = "Черновик изменился. Обновите список." });
+            lessons = JsonSerializer.Deserialize<CalculatedLesson[]>(reader.GetString(0), Json)!; calculationId = reader.GetGuid(2);
+        }
+        var original = lessons.SingleOrDefault(l => l.WorkloadId == workloadId && l.Number == number);
+        if (original is null) return Results.NotFound();
+        WorkloadCalculationSnapshot sourceSnapshot;
+        await using (var cmd = new NpgsqlCommand("SELECT payload::text FROM workload_calculations WHERE id=$1", connection, tx))
+        { cmd.Parameters.AddWithValue(calculationId); sourceSnapshot = JsonSerializer.Deserialize<WorkloadCalculationSnapshot>((string)(await cmd.ExecuteScalarAsync(ct))!, Json)!; }
+        var sourceVersion = sourceSnapshot.WorkloadVersions.Single(w => w.Id == workloadId).Version;
+        WorkloadInput workload;
+        await using (var cmd = new NpgsqlCommand("SELECT payload::text,version FROM planning_workload WHERE id=$1", connection, tx))
+        {
+            cmd.Parameters.AddWithValue(workloadId); await using var reader = await cmd.ExecuteReaderAsync(ct);
+            if (!await reader.ReadAsync(ct) || reader.GetInt32(1) != sourceVersion) return Results.Conflict(new { message = "Исходная нагрузка изменилась или удалена. Выполните новый расчёт." });
+            workload = JsonSerializer.Deserialize<WorkloadInput>(reader.GetString(0), Json)!;
+        }
+        CalendarInput calendar;
+        await using (var cmd = new NpgsqlCommand("SELECT payload::text,version FROM planning_calendars WHERE id=$1", connection, tx))
+        {
+            cmd.Parameters.AddWithValue(sourceSnapshot.CalendarId); await using var reader = await cmd.ExecuteReaderAsync(ct);
+            if (!await reader.ReadAsync(ct) || reader.GetInt32(1) != sourceSnapshot.CalendarVersion) return Results.Conflict(new { message = "Исходный календарь изменился или удалён. Выполните новый расчёт." });
+            calendar = JsonSerializer.Deserialize<CalendarInput>(reader.GetString(0), Json)!;
+        }
+        var weekday = change.Date.DayOfWeek == DayOfWeek.Sunday ? 7 : (int)change.Date.DayOfWeek;
+        if (change.Date < calendar.From || change.Date > calendar.To || change.Date < workload.From || change.Date > workload.To || calendar.ExcludedDates.Contains(change.Date) ||
+            (change.EndsAt - change.StartsAt).TotalMinutes != workload.DurationMinutes || !calendar.Slots.Any(s => s.Weekday == weekday && s.StartsAt <= change.StartsAt && s.EndsAt >= change.EndsAt) ||
+            !workload.TeacherIds.Contains(change.TeacherId))
+            return Results.Conflict(new { message = "Дата, длительность, интервал или преподаватель не соответствуют исходным календарю и нагрузке." });
+        var updated = original with { Date = change.Date, StartsAt = change.StartsAt, EndsAt = change.EndsAt, TeacherId = change.TeacherId, RoomId = change.RoomId };
+        if (GeneratedPublisher.Validate(updated, data) is {} invalid) return Results.Conflict(new { message = invalid });
+        var input = new StudyFlow.Shared.LessonInput(updated.Participants[0].GroupId, updated.TeacherId, updated.SubjectId, updated.RoomId, updated.Date, updated.StartsAt, updated.EndsAt, updated.EquipmentIds);
+        if (UnavailabilityStore.Conflict(input, await UnavailabilityStore.Read(connection, tx, ct, updated.Date)) is {} blocked) return Results.Conflict(new { message = blocked });
+        var origin = Origin(draftId, updated);
+        var candidate = ToOccupancy("изменяемое занятие", number, updated, origin);
+        var before = ToOccupancy("изменяемое занятие", number, original, origin);
+        var occupied = await occupancy.Read(connection, tx, data, [updated.Date.ToString("yyyy-MM-dd"), original.Date.ToString("yyyy-MM-dd")], null, null, ct);
+        var result = ScheduleOccupancy.Validate(candidate, before, occupied.Where(x => x.OriginKey != origin));
+        if (result.Error is {} conflict) return Results.Conflict(new { message = conflict });
+        var changed = lessons.Select(l => l.WorkloadId == workloadId && l.Number == number ? updated : l).ToArray();
+        await using (var cmd = new NpgsqlCommand("UPDATE generated_drafts SET payload=$1,version=version+1 WHERE id=$2", connection, tx))
+        { cmd.Parameters.AddWithValue(NpgsqlDbType.Jsonb, JsonSerializer.Serialize(changed, Json)); cmd.Parameters.AddWithValue(draftId); await cmd.ExecuteNonQueryAsync(ct); }
+        await tx.CommitAsync(ct);
+        return Results.Ok(new { version = change.Version + 1, lesson = updated, warnings = result.Warnings });
     }
     public async Task<IResult> DeleteDraft(Guid id, CancellationToken ct)
     {

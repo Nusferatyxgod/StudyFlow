@@ -96,6 +96,15 @@ assert draft['lessons']==2
 request('POST',f"/api/planning/workload-calculation/{preview['calculationId']}/apply",token=dispatcher,expected=409)
 generated=next(x for x in request('GET','/api/planning/generated-drafts',token=dispatcher) if x['id']==draft['id'])
 assert generated['lessons'][0]['kind']=='Лабораторная' and generated['lessons'][0]['participants']==[{'groupId':groups[0],'subgroup':1}]
+edit_path=f"/api/planning/generated-drafts/{draft['id']}/lessons/{calculation_work['id']}/1"
+edit={'version':generated['version'],'date':'2026-10-05','startsAt':'09:00','endsAt':'10:30','teacherId':teachers[0],'roomId':rooms[1]}
+request('PUT',edit_path,{**edit,'date':'2026-10-19'},dispatcher,409)
+request('PUT',edit_path,{**edit,'date':'2026-10-12'},dispatcher,409)
+publication_before_edit=request('POST',f"/api/planning/generated-drafts/{draft['id']}/publication-preview",token=dispatcher)
+changed=request('PUT',edit_path,edit,dispatcher)
+assert changed['version']==2 and changed['lesson']['roomId']==rooms[1]
+request('PUT',edit_path,edit,dispatcher,409)
+request('POST',f"/api/planning/generated-drafts/{draft['id']}/publication-plans/{publication_before_edit['id']}/confirm",token=dispatcher,expected=409)
 request('POST','/api/planning/lessons',{'groupId':groups[1],'teacherId':teachers[0],'subjectId':subject,'roomId':rooms[1],'date':'2026-10-05','startsAt':'09:00','endsAt':'10:30','equipmentIds':[equipment]},dispatcher,409)
 assert request('GET','/api/planning/lessons',token=dispatcher)==[]
 request('DELETE',f"/api/planning/generated-drafts/{draft['id']}",token=dispatcher,expected=204)

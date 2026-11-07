@@ -40,6 +40,7 @@ routes.MapDelete("/calendars/{id:int}",(int id,int version,CalendarStore store,C
 routes.MapPost("/workload-calculation/preview",(WorkloadCalculationInput input,WorkloadCalculation store,HttpContext http,CancellationToken ct)=>store.Preview(input,http,ct));
 routes.MapPost("/workload-calculation/{id:guid}/apply",(Guid id,WorkloadCalculation store,HttpContext http,CancellationToken ct)=>store.Apply(id,http,ct));
 routes.MapGet("/generated-drafts",(WorkloadCalculation store,CancellationToken ct)=>store.Drafts(ct));
+routes.MapPut("/generated-drafts/{id:guid}/lessons/{workloadId:int}/{number:int}",(Guid id,int workloadId,int number,GeneratedLessonChange input,WorkloadCalculation store,HttpContext http,CancellationToken ct)=>store.EditLesson(id,workloadId,number,input,http,ct));
 routes.MapDelete("/generated-drafts/{id:guid}",(Guid id,WorkloadCalculation store,CancellationToken ct)=>store.DeleteDraft(id,ct));
 routes.MapPost("/generated-drafts/{id:guid}/publication-preview",(Guid id,GeneratedPublisher store,HttpContext http,CancellationToken ct)=>store.Preview(id,http,ct));
 routes.MapPost("/generated-drafts/{id:guid}/publication-plans/{planId:guid}/confirm",(Guid id,Guid planId,GeneratedPublisher store,HttpContext http,CancellationToken ct)=>store.Confirm(id,planId,http,ct));
