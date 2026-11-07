@@ -10,7 +10,8 @@ test('Восстановление пары: конфликт не меняет 
     response = await request.post('/api/auth/login', { data: { login: 'dispatcher', password: process.env.DISPATCHER_PASSWORD } })
   }
   expect(response.ok()).toBeTruthy()
-  const headers = { Authorization: `Bearer ${(await response.json()).token}` }
+  const session = await response.json()
+  const headers = { Authorization: `Bearer ${session.token}` }
   const data = await (await request.get('/api/catalog/snapshot', { headers })).json()
   const subject = data.subjects.find((s: { name: string }) => s.name === 'Пакетная проверка')
   const teacher = data.teachers.find((s: { name: string }) => s.name === 'Пакетный преподаватель 0')
@@ -30,6 +31,8 @@ test('Восстановление пары: конфликт не меняет 
       if (row) { target = draft; rowId = row.id; version = rows.version; break }
     }
     expect(target).toBeTruthy()
+    // Используем уже выданную Identity сессию: повторный вход может попасть под ограничение частоты.
+    await page.route('**/api/auth/login', route => route.fulfill({ status: 200, json: session }), { times: 1 })
     await page.goto('/')
     await page.getByRole('button', { name: 'Справочники и вход', exact: true }).click()
     await page.getByLabel('Логин', { exact: true }).fill('dispatcher')
