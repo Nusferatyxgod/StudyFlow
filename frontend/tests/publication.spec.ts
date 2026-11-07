@@ -101,7 +101,7 @@ test('Публикация снимка: просмотр, подтвержде�
   await publicPage.getByLabel('Группа', { exact: true }).fill('Импорт-группа-1')
   await publicPage.getByRole('button', { name: 'Выбрать Импорт-группа-1', exact: true }).click()
   await expect(publicPage.getByRole('note')).toContainText('Опубликован снимок источника')
-  await expect(publicPage.getByText('10.11.2026 · 13:00–14:30', { exact: true })).toBeVisible()
+  await expect(publicPage.getByRole('listitem').filter({ hasText: '10.11.2026' }).filter({ hasText: '13:00–14:30' })).toBeVisible()
   await expect(publicPage.getByText('Вид занятия: Лекция', { exact: true })).toHaveCount(2)
   await expect(publicPage.getByText('Импорт-группа-1 · п/г 1', { exact: true })).toBeVisible()
   const afterSelected = await (await request.get('/api/public/schedule?group=' + encodeURIComponent('Импорт-группа-1'))).json()
