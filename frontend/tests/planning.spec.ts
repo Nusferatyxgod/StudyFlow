@@ -108,6 +108,7 @@ test('Ручное занятие, конфликт, публикация и п�
   await page.getByRole('button', { name: 'Рассчитать предварительно' }).click()
   await expect(page.getByRole('heading', { name: 'Предварительный результат' })).toBeVisible()
   await expect(page.getByText(/Размещено: 12; не размещено: 0/)).toBeVisible()
+  await expect(page.getByText('Расписание не опубликовано', { exact: true })).toBeVisible()
   await expect(page.getByText(/тип недели: Верхняя/).first()).toBeVisible()
   await page.getByRole('heading', { name: 'Предварительный результат' }).scrollIntoViewIfNeeded()
   await page.screenshot({ path: '../output/playwright/workload-calculation.png' })
