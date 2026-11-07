@@ -43,6 +43,7 @@ routes.MapGet("/generated-drafts",(WorkloadCalculation store,CancellationToken c
 routes.MapPut("/generated-drafts/{id:guid}/lessons/{workloadId:int}/{number:int}",(Guid id,int workloadId,int number,GeneratedLessonChange input,WorkloadCalculation store,HttpContext http,CancellationToken ct)=>store.EditLesson(id,workloadId,number,input,http,ct));
 routes.MapDelete("/generated-drafts/{id:guid}",(Guid id,WorkloadCalculation store,CancellationToken ct)=>store.DeleteDraft(id,ct));
 routes.MapPost("/generated-drafts/{id:guid}/publication-preview",(Guid id,GeneratedPublisher store,HttpContext http,CancellationToken ct)=>store.Preview(id,http,ct));
+routes.MapPost("/generated-drafts/{id:guid}/publication-preview-selected",async (Guid id,GeneratedPublicationSelection input,GeneratedPublisher store,HttpContext http,CancellationToken ct)=>input.Lessons is null ? (IResult)Results.BadRequest(new { message = "Выберите занятия." }) : await store.Preview(id,http,ct,input.Lessons));
 routes.MapPost("/generated-drafts/{id:guid}/publication-plans/{planId:guid}/confirm",(Guid id,Guid planId,GeneratedPublisher store,HttpContext http,CancellationToken ct)=>store.Confirm(id,planId,http,ct));
 routes.MapPost("/lessons",(LessonInput input,PlanningStore store,HttpContext http,CancellationToken ct)=>store.Save(null,input,http,ct));
 routes.MapPut("/lessons/{id:int}",(int id,LessonInput input,PlanningStore store,HttpContext http,CancellationToken ct)=>store.Save(id,input,http,ct));

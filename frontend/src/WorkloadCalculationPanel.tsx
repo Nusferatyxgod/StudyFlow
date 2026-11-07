@@ -9,7 +9,8 @@ type Lesson = { workloadId: number; number: number; subjectId: number; kind: str
 type Result = { calculationId: string; placed: Lesson[]; unplaced: { workloadId: number; count: number; reason: string }[]; warnings: string[]; notice: string }
 type GeneratedDraft = { id: string; version: number; createdAt: string; lessons: Lesson[] }
 type Edit = { draftId: string; workloadId: number; number: number; version: number; date: string; startsAt: string; endsAt: string; teacherId: number; roomId: number }
-type PublicationPlan = { draftId: string; id: string; baseRevision: number; added: number; updated: number; lessons: { id: number; date: string; startsAt: string; endsAt: string; subject: string; teacher: string; room: string; participants: { group: string; subgroup: number }[] }[] }
+type PublicationPlan = { draftId: string; id: string; baseRevision: number; added: number; updated: number; selection: { workloadId: number; number: number }[] | null; lessons: { id: number; date: string; startsAt: string; endsAt: string; subject: string; teacher: string; room: string; participants: { group: string; subgroup: number }[] }[] }
+type SelectedLesson = { draftId: string; workloadId: number; number: number }
 export default function WorkloadCalculationPanel({ session, data }: { session: Session; data: Data }) {
   const [calendars, setCalendars] = useState<Calendar[]>([])
   const [workloads, setWorkloads] = useState<Workload[]>([])
@@ -24,6 +25,7 @@ export default function WorkloadCalculationPanel({ session, data }: { session: S
   const [deleting, setDeleting] = useState<string | null>(null)
   const [publication, setPublication] = useState<PublicationPlan | null>(null)
   const [editing, setEditing] = useState<Edit | null>(null)
+  const [selectedLessons, setSelectedLessons] = useState<SelectedLesson[]>([])
   const [refresh, setRefresh] = useState(0)
   const canEdit = ['dispatcher', 'admin'].includes(session.user.role)
   useEffect(() => {
@@ -51,9 +53,10 @@ export default function WorkloadCalculationPanel({ session, data }: { session: S
     try { await api(`/api/planning/generated-drafts/${deleting}`, { method: 'DELETE' }, session.token); setDeleting(null); setMessage('Черновик расчёта удалён.'); setLoading(true); setRefresh(x => x + 1) }
     catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
   }
-  async function previewPublication(draftId: string) {
+  async function previewPublication(draftId: string, selectedOnly = false) {
     setBusy(true); setError(''); setMessage(''); setPublication(null)
-    try { const plan = await api<Omit<PublicationPlan, 'draftId'>>(`/api/planning/generated-drafts/${draftId}/publication-preview`, { method: 'POST' }, session.token); setPublication({ ...plan, draftId }) }
+    const lessons = selectedLessons.filter(item => item.draftId === draftId).map(({ workloadId, number }) => ({ workloadId, number }))
+    try { const plan = await api<Omit<PublicationPlan, 'draftId'>>(`/api/planning/generated-drafts/${draftId}/publication-preview${selectedOnly ? '-selected' : ''}`, { method: 'POST', ...(selectedOnly ? { body: JSON.stringify({ lessons }) } : {}) }, session.token); setPublication({ ...plan, draftId }) }
     catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
   }
   async function publish() {
@@ -89,8 +92,10 @@ export default function WorkloadCalculationPanel({ session, data }: { session: S
     <h3>Черновики расчёта</h3>{!drafts.length && <p>Сохранённых черновиков пока нет.</p>}
     {drafts.map(draft => <details className="card" key={draft.id}><summary>Черновик от {new Date(draft.createdAt).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' })} · занятий: {draft.lessons.length}</summary>
       <p>Занятия занимают ресурсы в планировании. После создания версии публикации удаление черновика заблокировано.</p>
-      <ul>{draft.lessons.map(lesson => <li key={`${lesson.workloadId}-${lesson.number}`}>{lesson.date} {lesson.startsAt.slice(0, 5)}–{lesson.endsAt.slice(0, 5)} · {name('subjects', lesson.subjectId)} · {lesson.kind} · {lesson.participants.map(p => `${name('groups', p.groupId)}${p.subgroup ? `, подгруппа ${p.subgroup}` : ''}`).join('; ')} · {name('teachers', lesson.teacherId)} · {name('rooms', lesson.roomId)} {canEdit && <button disabled={busy} onClick={() => { setPublication(null); setEditing({ draftId: draft.id, workloadId: lesson.workloadId, number: lesson.number, version: draft.version, date: lesson.date, startsAt: lesson.startsAt.slice(0, 5), endsAt: lesson.endsAt.slice(0, 5), teacherId: lesson.teacherId, roomId: lesson.roomId }) }}>Изменить занятие нагрузки №{lesson.workloadId}, номер {lesson.number}</button>}</li>)}</ul>
-      {canEdit && <div className="actions"><button disabled={busy} onClick={() => void previewPublication(draft.id)}>Посмотреть публикацию черновика расчёта</button><button disabled={busy} onClick={() => setDeleting(draft.id)}>Удалить черновик расчёта</button></div>}
+      <ul>{draft.lessons.map(lesson => <li key={`${lesson.workloadId}-${lesson.number}`}>
+        {canEdit && <label className="check"><input type="checkbox" checked={selectedLessons.some(x => x.draftId === draft.id && x.workloadId === lesson.workloadId && x.number === lesson.number)} onChange={e => { const item = { draftId: draft.id, workloadId: lesson.workloadId, number: lesson.number }; setSelectedLessons(e.target.checked ? [...selectedLessons, item] : selectedLessons.filter(x => !(x.draftId === item.draftId && x.workloadId === item.workloadId && x.number === item.number))); setPublication(null) }} />Выбрать для публикации нагрузку №{lesson.workloadId}, занятие {lesson.number}</label>}
+        {lesson.date} {lesson.startsAt.slice(0, 5)}–{lesson.endsAt.slice(0, 5)} · {name('subjects', lesson.subjectId)} · {lesson.kind} · {lesson.participants.map(p => `${name('groups', p.groupId)}${p.subgroup ? `, подгруппа ${p.subgroup}` : ''}`).join('; ')} · {name('teachers', lesson.teacherId)} · {name('rooms', lesson.roomId)} {canEdit && <button disabled={busy} onClick={() => { setPublication(null); setEditing({ draftId: draft.id, workloadId: lesson.workloadId, number: lesson.number, version: draft.version, date: lesson.date, startsAt: lesson.startsAt.slice(0, 5), endsAt: lesson.endsAt.slice(0, 5), teacherId: lesson.teacherId, roomId: lesson.roomId }) }}>Изменить занятие нагрузки №{lesson.workloadId}, номер {lesson.number}</button>}</li>)}</ul>
+      {canEdit && <div className="actions"><button disabled={busy} onClick={() => void previewPublication(draft.id)}>Посмотреть публикацию черновика расчёта</button><button disabled={busy || !selectedLessons.some(x => x.draftId === draft.id)} onClick={() => void previewPublication(draft.id, true)}>Посмотреть публикацию выбранных пар</button><button disabled={busy} onClick={() => setDeleting(draft.id)}>Удалить черновик расчёта</button></div>}
     </details>)}
     {editing && <form className="card" onSubmit={saveLesson}><h3>Изменение занятия нагрузки №{editing.workloadId}, номер {editing.number}</h3><p>Состав участников и вид занятия сохраняются. Дата, длительность и преподаватель должны соответствовать исходным календарю и нагрузке.</p><fieldset disabled={busy}>
       <label htmlFor="generated-date">Дата рассчитанного занятия</label><input id="generated-date" type="date" required value={editing.date} onChange={e => setEditing({ ...editing, date: e.target.value })} />
@@ -100,7 +105,7 @@ export default function WorkloadCalculationPanel({ session, data }: { session: S
       <label htmlFor="generated-room">Аудитория рассчитанного занятия</label><select id="generated-room" required value={editing.roomId} onChange={e => setEditing({ ...editing, roomId: Number(e.target.value) })}>{data.rooms.map(room => <option key={room.id} value={room.id}>{room.name}</option>)}</select>
       <button type="submit">Сохранить рассчитанное занятие</button> <button type="button" onClick={() => setEditing(null)}>Отменить изменение рассчитанного занятия</button>
     </fieldset></form>}
-    {publication && <div className="card"><h3>Просмотр публикации рассчитанного черновика</h3><p>Будет добавлено: {publication.added}; обновлено: {publication.updated}. Остальные опубликованные занятия сохраняются. Исходная публичная версия: {publication.baseRevision}.</p>
+    {publication && <div className="card"><h3>Просмотр публикации рассчитанного черновика</h3><p>{publication.selection ? `Выбрано пар: ${publication.selection.length}.` : 'Публикуется весь черновик.'} Будет добавлено: {publication.added}; обновлено: {publication.updated}. Остальные опубликованные занятия сохраняются. Исходная публичная версия: {publication.baseRevision}.</p>
       <ul>{publication.lessons.map(lesson => <li key={lesson.id}>{lesson.date} {lesson.startsAt.slice(0, 5)}–{lesson.endsAt.slice(0, 5)} · {lesson.subject} · {lesson.participants.map(p => `${p.group}${p.subgroup ? `, подгруппа ${p.subgroup}` : ''}`).join('; ')} · {lesson.teacher} · {lesson.room}</li>)}</ul>
       <button disabled={busy} onClick={() => void publish()}>Подтвердить публикацию рассчитанного черновика</button> <button disabled={busy} onClick={() => setPublication(null)}>Отменить просмотр публикации</button>
     </div>}

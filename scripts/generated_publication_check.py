@@ -29,20 +29,21 @@ subject=entry('subjects','Публикация расчёта',code='CALC-PUBLIS
 group=entry('groups','Расчётная группа',studentCount=20)
 teacher=entry('teachers','Преподаватель расчёта',subjectIds=[subject])
 room=entry('rooms','Аудитория расчёта',capacity=30,roomType='Лекционная',equipmentIds=[])
-calendar=call('POST','/api/planning/calendars',{'version':0,'input':{'name':'Публикация','from':'2027-06-07','to':'2027-06-07','slots':[{'weekday':1,'startsAt':'09:00','endsAt':'10:30'}],'excludedDates':[]}},token)
-work=call('POST','/api/planning/workload',{'version':0,'input':{'kind':'Лекция','subjectId':subject,'participants':[{'groupId':group,'subgroup':0}],'teacherIds':[teacher],'from':'2027-06-07','to':'2027-06-07','lessonCount':1,'durationMinutes':90,'equipmentIds':[]}},token)
+calendar=call('POST','/api/planning/calendars',{'version':0,'input':{'name':'Публикация','from':'2027-06-07','to':'2027-06-08','slots':[{'weekday':1,'startsAt':'09:00','endsAt':'10:30'},{'weekday':2,'startsAt':'09:00','endsAt':'10:30'}],'excludedDates':[]}},token)
+work=call('POST','/api/planning/workload',{'version':0,'input':{'kind':'Лекция','subjectId':subject,'participants':[{'groupId':group,'subgroup':0}],'teacherIds':[teacher],'from':'2027-06-07','to':'2027-06-08','lessonCount':2,'durationMinutes':90,'equipmentIds':[]}},token)
 result=call('POST','/api/planning/workload-calculation/preview',{'calendarId':calendar['id'],'workloadIds':[work['id']]},token)
-assert len(result['placed'])==1 and not result['unplaced'],result
+assert len(result['placed'])==2 and not result['unplaced'],result
 draft=call('POST',f"/api/planning/workload-calculation/{result['calculationId']}/apply",token=token)
-preview=lambda: call('POST',f"/api/planning/generated-drafts/{draft['id']}/publication-preview",token=token)
-plan=preview()
+preview=lambda number: call('POST',f"/api/planning/generated-drafts/{draft['id']}/publication-preview-selected",{'lessons':[{'workloadId':work['id'],'number':number}]},token)
+call('POST',f"/api/planning/generated-drafts/{draft['id']}/publication-preview-selected",{'lessons':[{'workloadId':work['id'],'number':99}]},token,400)
+plan=preview(1)
 assert plan['added']==1 and plan['updated']==0
 batch=next(x for x in call('GET','/api/planning/imports',token=token) if x['name']=='Пакетный черновик 0')
 batch_rows=call('GET',f"/api/planning/imports/{batch['id']}/lessons",token=token)
 batch_plan=call('POST',f"/api/planning/imports/{batch['id']}/publication-preview",{'version':batch_rows['version'],'lessonIds':[batch_rows['lessons'][0]['id']]},token)
 call('POST',f"/api/planning/imports/{batch['id']}/publication-plans/{batch_plan['id']}/confirm",{'acknowledgeSourceWarnings':True},token)
 call('POST',f"/api/planning/generated-drafts/{draft['id']}/publication-plans/{plan['id']}/confirm",token=token,expected=409)
-plan=preview()
+plan=preview(1)
 block=call('POST','/api/planning/unavailability',{'version':0,'input':{'kind':'teachers','resourceId':teacher,'date':'2027-06-07','startsAt':'09:00','endsAt':'10:30','reason':'Заседание'}},token)
 call('POST',f"/api/planning/generated-drafts/{draft['id']}/publication-plans/{plan['id']}/confirm",token=token,expected=409)
 call('DELETE',f"/api/planning/unavailability/{block['id']}?version=1",token=token,expected=204)
@@ -52,6 +53,12 @@ assert call('GET','/api/public/schedule?group='+urllib.parse.quote('ИС-21'))==
 generated=call('GET','/api/public/schedule?group='+urllib.parse.quote('Расчётная группа'))
 assert len(generated)==1 and generated[0]['subject']=='Публикация расчёта' and generated[0]['kind']=='Лекция',generated
 assert call('POST',f"/api/planning/generated-drafts/{draft['id']}/publication-plans/{plan['id']}/confirm",token=token)['revision']==published['revision']
+second=preview(2)
+assert second['added']==1 and second['updated']==0 and len(second['lessons'])==1,second
+call('POST',f"/api/planning/generated-drafts/{draft['id']}/publication-plans/{second['id']}/confirm",token=token)
+both=call('GET','/api/public/schedule?group='+urllib.parse.quote('Расчётная группа'))
+assert len(both)==2 and generated[0] in both,both
+assert call('GET','/api/public/schedule?group='+urllib.parse.quote('ИС-21'))==before
 call('DELETE',f"/api/planning/generated-drafts/{draft['id']}",token=token,expected=409)
 call('POST','/api/planning/publish',token=token,expected=409)
-print('Generated publication preserves other groups, rejects stale plans and unavailable resources, and is idempotent')
+print('Selected generated publication preserves other lessons, rejects stale plans and unavailable resources, and is idempotent')
