@@ -105,13 +105,13 @@ sealed class GeneratedPublisher(NpgsqlDataSource source, CatalogClient catalog, 
             }
             else
             {
-                CalculatedLesson[] lessons, removed; int version;
-                await using (var cmd = new NpgsqlCommand("SELECT payload::text,version,removed_payload::text FROM generated_drafts WHERE id=$1 FOR UPDATE", connection, tx))
+                CalculatedLesson[] lessons, removed; int version; Guid calculationId;
+                await using (var cmd = new NpgsqlCommand("SELECT payload::text,version,removed_payload::text,calculation_id FROM generated_drafts WHERE id=$1 FOR UPDATE", connection, tx))
                 {
                     cmd.Parameters.AddWithValue(id);
                     await using var reader = await cmd.ExecuteReaderAsync(ct);
                     if (!await reader.ReadAsync(ct)) return Results.NotFound();
-                    lessons = JsonSerializer.Deserialize<CalculatedLesson[]>(reader.GetString(0), Json)!; version = reader.GetInt32(1); removed = JsonSerializer.Deserialize<CalculatedLesson[]>(reader.GetString(2), Json)!;
+                    lessons = JsonSerializer.Deserialize<CalculatedLesson[]>(reader.GetString(0), Json)!; version = reader.GetInt32(1); removed = JsonSerializer.Deserialize<CalculatedLesson[]>(reader.GetString(2), Json)!; calculationId = reader.GetGuid(3);
                 }
                 if (version != plan.DraftVersion) return Results.Conflict(new { message = "Черновик изменился. Подготовьте новый просмотр публикации." });
                 if (plan.Selection is not null) lessons = lessons.Where(l => plan.Selection.Any(x => x.WorkloadId == l.WorkloadId && x.Number == l.Number)).ToArray();
@@ -127,6 +127,26 @@ sealed class GeneratedPublisher(NpgsqlDataSource source, CatalogClient catalog, 
                     while (await reader.ReadAsync(ct)) workloadData.Add(reader.GetInt32(0), JsonSerializer.Deserialize<WorkloadInput>(reader.GetString(1), Json)!);
                 }
                 if (workloadData.Count != workloadIds.Length) return Results.Conflict(new { message = "Исходная нагрузка удалена. Публикация невозможна." });
+                CalendarInput? calendar = null;
+                if (lessons.Length > 0)
+                {
+                    await using var cmd = new NpgsqlCommand("SELECT c.payload::text FROM workload_calculations x JOIN planning_calendars c ON c.id=(x.payload->>'calendarId')::int WHERE x.id=$1", connection, tx);
+                    cmd.Parameters.AddWithValue(calculationId);
+                    if (await cmd.ExecuteScalarAsync(ct) is not string value) return Results.Conflict(new { message = "Исходный календарь удалён. Публикация невозможна." });
+                    calendar = JsonSerializer.Deserialize<CalendarInput>(value, Json)!;
+                }
+                foreach (var lesson in lessons)
+                {
+                    var workload = workloadData[lesson.WorkloadId];
+                    var weekday = lesson.Date.DayOfWeek == DayOfWeek.Sunday ? 7 : (int)lesson.Date.DayOfWeek;
+                    if (lesson.SubjectId != workload.SubjectId || lesson.Kind != workload.Kind || !workload.TeacherIds.Contains(lesson.TeacherId) ||
+                        lesson.Date < workload.From || lesson.Date > workload.To || (lesson.EndsAt - lesson.StartsAt).TotalMinutes != workload.DurationMinutes ||
+                        !lesson.Participants.Select(p => (p.GroupId, p.Subgroup)).ToHashSet().SetEquals(workload.Participants.Select(p => (p.GroupId, p.Subgroup))) ||
+                        !lesson.EquipmentIds.ToHashSet().SetEquals(workload.EquipmentIds) ||
+                        lesson.Date < calendar!.From || lesson.Date > calendar.To || calendar.ExcludedDates.Contains(lesson.Date) ||
+                        !calendar.Slots.Any(s => s.Weekday == weekday && s.StartsAt <= lesson.StartsAt && s.EndsAt >= lesson.EndsAt))
+                        return Results.Conflict(new { message = $"Занятие нагрузки №{lesson.WorkloadId} не соответствует текущим нагрузке или календарю. Исправьте черновик или выполните новый расчёт." });
+                }
                 var counts = await WorkloadCalculation.AssignedCounts(connection, tx, workloadIds, ct);
                 var weeks = await WorkloadCalculation.AssignedWeeks(connection, tx, workloadData.Where(x => x.Value.MaxPerWeek is not null).Select(x => x.Key).ToArray(), ct);
                 if (workloadData.Any(x => counts.GetValueOrDefault(x.Key) > x.Value.LessonCount || x.Value.MaxPerWeek is {} max && weeks.Any(w => w.Key.WorkloadId == x.Key && w.Value > max)))
