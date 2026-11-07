@@ -1,10 +1,14 @@
 using System.Text.Json;
 using Npgsql;
+using NpgsqlTypes;
 
 record WorkloadCalculationInput(int CalendarId, int[] WorkloadIds);
 record CalculatedLesson(int WorkloadId, int Number, int SubjectId, string Kind, WorkloadParticipant[] Participants,
     int TeacherId, int RoomId, DateOnly Date, TimeOnly StartsAt, TimeOnly EndsAt, int[] EquipmentIds);
 record UnplacedWorkload(int WorkloadId, int Count, string Reason);
+record WorkloadVersion(int Id, int Version);
+record WorkloadCalculationSnapshot(int CalendarId, int CalendarVersion, WorkloadVersion[] WorkloadVersions,
+    CalculatedLesson[] Placed, UnplacedWorkload[] Unplaced, string[] Warnings);
 
 sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog, OccupancyReader occupancy)
 {
@@ -101,8 +105,108 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
                 placed.Add(chosen);
             }
         }
+        var calculationId = Guid.NewGuid();
+        var snapshot = new WorkloadCalculationSnapshot(calendar.Id, calendar.Version, workloads.Select(w => new WorkloadVersion(w.Id, w.Version)).ToArray(), placed.ToArray(), unplaced.ToArray(), warnings.ToArray());
+        await using (var cmd = new NpgsqlCommand("INSERT INTO workload_calculations(id,payload) VALUES ($1,$2)", connection, tx))
+        {
+            cmd.Parameters.AddWithValue(calculationId); cmd.Parameters.AddWithValue(NpgsqlDbType.Jsonb, JsonSerializer.Serialize(snapshot, Json));
+            await cmd.ExecuteNonQueryAsync(ct);
+        }
         await tx.CommitAsync(ct);
-        return Results.Ok(new { calendarId = calendar.Id, calendarVersion = calendar.Version, workloadVersions = workloads.Select(w => new { w.Id, w.Version }), placed, unplaced, warnings,
-            notice = "Предварительный последовательный расчёт без оптимизации. Вместимость подгрупп проверяется по численности полных групп. Результат не сохраняется и не публикуется; применение ещё не реализовано." });
+        return Results.Ok(new { calculationId, calendarId = calendar.Id, calendarVersion = calendar.Version, workloadVersions = snapshot.WorkloadVersions, placed, unplaced, warnings,
+            notice = "Предварительный последовательный расчёт без оптимизации. Вместимость подгрупп проверяется по численности полных групп. Результат не публикуется; полный результат можно отдельно сохранить в черновик." });
+    }
+
+    public async Task<IResult> Apply(Guid id, HttpContext http, CancellationToken ct)
+    {
+        var data = await catalog.ReadAsync(http, ct);
+        await using var connection = await source.OpenConnectionAsync(ct);
+        await using var tx = await connection.BeginTransactionAsync(ct);
+        await PlanningStore.Lock(connection, tx, ct);
+        WorkloadCalculationSnapshot snapshot;
+        await using (var cmd = new NpgsqlCommand("SELECT payload::text,applied FROM workload_calculations WHERE id=$1 FOR UPDATE", connection, tx))
+        {
+            cmd.Parameters.AddWithValue(id);
+            await using var reader = await cmd.ExecuteReaderAsync(ct);
+            if (!await reader.ReadAsync(ct)) return Results.NotFound();
+            if (reader.GetBoolean(1)) return Results.Conflict(new { message = "Результат уже сохранён в черновик." });
+            snapshot = JsonSerializer.Deserialize<WorkloadCalculationSnapshot>(reader.GetString(0), Json)!;
+        }
+        if (snapshot.Unplaced.Length > 0 || snapshot.Placed.Length == 0)
+            return Results.Conflict(new { message = "Нельзя сохранить частичный или пустой результат. Исправьте условия и выполните расчёт снова." });
+        await using (var cmd = new NpgsqlCommand("SELECT version FROM planning_calendars WHERE id=$1", connection, tx))
+        {
+            cmd.Parameters.AddWithValue(snapshot.CalendarId);
+            if (await cmd.ExecuteScalarAsync(ct) is not int version || version != snapshot.CalendarVersion)
+                return Results.Conflict(new { message = "Календарь изменился. Выполните расчёт снова." });
+        }
+        await using (var cmd = new NpgsqlCommand("SELECT id,version FROM planning_workload WHERE id=ANY($1)", connection, tx))
+        {
+            cmd.Parameters.AddWithValue(snapshot.WorkloadVersions.Select(w => w.Id).ToArray());
+            await using var reader = await cmd.ExecuteReaderAsync(ct);
+            var versions = new Dictionary<int, int>();
+            while (await reader.ReadAsync(ct)) versions.Add(reader.GetInt32(0), reader.GetInt32(1));
+            if (snapshot.WorkloadVersions.Any(w => !versions.TryGetValue(w.Id, out var v) || v != w.Version))
+                return Results.Conflict(new { message = "Учебная нагрузка изменилась. Выполните расчёт снова." });
+        }
+        var dates = snapshot.Placed.Select(p => p.Date.ToString("yyyy-MM-dd")).Distinct().ToArray();
+        var occupied = (await occupancy.Read(connection, tx, data, dates, null, null, ct)).ToLookup(x => x.Date);
+        var blocks = await UnavailabilityStore.Read(connection, tx, ct);
+        var checkedLessons = new List<OccupiedLesson>();
+        var warnings = new HashSet<string>();
+        long comparisons = 0;
+        foreach (var lesson in snapshot.Placed)
+        {
+            var teacher = data["teachers"].FirstOrDefault(t => t.Id == lesson.TeacherId);
+            var room = data["rooms"].FirstOrDefault(r => r.Id == lesson.RoomId);
+            var groups = lesson.Participants.Select(p => data["groups"].FirstOrDefault(g => g.Id == p.GroupId)).ToArray();
+            if (!data["subjects"].Any(s => s.Id == lesson.SubjectId) || teacher is null || !teacher.SubjectIds.Contains(lesson.SubjectId) || room is null ||
+                groups.Any(g => g?.StudentCount is null) || room.Capacity is null || groups.DistinctBy(g => g!.Id).Sum(g => g!.StudentCount!.Value) > room.Capacity ||
+                lesson.EquipmentIds.Any(e => !data["equipment"].Any(x => x.Id == e)) || lesson.EquipmentIds.Length > 0 && (!room.EquipmentKnown || lesson.EquipmentIds.Any(e => !room.EquipmentIds.Contains(e))))
+                return Results.Conflict(new { message = $"Справочники изменились для нагрузки №{lesson.WorkloadId}. Выполните расчёт снова." });
+            var input = new StudyFlow.Shared.LessonInput(lesson.Participants[0].GroupId, lesson.TeacherId, lesson.SubjectId, lesson.RoomId, lesson.Date, lesson.StartsAt, lesson.EndsAt, lesson.EquipmentIds);
+            if (UnavailabilityStore.Conflict(input, blocks) is {} blocked) return Results.Conflict(new { message = $"Нагрузка №{lesson.WorkloadId}: {blocked}" });
+            var candidate = ToOccupancy("результат расчёта", checkedLessons.Count + 1, lesson);
+            var neighbours = occupied[candidate.Date].Concat(checkedLessons.Where(x => x.Date == candidate.Date)).ToArray();
+            comparisons += neighbours.Length + blocks.Count;
+            if (comparisons > 5000000) return Results.Conflict(new { message = "Слишком много проверок занятости. Сократите набор нагрузки и выполните расчёт снова." });
+            var result = ScheduleOccupancy.Validate(candidate, null, neighbours);
+            if (result.Error is {} error) return Results.Conflict(new { message = $"Нагрузка №{lesson.WorkloadId}: {error}" });
+            warnings.UnionWith(result.Warnings);
+            checkedLessons.Add(candidate);
+        }
+        var draftId = Guid.NewGuid();
+        await using (var cmd = new NpgsqlCommand("INSERT INTO generated_drafts(id,calculation_id,payload) VALUES ($1,$2,$3)", connection, tx))
+        {
+            cmd.Parameters.AddWithValue(draftId); cmd.Parameters.AddWithValue(id); cmd.Parameters.AddWithValue(NpgsqlDbType.Jsonb, JsonSerializer.Serialize(snapshot.Placed, Json));
+            await cmd.ExecuteNonQueryAsync(ct);
+        }
+        await using (var cmd = new NpgsqlCommand("UPDATE workload_calculations SET applied=true WHERE id=$1", connection, tx))
+        { cmd.Parameters.AddWithValue(id); await cmd.ExecuteNonQueryAsync(ct); }
+        await tx.CommitAsync(ct);
+        return Results.Ok(new { id = draftId, lessons = snapshot.Placed.Length, warnings = warnings.ToArray(), message = "Результат сохранён в отдельный черновик. Публикация не выполнялась." });
+    }
+    internal static OccupiedLesson ToOccupancy(string area, int id, CalculatedLesson lesson) =>
+        new(area, id, lesson.Date.ToString("yyyy-MM-dd"), lesson.StartsAt.ToString("HH:mm"), lesson.EndsAt.ToString("HH:mm"),
+            lesson.Participants.Select(p => new OccupiedGroup([$"groups:id:{p.GroupId}"], p.Subgroup)).ToArray(), [$"teachers:id:{lesson.TeacherId}"], [$"rooms:id:{lesson.RoomId}"]);
+
+    public async Task<IResult> Drafts(CancellationToken ct)
+    {
+        await using var cmd = source.CreateCommand("SELECT id,created_at,payload::text FROM generated_drafts ORDER BY created_at DESC");
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        var drafts = new List<object>();
+        while (await reader.ReadAsync(ct)) drafts.Add(new { id = reader.GetGuid(0), createdAt = reader.GetDateTime(1), lessons = JsonSerializer.Deserialize<CalculatedLesson[]>(reader.GetString(2), Json)! });
+        return Results.Ok(drafts);
+    }
+    public async Task<IResult> DeleteDraft(Guid id, CancellationToken ct)
+    {
+        await using var connection = await source.OpenConnectionAsync(ct);
+        await using var tx = await connection.BeginTransactionAsync(ct);
+        await PlanningStore.Lock(connection, tx, ct);
+        await using var cmd = new NpgsqlCommand("DELETE FROM generated_drafts WHERE id=$1", connection, tx);
+        cmd.Parameters.AddWithValue(id);
+        if (await cmd.ExecuteNonQueryAsync(ct) == 0) return Results.NotFound();
+        await tx.CommitAsync(ct);
+        return Results.NoContent();
     }
 }

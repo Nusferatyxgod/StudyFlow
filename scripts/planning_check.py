@@ -73,12 +73,44 @@ calculation={'calendarId':created_calendar['id'],'workloadIds':[calculation_work
 request('POST','/api/planning/workload-calculation/preview',calculation,student,403)
 preview=request('POST','/api/planning/workload-calculation/preview',calculation,dispatcher)
 assert [x['date'] for x in preview['placed']]==['2026-10-05','2026-10-12'] and not preview['unplaced'],preview
+full_result=preview['calculationId']
+occupied=request('POST','/api/planning/lessons',{'groupId':groups[1],'teacherId':teachers[0],'subjectId':subject,'roomId':rooms[1],'date':'2026-10-05','startsAt':'09:00','endsAt':'10:30','equipmentIds':[equipment]},dispatcher)
+request('POST',f'/api/planning/workload-calculation/{full_result}/apply',token=dispatcher,expected=409)
+preview=request('POST','/api/planning/workload-calculation/preview',calculation,dispatcher)
+assert len(preview['placed'])==1 and preview['placed'][0]['date']=='2026-10-12' and preview['unplaced'][0]['count']==1,preview
+request('DELETE',f"/api/planning/lessons/{occupied['id']}",token=dispatcher,expected=204)
 calc_block=request('POST','/api/planning/unavailability',{'version':0,'input':{'kind':'teachers','resourceId':teachers[0],'date':'2026-10-05','startsAt':'09:00','endsAt':'10:30','reason':'Заседание'}},dispatcher)
 preview=request('POST','/api/planning/workload-calculation/preview',calculation,dispatcher)
 assert len(preview['placed'])==1 and preview['placed'][0]['date']=='2026-10-12' and preview['unplaced'][0]['count']==1,preview
+request('POST',f"/api/planning/workload-calculation/{preview['calculationId']}/apply",token=dispatcher,expected=409)
 assert request('GET','/api/planning/lessons',token=dispatcher)==[]
 request('DELETE',f"/api/planning/unavailability/{calc_block['id']}?version=1",token=dispatcher,expected=204)
-request('DELETE',f"/api/planning/workload/{calculation_work['id']}?version=1",token=dispatcher,expected=204)
+updated_calc_work=request('PUT',f"/api/planning/workload/{calculation_work['id']}",{'version':1,'input':{**calculation_work['input'],'kind':'Лабораторная'}},dispatcher)
+request('POST',f'/api/planning/workload-calculation/{full_result}/apply',token=dispatcher,expected=409)
+preview=request('POST','/api/planning/workload-calculation/preview',calculation,dispatcher)
+with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+    applied=list(pool.map(lambda _: request('POST',f"/api/planning/workload-calculation/{preview['calculationId']}/apply",token=dispatcher,expected=None),range(2)))
+assert sorted(x[0] for x in applied)==[200,409],applied
+draft=next(x[1] for x in applied if x[0]==200)
+assert draft['lessons']==2
+request('POST',f"/api/planning/workload-calculation/{preview['calculationId']}/apply",token=dispatcher,expected=409)
+generated=next(x for x in request('GET','/api/planning/generated-drafts',token=dispatcher) if x['id']==draft['id'])
+assert generated['lessons'][0]['kind']=='Лабораторная' and generated['lessons'][0]['participants']==[{'groupId':groups[0],'subgroup':1}]
+request('POST','/api/planning/lessons',{'groupId':groups[1],'teacherId':teachers[0],'subjectId':subject,'roomId':rooms[1],'date':'2026-10-05','startsAt':'09:00','endsAt':'10:30','equipmentIds':[equipment]},dispatcher,409)
+assert request('GET','/api/planning/lessons',token=dispatcher)==[]
+request('DELETE',f"/api/planning/generated-drafts/{draft['id']}",token=dispatcher,expected=204)
+request('DELETE',f"/api/planning/workload/{calculation_work['id']}?version={updated_calc_work['version']}",token=dispatcher,expected=204)
+stream_room=entry('rooms','Аудитория потока',capacity=60,roomType='Лекционная',equipmentIds=[equipment])
+stream_work=request('POST','/api/planning/workload',{'version':0,'input':{**work,'from':'2026-10-05','to':'2026-10-05','lessonCount':1}},dispatcher)
+stream_preview=request('POST','/api/planning/workload-calculation/preview',{'calendarId':created_calendar['id'],'workloadIds':[stream_work['id']]},dispatcher)
+assert len(stream_preview['placed'])==1 and stream_preview['placed'][0]['roomId']==stream_room,stream_preview
+stream_draft=request('POST',f"/api/planning/workload-calculation/{stream_preview['calculationId']}/apply",token=dispatcher)
+stream=next(x for x in request('GET','/api/planning/generated-drafts',token=dispatcher) if x['id']==stream_draft['id'])
+assert stream['lessons'][0]['participants']==work['participants']
+request('DELETE',f"/api/planning/generated-drafts/{stream_draft['id']}",token=dispatcher,expected=204)
+request('DELETE',f"/api/planning/workload/{stream_work['id']}?version=1",token=dispatcher,expected=204)
+request('DELETE',f'/api/catalog/rooms/{stream_room}',token=dispatcher,expected=204)
+created.remove(('rooms',stream_room))
 a={'groupId':groups[0],'teacherId':teachers[0],'subjectId':subject,'roomId':rooms[0],'date':'2026-10-05','startsAt':'09:00','endsAt':'10:30','equipmentIds':[equipment]}
 def save(data, expected=200):return request('POST','/api/planning/lessons',data,dispatcher,expected)
 for changes in [{'endsAt':'08:00'},{'date':'1999-10-05'},{'startsAt':'09:00:01'},{'equipmentIds':[-1]}]:save({**a,**changes},400)

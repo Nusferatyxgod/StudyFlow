@@ -37,19 +37,32 @@ sealed class WorkloadStore(NpgsqlDataSource source, CatalogClient catalog)
             input.EquipmentIds.Any(e => !data["equipment"].Any(x => x.Id == e)))
             return Results.Conflict(new { message = "Запись справочника не найдена или преподаватель не закреплён за дисциплиной. Обновите справочники." });
         input = input with { Kind = input.Kind.Trim(), TeacherIds = input.TeacherIds.Order().ToArray(), EquipmentIds = input.EquipmentIds.Order().ToArray() };
-        await using var cmd = source.CreateCommand(id is null
+        await using var connection = await source.OpenConnectionAsync(ct);
+        await using var tx = await connection.BeginTransactionAsync(ct);
+        await PlanningStore.Lock(connection, tx, ct);
+        await using var cmd = new NpgsqlCommand(id is null
             ? "INSERT INTO planning_workload(payload) VALUES ($1) RETURNING id,version"
-            : "UPDATE planning_workload SET payload=$1,version=version+1 WHERE id=$2 AND version=$3 RETURNING id,version");
+            : "UPDATE planning_workload SET payload=$1,version=version+1 WHERE id=$2 AND version=$3 RETURNING id,version", connection, tx);
         cmd.Parameters.AddWithValue(NpgsqlDbType.Jsonb, JsonSerializer.Serialize(input, Json));
         if (id is not null) { cmd.Parameters.AddWithValue(id.Value); cmd.Parameters.AddWithValue(change.Version); }
-        await using var reader = await cmd.ExecuteReaderAsync(ct);
-        if (!await reader.ReadAsync(ct)) return Results.Conflict(new { message = "Нагрузка изменена или удалена другим пользователем. Обновите список." });
-        return Results.Ok(new WorkloadItem(reader.GetInt32(0), reader.GetInt32(1), input));
+        int savedId, version;
+        await using (var reader = await cmd.ExecuteReaderAsync(ct))
+        {
+            if (!await reader.ReadAsync(ct)) return Results.Conflict(new { message = "Нагрузка изменена или удалена другим пользователем. Обновите список." });
+            savedId = reader.GetInt32(0); version = reader.GetInt32(1);
+        }
+        await tx.CommitAsync(ct);
+        return Results.Ok(new WorkloadItem(savedId, version, input));
     }
     public async Task<IResult> Delete(int id, int version, CancellationToken ct)
     {
-        await using var cmd = source.CreateCommand("DELETE FROM planning_workload WHERE id=$1 AND version=$2");
+        await using var connection = await source.OpenConnectionAsync(ct);
+        await using var tx = await connection.BeginTransactionAsync(ct);
+        await PlanningStore.Lock(connection, tx, ct);
+        await using var cmd = new NpgsqlCommand("DELETE FROM planning_workload WHERE id=$1 AND version=$2", connection, tx);
         cmd.Parameters.AddWithValue(id); cmd.Parameters.AddWithValue(version);
-        return await cmd.ExecuteNonQueryAsync(ct) == 1 ? Results.NoContent() : Results.Conflict(new { message = "Нагрузка изменена или удалена другим пользователем. Обновите список." });
+        if (await cmd.ExecuteNonQueryAsync(ct) != 1) return Results.Conflict(new { message = "Нагрузка изменена или удалена другим пользователем. Обновите список." });
+        await tx.CommitAsync(ct);
+        return Results.NoContent();
     }
 }

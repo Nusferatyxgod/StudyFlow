@@ -37,6 +37,9 @@ routes.MapPost("/calendars",(CalendarChange input,CalendarStore store,Cancellati
 routes.MapPut("/calendars/{id:int}",(int id,CalendarChange input,CalendarStore store,CancellationToken ct)=>store.Save(id,input,ct));
 routes.MapDelete("/calendars/{id:int}",(int id,int version,CalendarStore store,CancellationToken ct)=>store.Delete(id,version,ct));
 routes.MapPost("/workload-calculation/preview",(WorkloadCalculationInput input,WorkloadCalculation store,HttpContext http,CancellationToken ct)=>store.Preview(input,http,ct));
+routes.MapPost("/workload-calculation/{id:guid}/apply",(Guid id,WorkloadCalculation store,HttpContext http,CancellationToken ct)=>store.Apply(id,http,ct));
+routes.MapGet("/generated-drafts",(WorkloadCalculation store,CancellationToken ct)=>store.Drafts(ct));
+routes.MapDelete("/generated-drafts/{id:guid}",(Guid id,WorkloadCalculation store,CancellationToken ct)=>store.DeleteDraft(id,ct));
 routes.MapPost("/lessons",(LessonInput input,PlanningStore store,HttpContext http,CancellationToken ct)=>store.Save(null,input,http,ct));
 routes.MapPut("/lessons/{id:int}",(int id,LessonInput input,PlanningStore store,HttpContext http,CancellationToken ct)=>store.Save(id,input,http,ct));
 routes.MapDelete("/lessons/{id:int}",(int id,PlanningStore store,CancellationToken ct)=>store.Delete(id,ct));

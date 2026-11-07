@@ -69,6 +69,22 @@ sealed class OccupancyReader(PublishedClient published)
         }
         var manual=await PlanningStore.Read(connection,tx,ct);
         foreach(var l in manual.Where(l=>l.Id!=manualId && selectedDates.Contains(l.Input.Date.ToString("yyyy-MM-dd")))) occupied.Add(model.Manual(l));
+        await using(var cmd=new NpgsqlCommand("SELECT id,payload::text FROM generated_drafts WHERE EXISTS (SELECT 1 FROM jsonb_array_elements(payload) lesson WHERE lesson->>'date'=ANY($1::text[]))",connection,tx))
+        {
+            cmd.Parameters.AddWithValue(dates);
+            await using var reader=await cmd.ExecuteReaderAsync(ct);
+            while(await reader.ReadAsync(ct))
+            {
+                var lessons=JsonSerializer.Deserialize<CalculatedLesson[]>(reader.GetString(1),DgtuImport.Json)!;
+                var area="черновик расчёта «"+reader.GetGuid(0)+"»";
+                var index=0;
+                foreach(var lesson in lessons)
+                {
+                    index++;
+                    if(selectedDates.Contains(lesson.Date.ToString("yyyy-MM-dd"))) occupied.Add(WorkloadCalculation.ToOccupancy(area,index,lesson));
+                }
+            }
+        }
         var snapshot=await published.Read(ct);
         void AddSnapshot(ScheduleSnapshot s,string area)
         {
