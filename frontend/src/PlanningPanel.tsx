@@ -5,6 +5,7 @@ import type { Data, Session } from './CatalogPanel'
 import ImportPanel from './ImportPanel'
 import WorkloadPanel from './WorkloadPanel'
 import UnavailabilityPanel from './UnavailabilityPanel'
+import CalendarPanel from './CalendarPanel'
 type Input = { groupId: number; teacherId: number; subjectId: number; roomId: number; date: string; startsAt: string; endsAt: string; equipmentIds: number[] }
 type Lesson = { id: number; input: Input }
 type Publication = { revision: number; delivered: boolean; createdAt: string }
@@ -69,6 +70,7 @@ export default function PlanningPanel({ session, data, loadingCatalog, onCatalog
     <h2 id="planning-title">Планирование расписания</h2>
     {Object.values(data).some(entries => entries.some(e => e.characteristics?.status === 'test')) && <p role="note" className="source-notice">Часть вместимости и оснащения заполнена предположительно. Перед публикацией уточните реальные условия.</p>}
     <WorkloadPanel session={session} data={data} loadingCatalog={loadingCatalog} />
+    <CalendarPanel session={session} />
     <UnavailabilityPanel session={session} data={data} loadingCatalog={loadingCatalog} />
     <ImportPanel session={session} data={data} onCatalogApplied={onCatalogApplied} />
     <details className="card"><summary>Создание занятий вручную</summary>

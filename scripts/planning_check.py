@@ -38,6 +38,14 @@ request('GET', '/api/planning/lessons', expected=401)
 for method, path, body in [('POST','/lessons',{}), ('PUT','/lessons/1',{}), ('DELETE','/lessons/1',None), ('POST','/publish',None), ('POST','/publications/1/retry',None)]:
     request(method, '/api/planning'+path, body, student, 403)
 assert request('GET','/api/planning/lessons',token=student) == []
+calendar={'name':'Учебный период','from':'2026-09-01','to':'2026-12-31','slots':[{'weekday':1,'startsAt':'09:00','endsAt':'10:30'}],'excludedDates':['2026-11-02']}
+request('POST','/api/planning/calendars',{'version':0,'input':calendar},student,403)
+request('POST','/api/planning/calendars',{'version':0,'input':{**calendar,'excludedDates':['2027-01-01']}},dispatcher,400)
+request('POST','/api/planning/calendars',{'version':0,'input':{**calendar,'slots':calendar['slots']+calendar['slots']}},dispatcher,400)
+created_calendar=request('POST','/api/planning/calendars',{'version':0,'input':calendar},dispatcher)
+edited_calendar=request('PUT',f"/api/planning/calendars/{created_calendar['id']}",{'version':1,'input':{**calendar,'name':'Обновлённый период'}},dispatcher)
+assert edited_calendar['version']==2
+request('DELETE',f"/api/planning/calendars/{created_calendar['id']}?version=1",token=dispatcher,expected=409)
 created=[]
 def entry(kind, name, **fields):
     value=request('POST','/api/catalog/'+kind,{'name':name,**fields},dispatcher,201)
@@ -133,6 +141,8 @@ request('POST',f'/api/planning/publications/{failed}/retry',token=dispatcher)
 assert len(request('GET','/api/public/schedule?group='+urllib.parse.quote('Планирование-0')))==2
 request('POST',f'/api/planning/publications/{revision}/retry',token=dispatcher,expected=409)
 compose('restart','planning','published');wait('/api/planning/lessons',dispatcher);wait('/api/public/version')
+assert next(x for x in request('GET','/api/planning/calendars',token=dispatcher) if x['id']==created_calendar['id'])['version']==2
+request('DELETE',f"/api/planning/calendars/{created_calendar['id']}?version=2",token=dispatcher,expected=204)
 assert next(x for x in request('GET','/api/planning/workload',token=dispatcher) if x['id']==created_work['id'])['version']==2
 request('DELETE',f"/api/planning/workload/{created_work['id']}?version=2",token=dispatcher,expected=204)
 assert len(request('GET','/api/planning/lessons',token=dispatcher))==2

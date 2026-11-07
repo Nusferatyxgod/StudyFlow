@@ -1,0 +1,69 @@
+import { useEffect, useState } from 'react'
+import type { FormEvent } from 'react'
+import { api, errorMessage } from './api'
+import type { Session } from './CatalogPanel'
+
+type Slot = { weekday: number; startsAt: string; endsAt: string }
+type Input = { name: string; from: string; to: string; slots: Slot[]; excludedDates: string[] }
+type Item = { id: number; version: number; input: Input }
+const weekdays = ['Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота', 'Воскресенье']
+const blank = (): Input => ({ name: '', from: '', to: '', slots: [], excludedDates: [] })
+export default function CalendarPanel({ session }: { session: Session }) {
+  const [items, setItems] = useState<Item[]>([])
+  const [input, setInput] = useState<Input>(blank)
+  const [slot, setSlot] = useState<Slot>({ weekday: 1, startsAt: '', endsAt: '' })
+  const [excluded, setExcluded] = useState('')
+  const [editing, setEditing] = useState<Item | null>(null)
+  const [deleting, setDeleting] = useState<Item | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [message, setMessage] = useState('')
+  const [refresh, setRefresh] = useState(0)
+  const canEdit = ['dispatcher', 'admin'].includes(session.user.role)
+  useEffect(() => {
+    const controller = new AbortController()
+    api<Item[]>('/api/planning/calendars', { signal: controller.signal }, session.token).then(rows => { setItems(rows); setLoading(false) })
+      .catch(e => { if (!controller.signal.aborted) { setError(errorMessage(e)); setLoading(false) } })
+    return () => controller.abort()
+  }, [session.token, refresh])
+  function reload() { setLoading(true); setRefresh(x => x + 1) }
+  function reset() { setInput(blank()); setEditing(null); setDeleting(null); setSlot({ weekday: 1, startsAt: '', endsAt: '' }); setExcluded('') }
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); setError(''); setMessage(''); setBusy(true)
+    try { await api(`/api/planning/calendars${editing ? `/${editing.id}` : ''}`, { method: editing ? 'PUT' : 'POST', body: JSON.stringify({ version: editing?.version ?? 0, input }) }, session.token); reset(); setMessage('Календарь сохранён. Расписание не изменено.'); reload() }
+    catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
+  }
+  async function remove() {
+    if (!deleting) return
+    setError(''); setMessage(''); setBusy(true)
+    try { await api(`/api/planning/calendars/${deleting.id}?version=${deleting.version}`, { method: 'DELETE' }, session.token); reset(); setMessage('Календарь удалён.'); reload() }
+    catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
+  }
+  return <details className="card"><summary>Учебный календарь</summary>
+    <p>Задайте собственные учебные дни, интервалы и исключённые даты. Дни и звонки не заполняются автоматически. Календарь сохраняется для будущего пакетного расчёта и пока не влияет на ручной редактор.</p>
+    {error && <p role="alert" className="error">{error}</p>}<p role="status">{loading ? 'Загружаем календари…' : message}</p>
+    <button disabled={busy || loading} onClick={reload}>Обновить календари</button>
+    {!loading && <><p>Календарей: {items.length}</p><ul className="catalog-list">{items.map(item => <li className="card" key={item.id}><h3>{item.input.name}</h3>
+      <p>{item.input.from} – {item.input.to} · интервалов: {item.input.slots.length} · исключённых дат: {item.input.excludedDates.length}</p>
+      <details><summary>Интервалы и исключения</summary>{item.input.slots.map((s, i) => <p key={i}>{weekdays[s.weekday - 1]}: {s.startsAt.slice(0, 5)}–{s.endsAt.slice(0, 5)}</p>)}<p>Исключённые даты: {item.input.excludedDates.join(', ') || 'нет'}</p></details>
+      {canEdit && <div className="actions"><button disabled={busy} onClick={() => { setEditing(item); setDeleting(null); setInput(item.input); setError(''); setMessage('') }}>Изменить календарь №{item.id}</button><button disabled={busy} onClick={() => setDeleting(item)}>Удалить календарь №{item.id}</button></div>}
+    </li>)}</ul></>}
+    {deleting && <div className="card"><p>Удалить календарь №{deleting.id}?</p><button disabled={busy} onClick={() => void remove()}>Подтвердить удаление календаря</button> <button disabled={busy} onClick={() => setDeleting(null)}>Отмена</button></div>}
+    {canEdit && <form className="card" onSubmit={save}><h3>{editing ? `Изменение календаря №${editing.id}` : 'Новый календарь'}</h3><fieldset disabled={busy || loading}>
+      <label htmlFor="calendar-name">Название календаря</label><input id="calendar-name" required maxLength={150} value={input.name} onChange={e => setInput({ ...input, name: e.target.value })} />
+      <label htmlFor="calendar-from">Начало учебного периода</label><input id="calendar-from" type="date" min="2000-01-01" max="2100-12-31" required value={input.from} onChange={e => setInput({ ...input, from: e.target.value })} />
+      <label htmlFor="calendar-to">Конец учебного периода</label><input id="calendar-to" type="date" min="2000-01-01" max="2100-12-31" required value={input.to} onChange={e => setInput({ ...input, to: e.target.value })} />
+      <fieldset><legend>Еженедельные интервалы</legend><label htmlFor="calendar-weekday">День недели</label><select id="calendar-weekday" value={slot.weekday} onChange={e => setSlot({ ...slot, weekday: Number(e.target.value) })}>{weekdays.map((name, i) => <option value={i + 1} key={name}>{name}</option>)}</select>
+        <label htmlFor="calendar-start">Начало интервала</label><input id="calendar-start" type="time" value={slot.startsAt} onChange={e => setSlot({ ...slot, startsAt: e.target.value })} />
+        <label htmlFor="calendar-end">Конец интервала</label><input id="calendar-end" type="time" value={slot.endsAt} onChange={e => setSlot({ ...slot, endsAt: e.target.value })} />
+        <button type="button" disabled={!slot.startsAt || !slot.endsAt || slot.startsAt >= slot.endsAt} onClick={() => { setInput({ ...input, slots: [...input.slots, slot] }); setSlot({ ...slot, startsAt: '', endsAt: '' }) }}>Добавить интервал</button>
+        <ul>{input.slots.map((s, i) => <li key={i}>{weekdays[s.weekday - 1]} {s.startsAt.slice(0, 5)}–{s.endsAt.slice(0, 5)} <button type="button" onClick={() => setInput({ ...input, slots: input.slots.filter((_, index) => index !== i) })}>Убрать интервал {i + 1}</button></li>)}</ul>
+      </fieldset>
+      <fieldset><legend>Исключённые даты</legend><label htmlFor="calendar-excluded">Дата без занятий</label><input id="calendar-excluded" type="date" value={excluded} onChange={e => setExcluded(e.target.value)} /><button type="button" disabled={!excluded || input.excludedDates.includes(excluded)} onClick={() => { setInput({ ...input, excludedDates: [...input.excludedDates, excluded] }); setExcluded('') }}>Добавить исключённую дату</button>
+        <ul>{input.excludedDates.map(date => <li key={date}>{date} <button type="button" onClick={() => setInput({ ...input, excludedDates: input.excludedDates.filter(d => d !== date) })}>Убрать дату {date}</button></li>)}</ul>
+      </fieldset>
+      <button type="submit" disabled={!input.slots.length}>Сохранить календарь</button>{editing && <button type="button" onClick={reset}>Отменить изменение календаря</button>}
+    </fieldset></form>}
+  </details>
+}
