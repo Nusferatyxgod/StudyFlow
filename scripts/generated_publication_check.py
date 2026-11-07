@@ -29,8 +29,8 @@ subject=entry('subjects','Публикация расчёта',code='CALC-PUBLIS
 group=entry('groups','Расчётная группа',studentCount=20)
 teacher=entry('teachers','Преподаватель расчёта',subjectIds=[subject])
 room=entry('rooms','Аудитория расчёта',capacity=30,roomType='Лекционная',equipmentIds=[])
-calendar=call('POST','/api/planning/calendars',{'version':0,'input':{'name':'Публикация','from':'2027-06-07','to':'2027-06-08','slots':[{'weekday':1,'startsAt':'09:00','endsAt':'10:30'},{'weekday':2,'startsAt':'09:00','endsAt':'10:30'}],'excludedDates':[]}},token)
-work=call('POST','/api/planning/workload',{'version':0,'input':{'kind':'Лекция','subjectId':subject,'participants':[{'groupId':group,'subgroup':0}],'teacherIds':[teacher],'from':'2027-06-07','to':'2027-06-08','lessonCount':2,'durationMinutes':90,'equipmentIds':[]}},token)
+calendar=call('POST','/api/planning/calendars',{'version':0,'input':{'name':'Публикация','from':'2027-06-07','to':'2027-06-08','slots':[{'weekday':1,'startsAt':'09:00','endsAt':'10:30'},{'weekday':2,'startsAt':'09:00','endsAt':'10:30'}],'excludedDates':[],'weeks':[{'start':'2027-06-07','label':'Верхняя'}]}},token)
+work=call('POST','/api/planning/workload',{'version':0,'input':{'kind':'Лекция','subjectId':subject,'participants':[{'groupId':group,'subgroup':0}],'teacherIds':[teacher],'from':'2027-06-07','to':'2027-06-08','lessonCount':2,'durationMinutes':90,'equipmentIds':[],'weekLabels':['Верхняя']}},token)
 result=call('POST','/api/planning/workload-calculation/preview',{'calendarId':calendar['id'],'workloadIds':[work['id']]},token)
 assert len(result['placed'])==2 and not result['unplaced'],result
 draft=call('POST',f"/api/planning/workload-calculation/{result['calculationId']}/apply",token=token)
@@ -54,7 +54,7 @@ before=call('GET','/api/public/schedule?group='+urllib.parse.quote('ИС-21'))
 published=call('POST',f"/api/planning/generated-drafts/{draft['id']}/publication-plans/{plan['id']}/confirm",token=token)
 assert call('GET','/api/public/schedule?group='+urllib.parse.quote('ИС-21'))==before
 generated=call('GET','/api/public/schedule?group='+urllib.parse.quote('Расчётная группа'))
-assert len(generated)==1 and generated[0]['subject']=='Публикация расчёта' and generated[0]['kind']=='Лекция',generated
+assert len(generated)==1 and generated[0]['subject']=='Публикация расчёта' and generated[0]['kind']=='Лекция' and generated[0]['weekType']=='Верхняя',generated
 assert call('POST',f"/api/planning/generated-drafts/{draft['id']}/publication-plans/{plan['id']}/confirm",token=token)['revision']==published['revision']
 second=preview(2)
 assert second['added']==1 and second['updated']==0 and len(second['lessons'])==1,second

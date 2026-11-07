@@ -4,7 +4,7 @@ using NpgsqlTypes;
 
 record WorkloadCalculationInput(int CalendarId, int[] WorkloadIds);
 record CalculatedLesson(int WorkloadId, int Number, int SubjectId, string Kind, WorkloadParticipant[] Participants,
-    int TeacherId, int RoomId, DateOnly Date, TimeOnly StartsAt, TimeOnly EndsAt, int[] EquipmentIds);
+    int TeacherId, int RoomId, DateOnly Date, TimeOnly StartsAt, TimeOnly EndsAt, int[] EquipmentIds, string? WeekLabel = null);
 record UnplacedWorkload(int WorkloadId, int Count, string Reason);
 record WorkloadVersion(int Id, int Version);
 record WorkloadCalculationSnapshot(int CalendarId, int CalendarVersion, WorkloadVersion[] WorkloadVersions,
@@ -149,7 +149,7 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
                             var result = ScheduleOccupancy.Validate(candidate, null, neighbours);
                             if (result.Error is not null) { firstConflict ??= result.Error; continue; }
                             warnings.UnionWith(result.Warnings);
-                            chosen = new(workload.Id, number, input.SubjectId, input.Kind, input.Participants, teacher.Id, room.Id, slot.Date, slot.Start, end, input.EquipmentIds);
+                            chosen = new(workload.Id, number, input.SubjectId, input.Kind, input.Participants, teacher.Id, room.Id, slot.Date, slot.Start, end, input.EquipmentIds, CalendarStore.WeekLabel(calendar.Input, slot.Date));
                             placedOccupancy.Add(candidate); break;
                         }
                         if (chosen is not null) break;
@@ -389,7 +389,7 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
             if (WeekStart(original.Date) == week) count--;
             if (count >= maximum) return Results.Conflict(new { message = "Для этой нагрузки уже достигнут максимум занятий в неделю." });
         }
-        var updated = original with { Date = change.Date, StartsAt = change.StartsAt, EndsAt = change.EndsAt, TeacherId = change.TeacherId, RoomId = change.RoomId };
+        var updated = original with { Date = change.Date, StartsAt = change.StartsAt, EndsAt = change.EndsAt, TeacherId = change.TeacherId, RoomId = change.RoomId, WeekLabel = CalendarStore.WeekLabel(calendar, change.Date) };
         if (GeneratedPublisher.Validate(updated, data) is {} invalid) return Results.Conflict(new { message = invalid });
         var input = new StudyFlow.Shared.LessonInput(updated.Participants[0].GroupId, updated.TeacherId, updated.SubjectId, updated.RoomId, updated.Date, updated.StartsAt, updated.EndsAt, updated.EquipmentIds);
         if (UnavailabilityStore.Conflict(input, await UnavailabilityStore.Read(connection, tx, ct, updated.Date), updated.Participants) is {} blocked) return Results.Conflict(new { message = blocked });

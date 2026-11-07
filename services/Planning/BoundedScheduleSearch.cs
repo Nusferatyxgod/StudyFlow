@@ -37,7 +37,7 @@ static class BoundedScheduleSearch
                 var end = slot.Start.AddMinutes(input.DurationMinutes);
                 var manual = new LessonInput(input.Participants[0].GroupId, teacher.Id, input.SubjectId, room.Id, slot.Date, slot.Start, end, input.EquipmentIds);
                 if (UnavailabilityStore.Conflict(manual, blocks, input.Participants) is not null) continue;
-                var lesson = new CalculatedLesson(workload.Id, 0, input.SubjectId, input.Kind, input.Participants, teacher.Id, room.Id, slot.Date, slot.Start, end, input.EquipmentIds);
+                var lesson = new CalculatedLesson(workload.Id, 0, input.SubjectId, input.Kind, input.Participants, teacher.Id, room.Id, slot.Date, slot.Start, end, input.EquipmentIds, CalendarStore.WeekLabel(calendar, slot.Date));
                 var candidate = WorkloadCalculation.ToOccupancy("предварительный расчёт", 0, lesson);
                 var neighbours = occupied[candidate.Date].ToArray();
                 externalComparisons += neighbours.Length;

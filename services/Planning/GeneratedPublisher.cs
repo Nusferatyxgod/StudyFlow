@@ -36,7 +36,7 @@ sealed class GeneratedPublisher(NpgsqlDataSource source, CatalogClient catalog, 
             string Name(string kind, int id) => data[kind].Single(x => x.Id == id).Name;
             rows.Add(new(old?.Id ?? checked(++max), participants[0].Group, lesson.Date.ToString("dd.MM.yyyy"), lesson.StartsAt.ToString("HH:mm"), lesson.EndsAt.ToString("HH:mm"),
                 Name("subjects", lesson.SubjectId), Name("teachers", lesson.TeacherId), Name("rooms", lesson.RoomId), lesson.Date.ToString("yyyy-MM-dd"),
-                participants, lesson.Kind, OriginKey: key, TeacherId: lesson.TeacherId, RoomId: lesson.RoomId, GroupId: participants[0].GroupId));
+                participants, lesson.Kind, WeekType: lesson.WeekLabel, OriginKey: key, TeacherId: lesson.TeacherId, RoomId: lesson.RoomId, GroupId: participants[0].GroupId));
         }
         var all = current.Lessons.Where(l => l.OriginKey is null || !keys.Contains(l.OriginKey)).Concat(rows).OrderBy(l => l.Id).ToArray();
         var groups = (current.Groups ?? []).Concat(all.SelectMany(l => l.Participants?.Select(p => p.Group) ?? [l.Group])).Distinct().Order().ToArray();
@@ -144,6 +144,7 @@ sealed class GeneratedPublisher(NpgsqlDataSource source, CatalogClient catalog, 
                         !lesson.Participants.Select(p => (p.GroupId, p.Subgroup)).ToHashSet().SetEquals(workload.Participants.Select(p => (p.GroupId, p.Subgroup))) ||
                         !lesson.EquipmentIds.ToHashSet().SetEquals(workload.EquipmentIds) ||
                         lesson.Date < calendar!.From || lesson.Date > calendar.To || calendar.ExcludedDates.Contains(lesson.Date) || !CalendarStore.AllowsWeek(calendar, workload, lesson.Date) ||
+                        lesson.WeekLabel is not null && !string.Equals(lesson.WeekLabel, CalendarStore.WeekLabel(calendar, lesson.Date), StringComparison.Ordinal) ||
                         !calendar.Slots.Any(s => s.Weekday == weekday && s.StartsAt <= lesson.StartsAt && s.EndsAt >= lesson.EndsAt))
                         return Results.Conflict(new { message = $"Занятие нагрузки №{lesson.WorkloadId} не соответствует текущим нагрузке или календарю. Исправьте черновик или выполните новый расчёт." });
                 }

@@ -19,6 +19,12 @@ export default function WorkloadPanel({ session, data, loadingCatalog, draftRevi
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
   const [refresh, setRefresh] = useState(0)
+  const [search, setSearch] = useState('')
+  const [page, setPage] = useState(1)
+  const [groupSearch, setGroupSearch] = useState('')
+  const [groupPage, setGroupPage] = useState(1)
+  const [teacherSearch, setTeacherSearch] = useState('')
+  const [teacherPage, setTeacherPage] = useState(1)
   const canEdit = ['dispatcher', 'admin'].includes(session.user.role)
   useEffect(() => {
     const controller = new AbortController()
@@ -27,7 +33,7 @@ export default function WorkloadPanel({ session, data, loadingCatalog, draftRevi
       .catch(e => { if (!controller.signal.aborted) { setError(errorMessage(e)); setLoading(false) } })
     return () => controller.abort()
   }, [session.token, refresh, draftRevision])
-  function reset() { setEditing(null); setDeleting(null); setInput(blank()); setWeekLabels('') }
+  function reset() { setEditing(null); setDeleting(null); setInput(blank()); setWeekLabels(''); setGroupSearch(''); setGroupPage(1); setTeacherSearch(''); setTeacherPage(1) }
   function reload() { setLoading(true); setRefresh(x => x + 1) }
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setError(''); setMessage(''); setBusy(true)
@@ -44,6 +50,12 @@ export default function WorkloadPanel({ session, data, loadingCatalog, draftRevi
   }
   const name = (kind: keyof Data, id: number) => data[kind].find(x => x.id === id)?.name ?? `Удалённая запись №${id}`
   const teachers = data.teachers.filter(t => t.subjectIds.includes(input.subjectId))
+  const matchingTeachers = teachers.filter(t => t.name.toLocaleLowerCase('ru-RU').includes(teacherSearch.toLocaleLowerCase('ru-RU')))
+  const teacherPages = Math.max(1, Math.ceil(matchingTeachers.length / 25)), visibleTeacherPage = Math.min(teacherPage, teacherPages)
+  const filtered = items.filter(item => `${item.id} ${item.input.kind} ${name('subjects', item.input.subjectId)} ${item.input.participants.map(p => name('groups', p.groupId)).join(' ')} ${item.input.teacherIds.map(id => name('teachers', id)).join(' ')}`.toLocaleLowerCase('ru-RU').includes(search.toLocaleLowerCase('ru-RU')))
+  const pages = Math.max(1, Math.ceil(filtered.length / 25)), visiblePage = Math.min(page, pages)
+  const matchingGroups = data.groups.filter(group => group.name.toLocaleLowerCase('ru-RU').includes(groupSearch.toLocaleLowerCase('ru-RU')))
+  const groupPages = Math.max(1, Math.ceil(matchingGroups.length / 25)), visibleGroupPage = Math.min(groupPage, groupPages)
   function toggle(field: 'teacherIds' | 'equipmentIds', id: number) {
     setInput(x => ({ ...x, [field]: x[field].includes(id) ? x[field].filter(value => value !== id) : [...x[field], id] }))
   }
@@ -51,7 +63,7 @@ export default function WorkloadPanel({ session, data, loadingCatalog, draftRevi
     <p>Здесь задаются потребности в занятиях. Сохранение нагрузки не создаёт и не публикует расписание; автоматический расчёт по ней ещё разрабатывается. Длительность указывается в астрономических минутах.</p>
     {error && <p role="alert" className="error">{error}</p>}<p role="status">{loading ? 'Загружаем нагрузку…' : message}</p>
     <button disabled={busy || loading} onClick={reload}>Обновить нагрузку</button>
-    {!loading && <><p>Записей нагрузки: {items.length}</p><ul className="catalog-list">{items.map(item => <li className="card" key={item.id}>
+    {!loading && <><p>Записей нагрузки: {items.length}</p><label htmlFor="workload-search">Поиск нагрузки</label><input id="workload-search" value={search} onChange={e => { setSearch(e.target.value); setPage(1) }} /><p>Найдено: {filtered.length}; страница {visiblePage} из {pages}.</p><ul className="catalog-list">{filtered.slice((visiblePage - 1) * 25, visiblePage * 25).map(item => <li className="card" key={item.id}>
       <h3>{name('subjects', item.input.subjectId)} · {item.input.kind}</h3>
       <p>{item.input.from} – {item.input.to} · {item.input.lessonCount} занятий по {item.input.durationMinutes} мин.</p>
       <p>Сохранено в рассчитанных черновиках: {item.assignedCount} из {item.input.lessonCount}; осталось: {Math.max(0, item.input.lessonCount - item.assignedCount)}.</p>
@@ -62,10 +74,10 @@ export default function WorkloadPanel({ session, data, loadingCatalog, draftRevi
       <p>Допустимые преподаватели: {item.input.teacherIds.map(id => name('teachers', id)).join(', ') || 'не указаны'}</p>
       <p>Необходимое оборудование: {item.input.equipmentIds.map(id => name('equipment', id)).join(', ') || 'не задано'}</p>
       {canEdit && <div className="actions"><button disabled={busy} onClick={() => { setEditing(item); setDeleting(null); setInput(item.input); setWeekLabels((item.input.weekLabels ?? []).join(', ')); setError(''); setMessage('') }}>Изменить нагрузку №{item.id}</button><button disabled={busy} onClick={() => setDeleting(item)}>Удалить нагрузку №{item.id}</button></div>}
-    </li>)}</ul>{!items.length && <p>Записей пока нет.</p>}</>}
+    </li>)}</ul>{!items.length && <p>Записей пока нет.</p>}{!!items.length && !filtered.length && <p>По запросу нагрузка не найдена.</p>}{pages > 1 && <div className="actions"><button disabled={busy || visiblePage <= 1} onClick={() => setPage(visiblePage - 1)}>Предыдущая страница нагрузки</button><button disabled={busy || visiblePage >= pages} onClick={() => setPage(visiblePage + 1)}>Следующая страница нагрузки</button></div>}</>}
     {deleting && <div className="card"><p>Удалить нагрузку №{deleting.id}?</p><button disabled={busy} onClick={() => void remove()}>Подтвердить удаление нагрузки</button> <button disabled={busy} onClick={() => setDeleting(null)}>Отмена</button></div>}
     {canEdit && <form className="card" onSubmit={save}><h3>{editing ? `Изменение нагрузки №${editing.id}` : 'Новая нагрузка'}</h3><fieldset disabled={busy || loading || loadingCatalog}>
-      <label htmlFor="workload-subject">Дисциплина нагрузки</label><select id="workload-subject" required value={input.subjectId || ''} onChange={e => setInput({ ...input, subjectId: Number(e.target.value), teacherIds: [] })}><option value="">Выберите дисциплину</option>{data.subjects.map(x => <option value={x.id} key={x.id}>{x.name}</option>)}</select>
+      <label htmlFor="workload-subject">Дисциплина нагрузки</label><select id="workload-subject" required value={input.subjectId || ''} onChange={e => { setTeacherSearch(''); setTeacherPage(1); setInput({ ...input, subjectId: Number(e.target.value), teacherIds: [] }) }}><option value="">Выберите дисциплину</option>{data.subjects.map(x => <option value={x.id} key={x.id}>{x.name}</option>)}</select>
       <label htmlFor="workload-kind">Вид занятия</label><input id="workload-kind" required maxLength={100} value={input.kind} onChange={e => setInput({ ...input, kind: e.target.value })} placeholder="Например, лекция" />
       <label htmlFor="workload-from">Начало периода</label><input id="workload-from" type="date" min="2000-01-01" max="2100-12-31" required value={input.from} onChange={e => setInput({ ...input, from: e.target.value })} />
       <label htmlFor="workload-to">Конец периода</label><input id="workload-to" type="date" min="2000-01-01" max="2100-12-31" required value={input.to} onChange={e => setInput({ ...input, to: e.target.value })} />
@@ -73,8 +85,18 @@ export default function WorkloadPanel({ session, data, loadingCatalog, draftRevi
       <label htmlFor="workload-duration">Длительность занятия, минут</label><input id="workload-duration" type="number" min={1} max={720} required value={input.durationMinutes || ''} onChange={e => setInput({ ...input, durationMinutes: Number(e.target.value) })} />
       <label htmlFor="workload-weekly">Максимум занятий в неделю (пусто — без ограничения)</label><input id="workload-weekly" type="number" min={1} max={50} value={input.maxPerWeek ?? ''} onChange={e => setInput({ ...input, maxPerWeek: e.target.value === '' ? null : Number(e.target.value) })} /><p>Неделя считается с понедельника по воскресенье. Верхняя и нижняя недели не определяются автоматически.</p>
       <label htmlFor="workload-week-labels">Разрешённые типы недель через запятую (пусто — все)</label><input id="workload-week-labels" value={weekLabels} onChange={e => setWeekLabels(e.target.value)} /><p>Названия должны совпадать с явной разметкой календаря. Неразмеченные недели при заданных типах не используются.</p>
-      <fieldset><legend>Группы и подгруппы</legend><p>Отметьте участников общей пары; 0 означает всю группу.</p>{data.groups.map(g => { const selected = input.participants.find(p => p.groupId === g.id); return <div key={g.id}><label className="check"><input type="checkbox" checked={!!selected} onChange={() => setInput({ ...input, participants: selected ? input.participants.filter(p => p.groupId !== g.id) : [...input.participants, { groupId: g.id, subgroup: 0 }] })} />{g.name}</label>{selected && <label>Подгруппа {g.name}<input type="number" min={0} max={100} value={selected.subgroup} onChange={e => setInput({ ...input, participants: input.participants.map(p => p.groupId === g.id ? { ...p, subgroup: Number(e.target.value) } : p) })} /></label>}</div> })}</fieldset>
-      <fieldset><legend>Допустимые преподаватели</legend><p>Не выбирайте преподавателей, если назначение пока неизвестно.</p>{teachers.map(t => <label className="check" key={t.id}><input type="checkbox" checked={input.teacherIds.includes(t.id)} onChange={() => toggle('teacherIds', t.id)} />{t.name}</label>)}{!teachers.length && <p>Закреплённые преподаватели не найдены.</p>}</fieldset>
+      <fieldset><legend>Группы и подгруппы</legend><p>Отметьте участников общей пары; 0 означает всю группу. Выбранные группы сохраняются при поиске и переходе между страницами.</p>
+        {!!input.participants.length && <div><p>Выбрано групп: {input.participants.length}</p>{input.participants.filter(p => data.groups.some(g => g.id === p.groupId)).map(p => <div key={p.groupId}><label>Подгруппа {name('groups', p.groupId)}<input type="number" min={0} max={100} value={p.subgroup} onChange={e => setInput({ ...input, participants: input.participants.map(item => item.groupId === p.groupId ? { ...item, subgroup: Number(e.target.value) } : item) })} /></label><button type="button" onClick={() => setInput({ ...input, participants: input.participants.filter(item => item.groupId !== p.groupId) })}>Убрать группу {name('groups', p.groupId)}</button></div>)}</div>}
+        <label htmlFor="workload-group-search">Поиск группы для нагрузки</label><input id="workload-group-search" value={groupSearch} onChange={e => { setGroupSearch(e.target.value); setGroupPage(1) }} /><p>Найдено групп: {matchingGroups.length}; страница {visibleGroupPage} из {groupPages}.</p>
+        {matchingGroups.slice((visibleGroupPage - 1) * 25, visibleGroupPage * 25).map(g => { const selected = input.participants.some(p => p.groupId === g.id); return <label className="check" key={g.id}><input type="checkbox" checked={selected} onChange={() => setInput({ ...input, participants: selected ? input.participants.filter(p => p.groupId !== g.id) : [...input.participants, { groupId: g.id, subgroup: 0 }] })} />{g.name}</label> })}
+        {groupPages > 1 && <div className="actions"><button type="button" disabled={visibleGroupPage <= 1} onClick={() => setGroupPage(visibleGroupPage - 1)}>Предыдущие группы нагрузки</button><button type="button" disabled={visibleGroupPage >= groupPages} onClick={() => setGroupPage(visibleGroupPage + 1)}>Следующие группы нагрузки</button></div>}
+      </fieldset>
+      <fieldset><legend>Допустимые преподаватели</legend><p>Не выбирайте преподавателей, если назначение пока неизвестно. Выбор сохраняется при поиске и переходе между страницами.</p>
+        {!!input.teacherIds.length && <p>Выбраны: {input.teacherIds.map(id => name('teachers', id)).join(', ')}</p>}
+        <label htmlFor="workload-teacher-search">Поиск преподавателя для нагрузки</label><input id="workload-teacher-search" value={teacherSearch} onChange={e => { setTeacherSearch(e.target.value); setTeacherPage(1) }} /><p>Найдено преподавателей: {matchingTeachers.length}; страница {visibleTeacherPage} из {teacherPages}.</p>
+        {matchingTeachers.slice((visibleTeacherPage - 1) * 25, visibleTeacherPage * 25).map(t => <label className="check" key={t.id}><input type="checkbox" checked={input.teacherIds.includes(t.id)} onChange={() => toggle('teacherIds', t.id)} />{t.name}</label>)}{!teachers.length && <p>Закреплённые преподаватели не найдены.</p>}
+        {teacherPages > 1 && <div className="actions"><button type="button" disabled={visibleTeacherPage <= 1} onClick={() => setTeacherPage(visibleTeacherPage - 1)}>Предыдущие преподаватели нагрузки</button><button type="button" disabled={visibleTeacherPage >= teacherPages} onClick={() => setTeacherPage(visibleTeacherPage + 1)}>Следующие преподаватели нагрузки</button></div>}
+      </fieldset>
       <fieldset><legend>Требуемое оборудование</legend>{data.equipment.map(x => <label className="check" key={x.id}><input type="checkbox" checked={input.equipmentIds.includes(x.id)} onChange={() => toggle('equipmentIds', x.id)} />{x.name}</label>)}</fieldset>
       {input.participants.filter(p => !data.groups.some(g => g.id === p.groupId)).map(p => <p key={p.groupId} role="alert">Группа №{p.groupId} удалена. <button type="button" onClick={() => setInput({ ...input, participants: input.participants.filter(x => x.groupId !== p.groupId) })}>Убрать группу №{p.groupId}</button></p>)}
       {input.teacherIds.filter(id => !teachers.some(t => t.id === id)).map(id => <p key={id} role="alert">Преподаватель {name('teachers', id)} удалён или не закреплён за дисциплиной. <button type="button" onClick={() => toggle('teacherIds', id)}>Убрать преподавателя №{id}</button></p>)}

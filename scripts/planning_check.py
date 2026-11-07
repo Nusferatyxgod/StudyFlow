@@ -122,14 +122,15 @@ marked_calendar=request('POST','/api/planning/calendars',{'version':0,'input':ma
 marked_work_input={**flexible_input,'from':'2026-09-07','to':'2026-09-21','weekLabels':['верхняя']}
 marked_work=request('POST','/api/planning/workload',{'version':0,'input':marked_work_input},dispatcher)
 marked_plan=request('POST','/api/planning/workload-calculation/preview',{'calendarId':marked_calendar['id'],'workloadIds':[marked_work['id']]},dispatcher)
-assert len(marked_plan['placed'])==1 and marked_plan['placed'][0]['date']=='2026-09-07',marked_plan
+assert len(marked_plan['placed'])==1 and marked_plan['placed'][0]['date']=='2026-09-07' and marked_plan['placed'][0]['weekLabel']=='Верхняя',marked_plan
 unmarked_work=request('POST','/api/planning/workload',{'version':0,'input':{**marked_work_input,'weekLabels':['Неизвестная']}},dispatcher)
 unmarked_plan=request('POST','/api/planning/workload-calculation/preview',{'calendarId':marked_calendar['id'],'workloadIds':[unmarked_work['id']]},dispatcher)
 assert not unmarked_plan['placed'] and unmarked_plan['unplaced'][0]['count']==1,unmarked_plan
 marked_draft=request('POST',f"/api/planning/workload-calculation/{marked_plan['calculationId']}/apply",token=dispatcher)
+marked_preview=request('POST',f"/api/planning/generated-drafts/{marked_draft['id']}/publication-preview",token=dispatcher)
+assert marked_preview['lessons'][0]['weekType']=='Верхняя',marked_preview
 request('PUT',f"/api/planning/calendars/{marked_calendar['id']}",{'version':1,'input':{**marked_input,'weeks':[{'start':'2026-09-07','label':'Нижняя'}]}},dispatcher)
-marked_publication=request('POST',f"/api/planning/generated-drafts/{marked_draft['id']}/publication-preview",token=dispatcher)
-request('POST',f"/api/planning/generated-drafts/{marked_draft['id']}/publication-plans/{marked_publication['id']}/confirm",token=dispatcher,expected=409)
+request('POST',f"/api/planning/generated-drafts/{marked_draft['id']}/publication-plans/{marked_preview['id']}/confirm",token=dispatcher,expected=409)
 request('DELETE',f"/api/planning/generated-drafts/{marked_draft['id']}",token=dispatcher,expected=204)
 for row in (marked_work,unmarked_work): request('DELETE',f"/api/planning/workload/{row['id']}?version=1",token=dispatcher,expected=204)
 request('DELETE',f"/api/planning/calendars/{marked_calendar['id']}?version=2",token=dispatcher,expected=204)

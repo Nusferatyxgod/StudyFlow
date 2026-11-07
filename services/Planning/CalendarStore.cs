@@ -53,10 +53,10 @@ sealed class CalendarStore(NpgsqlDataSource source)
     internal static bool AllowsWeek(CalendarInput calendar, WorkloadInput workload, DateOnly date)
     {
         if (workload.WeekLabels is not { Length: > 0 }) return true;
-        var start = WorkloadCalculation.WeekStart(date);
-        var label = calendar.Weeks?.FirstOrDefault(w => w.Start == start)?.Label;
+        var label = WeekLabel(calendar, date);
         return label is not null && workload.WeekLabels.Contains(label, StringComparer.OrdinalIgnoreCase);
     }
+    internal static string? WeekLabel(CalendarInput calendar, DateOnly date) => calendar.Weeks?.FirstOrDefault(w => w.Start == WorkloadCalculation.WeekStart(date))?.Label;
     public async Task<IResult> Delete(int id, int version, CancellationToken ct)
     {
         await using var connection = await source.OpenConnectionAsync(ct);
