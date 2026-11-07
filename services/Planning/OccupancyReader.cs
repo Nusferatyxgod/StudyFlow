@@ -81,7 +81,7 @@ sealed class OccupancyReader(PublishedClient published)
                 foreach(var lesson in lessons)
                 {
                     index++;
-                    if(selectedDates.Contains(lesson.Date.ToString("yyyy-MM-dd"))) occupied.Add(WorkloadCalculation.ToOccupancy(area,index,lesson));
+                    if(selectedDates.Contains(lesson.Date.ToString("yyyy-MM-dd"))) occupied.Add(WorkloadCalculation.ToOccupancy(area,index,lesson,WorkloadCalculation.Origin(reader.GetGuid(0),lesson)));
                 }
             }
         }

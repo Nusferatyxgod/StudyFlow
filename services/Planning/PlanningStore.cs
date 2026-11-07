@@ -130,8 +130,8 @@ sealed class PlanningStore(NpgsqlDataSource source,IHttpClientFactory clients,IC
         {
             await Lock(connection,tx,ct);
             await using (var latest = new NpgsqlCommand("SELECT payload::text FROM publications ORDER BY revision DESC LIMIT 1", connection, tx))
-                if (await latest.ExecuteScalarAsync(ct) is string saved && JsonSerializer.Deserialize<ScheduleSnapshot>(saved, Json)?.Lessons.Any(l => l.OriginKey?.StartsWith("import:", StringComparison.Ordinal) == true) == true)
-                    return Results.Conflict(new { message = "Опубликовано импортированное расписание. Полная замена общим ручным черновиком заблокирована, чтобы не удалить остальные занятия. Публикуйте изменения из импортированного черновика." });
+                if (await latest.ExecuteScalarAsync(ct) is string saved && JsonSerializer.Deserialize<ScheduleSnapshot>(saved, Json)?.Lessons.Any(l => l.OriginKey?.StartsWith("import:", StringComparison.Ordinal) == true || l.OriginKey?.StartsWith("generated:", StringComparison.Ordinal) == true) == true)
+                    return Results.Conflict(new { message = "Опубликованы занятия отдельных черновиков. Полная замена общим ручным черновиком заблокирована, чтобы не удалить остальные занятия." });
             var lessons=await Read(connection,tx,ct);
             var data=await catalog.ReadAsync(http,ct);
             var blocks=await UnavailabilityStore.Read(connection,tx,ct);

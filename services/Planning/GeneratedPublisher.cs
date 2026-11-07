@@ -1,0 +1,132 @@
+using System.Text.Json;
+using Npgsql;
+using NpgsqlTypes;
+using StudyFlow.Shared;
+
+record GeneratedPublicationPlan(Guid Id, Guid DraftId, long BaseRevision, ScheduleSnapshot Snapshot, int Added, int Updated);
+sealed class GeneratedPublisher(NpgsqlDataSource source, CatalogClient catalog, PublishedClient published, OccupancyReader occupancy, PlanningStore planning)
+{
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private static string? Validate(CalculatedLesson lesson, Dictionary<string, CatalogItem[]> data)
+    {
+        var teacher = data["teachers"].FirstOrDefault(t => t.Id == lesson.TeacherId);
+        var room = data["rooms"].FirstOrDefault(r => r.Id == lesson.RoomId);
+        var groups = lesson.Participants.Select(p => data["groups"].FirstOrDefault(g => g.Id == p.GroupId)).ToArray();
+        if (!data["subjects"].Any(s => s.Id == lesson.SubjectId) || teacher is null || !teacher.SubjectIds.Contains(lesson.SubjectId) || room is null ||
+            groups.Any(g => g?.StudentCount is null) || room.Capacity is null || groups.DistinctBy(g => g!.Id).Sum(g => g!.StudentCount!.Value) > room.Capacity ||
+            lesson.EquipmentIds.Any(e => !data["equipment"].Any(x => x.Id == e)) || lesson.EquipmentIds.Length > 0 && (!room.EquipmentKnown || lesson.EquipmentIds.Any(e => !room.EquipmentIds.Contains(e))))
+            return $"Справочники изменились для нагрузки №{lesson.WorkloadId}; исправьте данные и выполните новый расчёт.";
+        return null;
+    }
+    private static GeneratedPublicationPlan Build(Guid draftId, CalculatedLesson[] lessons, ScheduleSnapshot current, Dictionary<string, CatalogItem[]> data)
+    {
+        var keys = lessons.Select(l => WorkloadCalculation.Origin(draftId, l)).ToHashSet(StringComparer.Ordinal);
+        var own = current.Lessons.Where(l => l.OriginKey is not null && keys.Contains(l.OriginKey)).ToDictionary(l => l.OriginKey!);
+        var max = current.Lessons.Select(l => l.Id).DefaultIfEmpty().Max();
+        var added = 0; var updated = 0;
+        var rows = new List<PublicLesson>();
+        foreach (var lesson in lessons)
+        {
+            var key = WorkloadCalculation.Origin(draftId, lesson);
+            own.TryGetValue(key, out var old);
+            if (old is null) added++; else updated++;
+            var participants = lesson.Participants.Select(p => new PublicParticipant(data["groups"].Single(g => g.Id == p.GroupId).Name, p.Subgroup, p.GroupId)).ToArray();
+            string Name(string kind, int id) => data[kind].Single(x => x.Id == id).Name;
+            rows.Add(new(old?.Id ?? checked(++max), participants[0].Group, lesson.Date.ToString("dd.MM.yyyy"), lesson.StartsAt.ToString("HH:mm"), lesson.EndsAt.ToString("HH:mm"),
+                Name("subjects", lesson.SubjectId), Name("teachers", lesson.TeacherId), Name("rooms", lesson.RoomId), lesson.Date.ToString("yyyy-MM-dd"),
+                participants, lesson.Kind, OriginKey: key, TeacherId: lesson.TeacherId, RoomId: lesson.RoomId, GroupId: participants[0].GroupId));
+        }
+        var all = current.Lessons.Where(l => l.OriginKey is null || !keys.Contains(l.OriginKey)).Concat(rows).OrderBy(l => l.Id).ToArray();
+        var groups = (current.Groups ?? []).Concat(all.SelectMany(l => l.Participants?.Select(p => p.Group) ?? [l.Group])).Distinct().Order().ToArray();
+        return new(Guid.NewGuid(), draftId, current.Revision, new(0, "Europe/Moscow", all, current.Revision, groups, current.Notice), added, updated);
+    }
+    public async Task<IResult> Preview(Guid id, HttpContext http, CancellationToken ct)
+    {
+        var data = await catalog.ReadAsync(http, ct);
+        await using var connection = await source.OpenConnectionAsync(ct);
+        await using var tx = await connection.BeginTransactionAsync(ct);
+        await PlanningStore.Lock(connection, tx, ct);
+        CalculatedLesson[] lessons;
+        await using (var cmd = new NpgsqlCommand("SELECT payload::text FROM generated_drafts WHERE id=$1", connection, tx))
+        {
+            cmd.Parameters.AddWithValue(id);
+            if (await cmd.ExecuteScalarAsync(ct) is not string value) return Results.NotFound();
+            lessons = JsonSerializer.Deserialize<CalculatedLesson[]>(value, Json)!;
+        }
+        foreach (var lesson in lessons) if (Validate(lesson, data) is {} error) return Results.Conflict(new { message = error });
+        var plan = Build(id, lessons, await published.Read(ct), data);
+        if (plan.Snapshot.Lessons.Length > 100000 || (plan.Snapshot.Groups?.Length ?? 0) > 5000) return Results.BadRequest(new { message = "Превышен предел публичного снимка." });
+        await using var save = new NpgsqlCommand("INSERT INTO generated_publication_plans(id,draft_id,payload) VALUES ($1,$2,$3)", connection, tx);
+        save.Parameters.AddWithValue(plan.Id); save.Parameters.AddWithValue(id); save.Parameters.AddWithValue(NpgsqlDbType.Jsonb, JsonSerializer.Serialize(plan, Json));
+        await save.ExecuteNonQueryAsync(ct);
+        await tx.CommitAsync(ct);
+        return Results.Ok(new { plan.Id, plan.BaseRevision, plan.Added, plan.Updated, lessons = plan.Snapshot.Lessons.Where(l => l.OriginKey?.StartsWith($"generated:{id}:", StringComparison.Ordinal) == true) });
+    }
+    public async Task<IResult> Confirm(Guid id, Guid planId, HttpContext http, CancellationToken ct)
+    {
+        var data = await catalog.ReadAsync(http, ct);
+        ScheduleSnapshot snapshot;
+        await using (var connection = await source.OpenConnectionAsync(ct))
+        await using (var tx = await connection.BeginTransactionAsync(ct))
+        {
+            await PlanningStore.Lock(connection, tx, ct);
+            GeneratedPublicationPlan plan; long? existing;
+            await using (var cmd = new NpgsqlCommand("SELECT payload::text,publication_revision FROM generated_publication_plans WHERE id=$1 AND draft_id=$2 FOR UPDATE", connection, tx))
+            {
+                cmd.Parameters.AddWithValue(planId); cmd.Parameters.AddWithValue(id);
+                await using var reader = await cmd.ExecuteReaderAsync(ct);
+                if (!await reader.ReadAsync(ct)) return Results.NotFound();
+                plan = JsonSerializer.Deserialize<GeneratedPublicationPlan>(reader.GetString(0), Json)!;
+                existing = reader.IsDBNull(1) ? null : reader.GetInt64(1);
+            }
+            if (existing is long revision)
+            {
+                await using var cmd = new NpgsqlCommand("SELECT payload::text FROM publications WHERE revision=$1", connection, tx);
+                cmd.Parameters.AddWithValue(revision);
+                snapshot = JsonSerializer.Deserialize<ScheduleSnapshot>((string)(await cmd.ExecuteScalarAsync(ct))!, Json)!;
+            }
+            else
+            {
+                CalculatedLesson[] lessons;
+                await using (var cmd = new NpgsqlCommand("SELECT payload::text FROM generated_drafts WHERE id=$1 FOR UPDATE", connection, tx))
+                {
+                    cmd.Parameters.AddWithValue(id);
+                    if (await cmd.ExecuteScalarAsync(ct) is not string value) return Results.NotFound();
+                    lessons = JsonSerializer.Deserialize<CalculatedLesson[]>(value, Json)!;
+                }
+                foreach (var lesson in lessons) if (Validate(lesson, data) is {} error) return Results.Conflict(new { message = error });
+                var current = await published.Read(ct);
+                if (current.Revision != plan.BaseRevision) return Results.Conflict(new { message = "Публичное расписание изменилось. Подготовьте новый просмотр." });
+                var fresh = Build(id, lessons, current, data);
+                if (JsonSerializer.Serialize(fresh.Snapshot, Json) != JsonSerializer.Serialize(plan.Snapshot, Json))
+                    return Results.Conflict(new { message = "Справочники изменились. Подготовьте новый просмотр публикации." });
+                var dates = lessons.Select(l => l.Date.ToString("yyyy-MM-dd")).Distinct().ToArray();
+                var occupied = (await occupancy.Read(connection, tx, data, dates, null, null, ct)).ToLookup(l => l.Date);
+                var blocks = await UnavailabilityStore.Read(connection, tx, ct);
+                long checks = 0;
+                foreach (var lesson in lessons)
+                {
+                    var input = new LessonInput(lesson.Participants[0].GroupId, lesson.TeacherId, lesson.SubjectId, lesson.RoomId, lesson.Date, lesson.StartsAt, lesson.EndsAt, lesson.EquipmentIds);
+                    if (UnavailabilityStore.Conflict(input, blocks) is {} blocked) return Results.Conflict(new { message = blocked });
+                    var origin = WorkloadCalculation.Origin(id, lesson);
+                    var candidate = WorkloadCalculation.ToOccupancy("публикуемый черновик", lesson.Number, lesson, origin);
+                    var neighbours = occupied[candidate.Date].Where(l => l.OriginKey != origin).ToArray();
+                    checks += neighbours.Length + blocks.Count;
+                    if (checks > 5000000) return Results.Conflict(new { message = "Слишком много проверок занятости; публикация не выполнена." });
+                    var result = ScheduleOccupancy.Validate(candidate, null, neighbours);
+                    if (result.Error is {} conflict) return Results.Conflict(new { message = $"Нагрузка №{lesson.WorkloadId}: {conflict}" });
+                    if (result.Warnings.Length > 0) return Results.Conflict(new { message = "Есть неоднозначные ресурсы; полная проверка занятости невозможна. Уточните справочники." });
+                }
+                await using var create = new NpgsqlCommand("INSERT INTO publications(payload) VALUES ('{}'::jsonb) RETURNING revision", connection, tx);
+                var next = (long)(await create.ExecuteScalarAsync(ct))!;
+                snapshot = plan.Snapshot with { Revision = next };
+                await using (var save = new NpgsqlCommand("UPDATE publications SET payload=$1 WHERE revision=$2", connection, tx))
+                { save.Parameters.AddWithValue(NpgsqlDbType.Jsonb, JsonSerializer.Serialize(snapshot, Json)); save.Parameters.AddWithValue(next); await save.ExecuteNonQueryAsync(ct); }
+                await using (var link = new NpgsqlCommand("UPDATE generated_publication_plans SET publication_revision=$1 WHERE id=$2", connection, tx))
+                { link.Parameters.AddWithValue(next); link.Parameters.AddWithValue(planId); await link.ExecuteNonQueryAsync(ct); }
+            }
+            await tx.CommitAsync(ct);
+        }
+        return await planning.Deliver(snapshot, ct);
+    }
+}

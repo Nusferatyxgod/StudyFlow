@@ -186,9 +186,10 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
         await tx.CommitAsync(ct);
         return Results.Ok(new { id = draftId, lessons = snapshot.Placed.Length, warnings = warnings.ToArray(), message = "Результат сохранён в отдельный черновик. Публикация не выполнялась." });
     }
-    internal static OccupiedLesson ToOccupancy(string area, int id, CalculatedLesson lesson) =>
+    internal static string Origin(Guid draft, CalculatedLesson lesson) => $"generated:{draft}:{lesson.WorkloadId}:{lesson.Number}";
+    internal static OccupiedLesson ToOccupancy(string area, int id, CalculatedLesson lesson, string? origin = null) =>
         new(area, id, lesson.Date.ToString("yyyy-MM-dd"), lesson.StartsAt.ToString("HH:mm"), lesson.EndsAt.ToString("HH:mm"),
-            lesson.Participants.Select(p => new OccupiedGroup([$"groups:id:{p.GroupId}"], p.Subgroup)).ToArray(), [$"teachers:id:{lesson.TeacherId}"], [$"rooms:id:{lesson.RoomId}"]);
+            lesson.Participants.Select(p => new OccupiedGroup([$"groups:id:{p.GroupId}"], p.Subgroup)).ToArray(), [$"teachers:id:{lesson.TeacherId}"], [$"rooms:id:{lesson.RoomId}"], OriginKey: origin);
 
     public async Task<IResult> Drafts(CancellationToken ct)
     {
@@ -203,6 +204,11 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
         await using var connection = await source.OpenConnectionAsync(ct);
         await using var tx = await connection.BeginTransactionAsync(ct);
         await PlanningStore.Lock(connection, tx, ct);
+        await using (var check = new NpgsqlCommand("SELECT EXISTS (SELECT 1 FROM publications p, jsonb_array_elements(p.payload->'lessons') lesson WHERE lesson->>'originKey' LIKE $1)", connection, tx))
+        {
+            check.Parameters.AddWithValue($"generated:{id}:%");
+            if ((bool)(await check.ExecuteScalarAsync(ct))!) return Results.Conflict(new { message = "Для этого черновика создана версия публикации. Удаление заблокировано; отмена публикации пока не реализована." });
+        }
         await using var cmd = new NpgsqlCommand("DELETE FROM generated_drafts WHERE id=$1", connection, tx);
         cmd.Parameters.AddWithValue(id);
         if (await cmd.ExecuteNonQueryAsync(ct) == 0) return Results.NotFound();

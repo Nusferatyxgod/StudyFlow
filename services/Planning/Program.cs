@@ -11,6 +11,7 @@ builder.Services.AddSingleton<WorkloadStore>();
 builder.Services.AddSingleton<UnavailabilityStore>();
 builder.Services.AddSingleton<CalendarStore>();
 builder.Services.AddSingleton<WorkloadCalculation>();
+builder.Services.AddSingleton<GeneratedPublisher>();
 var app=builder.Build();app.UseExceptionHandler();app.MapDatabaseHealth();
 await app.MigrateAsync(typeof(PlanningStore).Assembly);
 var routes=app.MapGroup("/api/planning").AddEndpointFilter<AccessFilter>();
@@ -40,6 +41,8 @@ routes.MapPost("/workload-calculation/preview",(WorkloadCalculationInput input,W
 routes.MapPost("/workload-calculation/{id:guid}/apply",(Guid id,WorkloadCalculation store,HttpContext http,CancellationToken ct)=>store.Apply(id,http,ct));
 routes.MapGet("/generated-drafts",(WorkloadCalculation store,CancellationToken ct)=>store.Drafts(ct));
 routes.MapDelete("/generated-drafts/{id:guid}",(Guid id,WorkloadCalculation store,CancellationToken ct)=>store.DeleteDraft(id,ct));
+routes.MapPost("/generated-drafts/{id:guid}/publication-preview",(Guid id,GeneratedPublisher store,HttpContext http,CancellationToken ct)=>store.Preview(id,http,ct));
+routes.MapPost("/generated-drafts/{id:guid}/publication-plans/{planId:guid}/confirm",(Guid id,Guid planId,GeneratedPublisher store,HttpContext http,CancellationToken ct)=>store.Confirm(id,planId,http,ct));
 routes.MapPost("/lessons",(LessonInput input,PlanningStore store,HttpContext http,CancellationToken ct)=>store.Save(null,input,http,ct));
 routes.MapPut("/lessons/{id:int}",(int id,LessonInput input,PlanningStore store,HttpContext http,CancellationToken ct)=>store.Save(id,input,http,ct));
 routes.MapDelete("/lessons/{id:int}",(int id,PlanningStore store,CancellationToken ct)=>store.Delete(id,ct));

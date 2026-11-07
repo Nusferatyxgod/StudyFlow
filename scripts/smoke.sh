@@ -29,6 +29,7 @@ python3 scripts/global_occupancy_check.py
 (cd frontend && RUN_GLOBAL_OCCUPANCY_TEST=1 npm run test:e2e -- tests/global-occupancy.spec.ts)
 python3 scripts/batch_occupancy_check.py
 (cd frontend && RUN_BATCH_OCCUPANCY_TEST=1 npm run test:e2e -- tests/batch-occupancy.spec.ts)
+python3 scripts/generated_publication_check.py
 docker compose stop identity
 code=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $(printf 'A%.0s' {1..64})" http://localhost:5101/api/catalog/rooms)
 test "$code" = 503
