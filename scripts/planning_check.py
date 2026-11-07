@@ -79,6 +79,9 @@ request('POST',f'/api/planning/workload-calculation/{full_result}/apply',token=d
 preview=request('POST','/api/planning/workload-calculation/preview',calculation,dispatcher)
 assert len(preview['placed'])==1 and preview['placed'][0]['date']=='2026-10-12' and preview['unplaced'][0]['count']==1,preview
 request('DELETE',f"/api/planning/lessons/{occupied['id']}",token=dispatcher,expected=204)
+apply_group_block=request('POST','/api/planning/unavailability',{'version':0,'input':{'kind':'groups','resourceId':groups[0],'subgroup':1,'date':'2026-10-05','startsAt':'09:00','endsAt':'10:30','reason':'Подгруппа недоступна'}},dispatcher)
+request('POST',f'/api/planning/workload-calculation/{full_result}/apply',token=dispatcher,expected=409)
+request('DELETE',f"/api/planning/unavailability/{apply_group_block['id']}?version=1",token=dispatcher,expected=204)
 calc_block=request('POST','/api/planning/unavailability',{'version':0,'input':{'kind':'teachers','resourceId':teachers[0],'date':'2026-10-05','startsAt':'09:00','endsAt':'10:30','reason':'Заседание'}},dispatcher)
 preview=request('POST','/api/planning/workload-calculation/preview',calculation,dispatcher)
 assert len(preview['placed'])==1 and preview['placed'][0]['date']=='2026-10-12' and preview['unplaced'][0]['count']==1,preview
@@ -101,6 +104,9 @@ edit={'version':generated['version'],'date':'2026-10-05','startsAt':'09:00','end
 request('PUT',edit_path,{**edit,'date':'2026-10-19'},dispatcher,409)
 request('PUT',edit_path,{**edit,'date':'2026-10-12'},dispatcher,409)
 publication_before_edit=request('POST',f"/api/planning/generated-drafts/{draft['id']}/publication-preview",token=dispatcher)
+edit_group_block=request('POST','/api/planning/unavailability',{'version':0,'input':{'kind':'groups','resourceId':groups[0],'subgroup':1,'date':'2026-10-05','startsAt':'09:00','endsAt':'10:30','reason':'Подгруппа недоступна'}},dispatcher)
+request('PUT',edit_path,edit,dispatcher,409)
+request('DELETE',f"/api/planning/unavailability/{edit_group_block['id']}?version=1",token=dispatcher,expected=204)
 changed=request('PUT',edit_path,edit,dispatcher)
 assert changed['version']==2 and changed['lesson']['roomId']==rooms[1]
 request('PUT',edit_path,edit,dispatcher,409)
@@ -111,8 +117,14 @@ request('DELETE',f"/api/planning/generated-drafts/{draft['id']}",token=dispatche
 request('DELETE',f"/api/planning/workload/{calculation_work['id']}?version={updated_calc_work['version']}",token=dispatcher,expected=204)
 stream_room=entry('rooms','Аудитория потока',capacity=60,roomType='Лекционная',equipmentIds=[equipment])
 stream_work=request('POST','/api/planning/workload',{'version':0,'input':{**work,'from':'2026-10-05','to':'2026-10-05','lessonCount':1}},dispatcher)
+group_block={'kind':'groups','resourceId':groups[0],'subgroup':2,'date':'2026-10-05','startsAt':'09:00','endsAt':'10:30','reason':'Практика подгруппы'}
+group_block_saved=request('POST','/api/planning/unavailability',{'version':0,'input':group_block},dispatcher)
 stream_preview=request('POST','/api/planning/workload-calculation/preview',{'calendarId':created_calendar['id'],'workloadIds':[stream_work['id']]},dispatcher)
 assert len(stream_preview['placed'])==1 and stream_preview['placed'][0]['roomId']==stream_room,stream_preview
+other_group_block=request('PUT',f"/api/planning/unavailability/{group_block_saved['id']}",{'version':1,'input':{**group_block,'resourceId':groups[1],'subgroup':0}},dispatcher)
+blocked_stream=request('POST','/api/planning/workload-calculation/preview',{'calendarId':created_calendar['id'],'workloadIds':[stream_work['id']]},dispatcher)
+assert not blocked_stream['placed'] and blocked_stream['unplaced'][0]['count']==1,blocked_stream
+request('DELETE',f"/api/planning/unavailability/{group_block_saved['id']}?version={other_group_block['version']}",token=dispatcher,expected=204)
 stream_draft=request('POST',f"/api/planning/workload-calculation/{stream_preview['calculationId']}/apply",token=dispatcher)
 stream=next(x for x in request('GET','/api/planning/generated-drafts',token=dispatcher) if x['id']==stream_draft['id'])
 assert stream['lessons'][0]['participants']==work['participants']
@@ -154,6 +166,24 @@ request('DELETE',f"/api/planning/unavailability/{blocked['id']}?version=1",token
 publication_block=request('POST','/api/planning/unavailability',{'version':0,'input':{**block,'startsAt':'09:00','endsAt':'10:30'}},dispatcher)
 request('POST','/api/planning/publish',token=dispatcher,expected=409)
 request('DELETE',f"/api/planning/unavailability/{publication_block['id']}?version=1",token=dispatcher,expected=204)
+recurring={**block,'date':'2026-10-05','until':'2026-10-19','weekdays':[1],'excludedDates':['2026-10-12']}
+request('POST','/api/planning/unavailability',{'version':0,'input':{**recurring,'weekdays':[]}},dispatcher,400)
+request('POST','/api/planning/unavailability',{'version':0,'input':{**recurring,'excludedDates':['2026-10-20']}},dispatcher,400)
+weekly= request('POST','/api/planning/unavailability',{'version':0,'input':recurring},dispatcher)
+slot_only=[{'startsAt':'10:30','endsAt':'12:00'}]
+monday=request('POST','/api/planning/suggestions',{**suggestion,'date':'2026-10-19','slots':slot_only},dispatcher)
+exception=request('POST','/api/planning/suggestions',{**suggestion,'date':'2026-10-12','slots':slot_only},dispatcher)
+tuesday=request('POST','/api/planning/suggestions',{**suggestion,'date':'2026-10-13','slots':slot_only},dispatcher)
+assert len(monday['options'])==2 and all(x['teacherId']==teachers[1] for x in monday['options']),monday
+assert len(exception['options'])==4,exception
+assert len(tuesday['options'])==4,tuesday
+save({**a,'date':'2026-10-19','startsAt':'10:30','endsAt':'12:00'},409)
+request('DELETE',f"/api/planning/unavailability/{weekly['id']}?version=1",token=dispatcher,expected=204)
+subgroup_block=request('POST','/api/planning/unavailability',{'version':0,'input':{'kind':'groups','resourceId':groups[0],'subgroup':2,'date':'2026-10-12','startsAt':'10:30','endsAt':'12:00','reason':'Подгруппа занята'}},dispatcher)
+whole_group=request('POST','/api/planning/suggestions',{**suggestion,'date':'2026-10-12','slots':slot_only},dispatcher)
+assert not whole_group['options'],whole_group
+save({**a,'date':'2026-10-12','startsAt':'10:30','endsAt':'12:00'},409)
+request('DELETE',f"/api/planning/unavailability/{subgroup_block['id']}?version=1",token=dispatcher,expected=204)
 # Each resource is checked independently, adjacent times and different dates are allowed.
 for field in ['groupId','teacherId','roomId']:
     candidate={**a,'groupId':groups[1],'teacherId':teachers[1],'roomId':rooms[1],field:a[field]}

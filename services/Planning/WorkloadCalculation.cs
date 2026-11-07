@@ -86,7 +86,7 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
                             if (comparisons > 5000000) return Results.BadRequest(new { message = "Превышен предел проверки занятости. Сократите период или набор нагрузки." });
                             var end = slot.Start.AddMinutes(input.DurationMinutes);
                             var manual = new StudyFlow.Shared.LessonInput(input.Participants[0].GroupId, teacher.Id, input.SubjectId, room.Id, slot.Date, slot.Start, end, input.EquipmentIds);
-                            if (UnavailabilityStore.Conflict(manual, blocks) is not null) continue;
+                            if (UnavailabilityStore.Conflict(manual, blocks, input.Participants) is not null) continue;
                             var candidate = new OccupiedLesson("результат расчёта", placed.Count + 1, slot.Date.ToString("yyyy-MM-dd"), slot.Start.ToString("HH:mm"), end.ToString("HH:mm"),
                                 input.Participants.Select(p => new OccupiedGroup([$"groups:id:{p.GroupId}"], p.Subgroup)).ToArray(), [$"teachers:id:{teacher.Id}"], [$"rooms:id:{room.Id}"]);
                             var neighbours = byDate[candidate.Date].Concat(placedOccupancy.Where(p => p.Date == candidate.Date)).ToArray();
@@ -166,7 +166,7 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
                 lesson.EquipmentIds.Any(e => !data["equipment"].Any(x => x.Id == e)) || lesson.EquipmentIds.Length > 0 && (!room.EquipmentKnown || lesson.EquipmentIds.Any(e => !room.EquipmentIds.Contains(e))))
                 return Results.Conflict(new { message = $"Справочники изменились для нагрузки №{lesson.WorkloadId}. Выполните расчёт снова." });
             var input = new StudyFlow.Shared.LessonInput(lesson.Participants[0].GroupId, lesson.TeacherId, lesson.SubjectId, lesson.RoomId, lesson.Date, lesson.StartsAt, lesson.EndsAt, lesson.EquipmentIds);
-            if (UnavailabilityStore.Conflict(input, blocks) is {} blocked) return Results.Conflict(new { message = $"Нагрузка №{lesson.WorkloadId}: {blocked}" });
+            if (UnavailabilityStore.Conflict(input, blocks, lesson.Participants) is {} blocked) return Results.Conflict(new { message = $"Нагрузка №{lesson.WorkloadId}: {blocked}" });
             var candidate = ToOccupancy("результат расчёта", checkedLessons.Count + 1, lesson);
             var neighbours = occupied[candidate.Date].Concat(checkedLessons.Where(x => x.Date == candidate.Date)).ToArray();
             comparisons += neighbours.Length + blocks.Count;
@@ -229,7 +229,7 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
             { cmd.Parameters.AddWithValue(workloadId); if (await cmd.ExecuteScalarAsync(ct) is not int current || current != snapshot.WorkloadVersions.Single(w => w.Id == workloadId).Version) return Results.Conflict(new { message = "Исходная нагрузка изменилась или удалена. Выполните новый расчёт." }); }
             if (GeneratedPublisher.Validate(selected, data!) is {} invalid) return Results.Conflict(new { message = invalid });
             var input = new StudyFlow.Shared.LessonInput(selected.Participants[0].GroupId, selected.TeacherId, selected.SubjectId, selected.RoomId, selected.Date, selected.StartsAt, selected.EndsAt, selected.EquipmentIds);
-            if (UnavailabilityStore.Conflict(input, await UnavailabilityStore.Read(connection, tx, ct, selected.Date)) is {} blocked) return Results.Conflict(new { message = blocked });
+            if (UnavailabilityStore.Conflict(input, await UnavailabilityStore.Read(connection, tx, ct, selected.Date), selected.Participants) is {} blocked) return Results.Conflict(new { message = blocked });
             var origin = Origin(draftId, selected);
             var candidate = ToOccupancy("восстанавливаемая пара", selected.Number, selected, origin);
             var occupied = await occupancy.Read(connection, tx, data!, [selected.Date.ToString("yyyy-MM-dd")], null, null, ct);
@@ -292,7 +292,7 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
         var updated = original with { Date = change.Date, StartsAt = change.StartsAt, EndsAt = change.EndsAt, TeacherId = change.TeacherId, RoomId = change.RoomId };
         if (GeneratedPublisher.Validate(updated, data) is {} invalid) return Results.Conflict(new { message = invalid });
         var input = new StudyFlow.Shared.LessonInput(updated.Participants[0].GroupId, updated.TeacherId, updated.SubjectId, updated.RoomId, updated.Date, updated.StartsAt, updated.EndsAt, updated.EquipmentIds);
-        if (UnavailabilityStore.Conflict(input, await UnavailabilityStore.Read(connection, tx, ct, updated.Date)) is {} blocked) return Results.Conflict(new { message = blocked });
+        if (UnavailabilityStore.Conflict(input, await UnavailabilityStore.Read(connection, tx, ct, updated.Date), updated.Participants) is {} blocked) return Results.Conflict(new { message = blocked });
         var origin = Origin(draftId, updated);
         var candidate = ToOccupancy("изменяемое занятие", number, updated, origin);
         var before = ToOccupancy("изменяемое занятие", number, original, origin);

@@ -129,7 +129,7 @@ sealed class GeneratedPublisher(NpgsqlDataSource source, CatalogClient catalog, 
                 foreach (var lesson in lessons)
                 {
                     var input = new LessonInput(lesson.Participants[0].GroupId, lesson.TeacherId, lesson.SubjectId, lesson.RoomId, lesson.Date, lesson.StartsAt, lesson.EndsAt, lesson.EquipmentIds);
-                    if (UnavailabilityStore.Conflict(input, blocks) is {} blocked) return Results.Conflict(new { message = blocked });
+                    if (UnavailabilityStore.Conflict(input, blocks, lesson.Participants) is {} blocked) return Results.Conflict(new { message = blocked });
                     var origin = WorkloadCalculation.Origin(id, lesson);
                     var candidate = WorkloadCalculation.ToOccupancy("публикуемый черновик", lesson.Number, lesson, origin);
                     var neighbours = occupied[candidate.Date].Where(l => l.OriginKey != origin).ToArray();
