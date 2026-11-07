@@ -110,8 +110,8 @@ export default function CatalogPanel() {
   const teacherPages = Math.max(1, Math.ceil(matchingTeachers.length / 25))
   const visibleTeacherPage = Math.min(teacherPage, teacherPages)
   return <section aria-labelledby="catalog-title" className="catalog">
-    <h1 id="catalog-title">Справочники</h1>
-    <p>Для управления данными войдите в учётную запись. Просмотр опубликованного расписания доступен без входа.</p>
+    <h1 id="catalog-title">{session ? 'Рабочее пространство' : 'Справочники'}</h1>
+    <p>{session ? 'Управляйте данными и создавайте расписание в одном месте.' : 'Для управления данными войдите в учётную запись. Просмотр опубликованного расписания доступен без входа.'}</p>
     {error && <p role="alert" className="error">{error}</p>}
     <p role="status" aria-live="polite">{message}</p>
     {!session ? <form onSubmit={signIn} className="card">

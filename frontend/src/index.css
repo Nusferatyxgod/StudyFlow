@@ -7,6 +7,7 @@ button { cursor: pointer; font-weight: 600; }
 button:hover:not(:disabled) { border-color: #7688dc; background: #f1f3ff; }
 button:disabled { cursor: default; opacity: .55; }
 button[aria-pressed='true'] { background: #333d84; color: white; border-color: #333d84; }
+button[aria-pressed='true']:hover:not(:disabled) { background: #46539a; color: white; border-color: #46539a; }
 input { padding: .7em .85em; max-width: 100%; width: 100%; }
 input::placeholder { color: #8a96a7; }
 :focus-visible { outline: 3px solid #4c6ee8; outline-offset: 3px; }
