@@ -15,6 +15,12 @@ export default function CalendarPanel({ session }: { session: Session }) {
   const [slot, setSlot] = useState<Slot>({ weekday: 1, startsAt: '', endsAt: '' })
   const [excluded, setExcluded] = useState('')
   const [week, setWeek] = useState<Week>({ start: '', label: '' })
+  const [bulkStart, setBulkStart] = useState('')
+  const [bulkEnd, setBulkEnd] = useState('')
+  const [bulkFirst, setBulkFirst] = useState('')
+  const [bulkSecond, setBulkSecond] = useState('')
+  const [bulkPreview, setBulkPreview] = useState<Week[] | null>(null)
+  const [bulkError, setBulkError] = useState('')
   const [editing, setEditing] = useState<Item | null>(null)
   const [deleting, setDeleting] = useState<Item | null>(null)
   const [loading, setLoading] = useState(true)
@@ -30,7 +36,21 @@ export default function CalendarPanel({ session }: { session: Session }) {
     return () => controller.abort()
   }, [session.token, refresh])
   function reload() { setLoading(true); setRefresh(x => x + 1) }
-  function reset() { setInput(blank()); setEditing(null); setDeleting(null); setSlot({ weekday: 1, startsAt: '', endsAt: '' }); setExcluded(''); setWeek({ start: '', label: '' }) }
+  function reset() { setInput(blank()); setEditing(null); setDeleting(null); setSlot({ weekday: 1, startsAt: '', endsAt: '' }); setExcluded(''); setWeek({ start: '', label: '' }); setBulkStart(''); setBulkEnd(''); setBulkFirst(''); setBulkSecond(''); setBulkPreview(null); setBulkError('') }
+  function previewWeeks() {
+    setBulkError(''); setBulkPreview(null)
+    const parse = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(`${value}T00:00:00Z`) : new Date(NaN)
+    const start = parse(bulkStart), end = parse(bulkEnd), from = parse(input.from), to = parse(input.to)
+    if ([start, end, from, to].some(d => !Number.isFinite(d.getTime())) || start.getUTCDay() !== 1 || end.getUTCDay() !== 1 || start > end ||
+      start.getTime() < from.getTime() - 6 * 86400000 || end > to || (end.getTime() - start.getTime()) / 604800000 > 109 ||
+      !bulkFirst.trim() || !bulkSecond.trim() || bulkFirst.trim().toLowerCase() === bulkSecond.trim().toLowerCase()) {
+      setBulkError('Укажите период календаря, два разных названия и понедельники в пределах периода, не более 110 недель.'); return
+    }
+    const rows: Week[] = []
+    for (let time = start.getTime(), index = 0; time <= end.getTime(); time += 604800000, index++) rows.push({ start: new Date(time).toISOString().slice(0, 10), label: (index % 2 === 0 ? bulkFirst : bulkSecond).trim() })
+    setBulkPreview(rows)
+  }
+  const bulkConflicts = bulkPreview?.filter(w => (input.weeks ?? []).some(existing => existing.start === w.start && existing.label.trim().toLowerCase() !== w.label.toLowerCase())) ?? []
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setError(''); setMessage(''); setBusy(true)
     try { await api(`/api/planning/calendars${editing ? `/${editing.id}` : ''}`, { method: editing ? 'PUT' : 'POST', body: JSON.stringify({ version: editing?.version ?? 0, input }) }, session.token); reset(); setMessage('Календарь сохранён. Расписание не изменено.'); reload() }
@@ -49,13 +69,13 @@ export default function CalendarPanel({ session }: { session: Session }) {
     {!loading && <><p>Календарей: {items.length}</p><ul className="catalog-list">{items.map(item => <li className="card" key={item.id}><h3>{item.input.name}</h3>
       <p>{item.input.from} – {item.input.to} · интервалов: {item.input.slots.length} · исключённых дат: {item.input.excludedDates.length}</p>
       <details><summary>Интервалы и исключения</summary>{item.input.slots.map((s, i) => <p key={i}>{weekdays[s.weekday - 1]}: {s.startsAt.slice(0, 5)}–{s.endsAt.slice(0, 5)}</p>)}<p>Исключённые даты: {item.input.excludedDates.join(', ') || 'нет'}</p><p>Разметка недель: {(item.input.weeks ?? []).map(w => `${w.start} — ${w.label}`).join('; ') || 'не задана'}</p></details>
-      {canEdit && <div className="actions"><button disabled={busy} onClick={() => { setEditing(item); setDeleting(null); setInput(item.input); setError(''); setMessage('') }}>Изменить календарь №{item.id}</button><button disabled={busy} onClick={() => setDeleting(item)}>Удалить календарь №{item.id}</button></div>}
+      {canEdit && <div className="actions"><button disabled={busy} onClick={() => { setEditing(item); setDeleting(null); setInput(item.input); setBulkPreview(null); setBulkError(''); setError(''); setMessage('') }}>Изменить календарь №{item.id}</button><button disabled={busy} onClick={() => setDeleting(item)}>Удалить календарь №{item.id}</button></div>}
     </li>)}</ul></>}
     {deleting && <div className="card"><p>Удалить календарь №{deleting.id}?</p><button disabled={busy} onClick={() => void remove()}>Подтвердить удаление календаря</button> <button disabled={busy} onClick={() => setDeleting(null)}>Отмена</button></div>}
     {canEdit && <form className="card" onSubmit={save}><h3>{editing ? `Изменение календаря №${editing.id}` : 'Новый календарь'}</h3><fieldset disabled={busy || loading}>
       <label htmlFor="calendar-name">Название календаря</label><input id="calendar-name" required maxLength={150} value={input.name} onChange={e => setInput({ ...input, name: e.target.value })} />
-      <label htmlFor="calendar-from">Начало учебного периода</label><input id="calendar-from" type="date" min="2000-01-01" max="2100-12-31" required value={input.from} onChange={e => setInput({ ...input, from: e.target.value })} />
-      <label htmlFor="calendar-to">Конец учебного периода</label><input id="calendar-to" type="date" min="2000-01-01" max="2100-12-31" required value={input.to} onChange={e => setInput({ ...input, to: e.target.value })} />
+      <label htmlFor="calendar-from">Начало учебного периода</label><input id="calendar-from" type="date" min="2000-01-01" max="2100-12-31" required value={input.from} onChange={e => { setBulkPreview(null); setInput({ ...input, from: e.target.value }) }} />
+      <label htmlFor="calendar-to">Конец учебного периода</label><input id="calendar-to" type="date" min="2000-01-01" max="2100-12-31" required value={input.to} onChange={e => { setBulkPreview(null); setInput({ ...input, to: e.target.value }) }} />
       <fieldset><legend>Еженедельные интервалы</legend><label htmlFor="calendar-weekday">День недели</label><select id="calendar-weekday" value={slot.weekday} onChange={e => setSlot({ ...slot, weekday: Number(e.target.value) })}>{weekdays.map((name, i) => <option value={i + 1} key={name}>{name}</option>)}</select>
         <label htmlFor="calendar-start">Начало интервала</label><input id="calendar-start" type="time" value={slot.startsAt} onChange={e => setSlot({ ...slot, startsAt: e.target.value })} />
         <label htmlFor="calendar-end">Конец интервала</label><input id="calendar-end" type="time" value={slot.endsAt} onChange={e => setSlot({ ...slot, endsAt: e.target.value })} />
@@ -70,6 +90,18 @@ export default function CalendarPanel({ session }: { session: Session }) {
         <label htmlFor="calendar-week-label">Название типа недели</label><input id="calendar-week-label" maxLength={100} value={week.label} onChange={e => setWeek({ ...week, label: e.target.value })} placeholder="Например, верхняя" />
         <button type="button" disabled={!week.start || !week.label.trim() || (input.weeks ?? []).some(w => w.start === week.start)} onClick={() => { setInput({ ...input, weeks: [...(input.weeks ?? []), { start: week.start, label: week.label.trim() }] }); setWeek({ start: '', label: '' }) }}>Добавить тип недели</button>
         <ul>{(input.weeks ?? []).map(w => <li key={w.start}>{w.start} · {w.label} <button type="button" onClick={() => setInput({ ...input, weeks: (input.weeks ?? []).filter(x => x.start !== w.start) })}>Убрать тип недели {w.start}</button></li>)}</ul>
+        <details><summary>Заполнить чередование по выбранной неделе</summary><p>Назначьте первый и второй тип явно. Полученный список можно проверить до добавления в форму; ISO-чётность не используется.</p>
+          <label htmlFor="bulk-week-start">Первый понедельник чередования</label><input id="bulk-week-start" type="date" value={bulkStart} onChange={e => { setBulkStart(e.target.value); setBulkPreview(null); setBulkError('') }} />
+          <label htmlFor="bulk-week-end">Последний понедельник чередования</label><input id="bulk-week-end" type="date" value={bulkEnd} onChange={e => { setBulkEnd(e.target.value); setBulkPreview(null); setBulkError('') }} />
+          <label htmlFor="bulk-week-first">Тип первой недели</label><input id="bulk-week-first" maxLength={100} value={bulkFirst} onChange={e => { setBulkFirst(e.target.value); setBulkPreview(null); setBulkError('') }} />
+          <label htmlFor="bulk-week-second">Тип следующей недели</label><input id="bulk-week-second" maxLength={100} value={bulkSecond} onChange={e => { setBulkSecond(e.target.value); setBulkPreview(null); setBulkError('') }} />
+          <button type="button" onClick={previewWeeks}>Посмотреть чередование недель</button>
+          {bulkError && <p role="alert" className="error">{bulkError}</p>}
+          {bulkPreview && <div><p>Предпросмотр: {bulkPreview.length} недель. Уже заданные одинаково сохраняются; другие существующие значения не перезаписываются.</p><ul>{bulkPreview.map(w => <li key={w.start}>{w.start} · {w.label}</li>)}</ul>
+            {!!bulkConflicts.length && <p role="alert">Есть несовпадающая разметка: {bulkConflicts.map(w => w.start).join(', ')}. Сначала исправьте её вручную.</p>}
+            <button type="button" disabled={!!bulkConflicts.length} onClick={() => { const existing = new Set((input.weeks ?? []).map(w => w.start)); setInput({ ...input, weeks: [...(input.weeks ?? []), ...bulkPreview.filter(w => !existing.has(w.start))] }); setBulkPreview(null); setBulkError('') }}>Добавить чередование в форму</button>
+          </div>}
+        </details>
       </fieldset>
       <button type="submit" disabled={!input.slots.length}>Сохранить календарь</button>{editing && <button type="button" onClick={reset}>Отменить изменение календаря</button>}
     </fieldset></form>}
