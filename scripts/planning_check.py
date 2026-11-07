@@ -77,6 +77,13 @@ too_long=request('POST','/api/planning/workload',{'version':0,'input':{**flexibl
 no_slot=request('POST','/api/planning/workload-calculation/preview',{'calendarId':created_calendar['id'],'workloadIds':[too_long['id']]},dispatcher)
 assert not no_slot['placed'] and 'длительности' in no_slot['unplaced'][0]['reason'],no_slot
 for row in (flexible,constrained,too_long): request('DELETE',f"/api/planning/workload/{row['id']}?version=1",token=dispatcher,expected=204)
+retry_block=request('POST','/api/planning/unavailability',{'version':0,'input':{'kind':'teachers','resourceId':teachers[0],'date':'2026-10-12','startsAt':'09:00','endsAt':'10:30','reason':'Заседание'}},dispatcher)
+retry_flexible=request('POST','/api/planning/workload',{'version':0,'input':{**flexible_input,'teacherIds':[teachers[1]]}},dispatcher)
+retry_constrained=request('POST','/api/planning/workload',{'version':0,'input':{**flexible_input,'teacherIds':[teachers[0]]}},dispatcher)
+retry_result=request('POST','/api/planning/workload-calculation/preview',{'calendarId':created_calendar['id'],'workloadIds':[retry_flexible['id'],retry_constrained['id']]},dispatcher)
+assert not retry_result['unplaced'] and {x['workloadId']:x['date'] for x in retry_result['placed']}=={retry_constrained['id']:'2026-10-05',retry_flexible['id']:'2026-10-12'},retry_result
+for row in (retry_flexible,retry_constrained): request('DELETE',f"/api/planning/workload/{row['id']}?version=1",token=dispatcher,expected=204)
+request('DELETE',f"/api/planning/unavailability/{retry_block['id']}?version=1",token=dispatcher,expected=204)
 calculation_work=request('POST','/api/planning/workload',{'version':0,'input':{**work,'participants':[{'groupId':groups[0],'subgroup':1}],'from':'2026-10-05','to':'2026-10-12','lessonCount':2}},dispatcher)
 calculation={'calendarId':created_calendar['id'],'workloadIds':[calculation_work['id']]}
 request('POST','/api/planning/workload-calculation/preview',calculation,student,403)

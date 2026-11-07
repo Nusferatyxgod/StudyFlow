@@ -51,14 +51,21 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
         var occupied = dates.Length == 0 ? [] : await occupancy.Read(connection, tx, data, dates, null, null, ct);
         var byDate = occupied.ToLookup(x => x.Date);
         var blocks = await UnavailabilityStore.Read(connection, tx, ct);
+        List<CalculatedLesson>? bestPlaced = null;
+        List<UnplacedWorkload>? bestUnplaced = null;
+        HashSet<string>? bestWarnings = null;
+        long attempts = 0;
+        long comparisons = 0;
+        int MatchingSlotCount(WorkloadItem w) => slots.Count(s => s.Date >= w.Input.From && s.Date <= w.Input.To && (s.End - s.Start).TotalMinutes >= w.Input.DurationMinutes);
+        for (var pass = 0; pass < 2; pass++)
+        {
         var placed = new List<CalculatedLesson>();
         var placedOccupancy = new List<OccupiedLesson>();
         var unplaced = new List<UnplacedWorkload>();
         var warnings = new HashSet<string>();
-        long attempts = 0;
-        long comparisons = 0;
-        int MatchingSlotCount(WorkloadItem w) => slots.Count(s => s.Date >= w.Input.From && s.Date <= w.Input.To && (s.End - s.Start).TotalMinutes >= w.Input.DurationMinutes);
-        foreach (var workload in workloads.OrderBy(MatchingSlotCount).ThenBy(w => w.Input.TeacherIds.Length).ThenByDescending(w => w.Input.Participants.Length).ThenBy(w => w.Id))
+        var retryUseful = false;
+        var limitReached = false;
+        foreach (var workload in workloads.OrderBy(MatchingSlotCount).ThenBy(w => w.Input.TeacherIds.Length).ThenByDescending(w => w.Input.Participants.Length).ThenBy(w => pass == 0 ? w.Id : -w.Id))
         {
             var input = workload.Input;
             var groups = input.Participants.Select(p => data["groups"].FirstOrDefault(g => g.Id == p.GroupId)).ToArray();
@@ -83,9 +90,17 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
                         foreach (var room in rooms)
                         {
                             ct.ThrowIfCancellationRequested();
-                            if (++attempts > 300000) return Results.BadRequest(new { message = "Превышен предел поиска. Сократите период, набор нагрузки или число вариантов ресурсов." });
+                            if (++attempts > 300000)
+                            {
+                                if (pass == 0) return Results.BadRequest(new { message = "Превышен предел поиска. Сократите период, набор нагрузки или число вариантов ресурсов." });
+                                limitReached = true; goto PassFinished;
+                            }
                             comparisons += blocks.Count;
-                            if (comparisons > 5000000) return Results.BadRequest(new { message = "Превышен предел проверки занятости. Сократите период или набор нагрузки." });
+                            if (comparisons > 5000000)
+                            {
+                                if (pass == 0) return Results.BadRequest(new { message = "Превышен предел проверки занятости. Сократите период или набор нагрузки." });
+                                limitReached = true; goto PassFinished;
+                            }
                             var end = slot.Start.AddMinutes(input.DurationMinutes);
                             var manual = new StudyFlow.Shared.LessonInput(input.Participants[0].GroupId, teacher.Id, input.SubjectId, room.Id, slot.Date, slot.Start, end, input.EquipmentIds);
                             if (UnavailabilityStore.Conflict(manual, blocks, input.Participants) is {} unavailable) { firstUnavailable ??= unavailable; continue; }
@@ -93,7 +108,11 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
                                 input.Participants.Select(p => new OccupiedGroup([$"groups:id:{p.GroupId}"], p.Subgroup)).ToArray(), [$"teachers:id:{teacher.Id}"], [$"rooms:id:{room.Id}"]);
                             var neighbours = byDate[candidate.Date].Concat(placedOccupancy.Where(p => p.Date == candidate.Date)).ToArray();
                             comparisons += neighbours.Length;
-                            if (comparisons > 5000000) return Results.BadRequest(new { message = "Превышен предел проверки занятости. Сократите период или набор нагрузки." });
+                            if (comparisons > 5000000)
+                            {
+                                if (pass == 0) return Results.BadRequest(new { message = "Превышен предел проверки занятости. Сократите период или набор нагрузки." });
+                                limitReached = true; goto PassFinished;
+                            }
                             var result = ScheduleOccupancy.Validate(candidate, null, neighbours);
                             if (result.Error is not null) { firstConflict ??= result.Error; continue; }
                             warnings.UnionWith(result.Warnings);
@@ -106,6 +125,7 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
                 }
                 if (chosen is null)
                 {
+                    retryUseful |= firstConflict is not null;
                     var detail = matching.Length == 0 ? "В периоде нагрузки нет интервала календаря подходящей длительности." :
                         firstConflict is not null ? $"Один из конфликтов: {firstConflict}" : firstUnavailable is not null ? $"Одна из причин недоступности: {firstUnavailable}" : "Подходящие варианты не найдены.";
                     unplaced.Add(new(workload.Id, input.LessonCount - number + 1, $"{detail} Последовательный поиск не гарантирует, что решения не существует.")); break;
@@ -113,15 +133,23 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
                 placed.Add(chosen);
             }
         }
+        PassFinished:
+        if (limitReached) { bestWarnings!.Add("Повторная попытка остановлена по пределу поиска; показан результат первой попытки."); break; }
+        if (bestPlaced is null || placed.Count > bestPlaced.Count) { bestPlaced = placed; bestUnplaced = unplaced; bestWarnings = warnings; }
+        if (unplaced.Count == 0 || !retryUseful || workloads.Count < 2) break;
+        }
+        var finalPlaced = bestPlaced!;
+        var finalUnplaced = bestUnplaced!;
+        var finalWarnings = bestWarnings!;
         var calculationId = Guid.NewGuid();
-        var snapshot = new WorkloadCalculationSnapshot(calendar.Id, calendar.Version, workloads.Select(w => new WorkloadVersion(w.Id, w.Version)).ToArray(), placed.ToArray(), unplaced.ToArray(), warnings.ToArray());
+        var snapshot = new WorkloadCalculationSnapshot(calendar.Id, calendar.Version, workloads.Select(w => new WorkloadVersion(w.Id, w.Version)).ToArray(), finalPlaced.ToArray(), finalUnplaced.ToArray(), finalWarnings.ToArray());
         await using (var cmd = new NpgsqlCommand("INSERT INTO workload_calculations(id,payload) VALUES ($1,$2)", connection, tx))
         {
             cmd.Parameters.AddWithValue(calculationId); cmd.Parameters.AddWithValue(NpgsqlDbType.Jsonb, JsonSerializer.Serialize(snapshot, Json));
             await cmd.ExecuteNonQueryAsync(ct);
         }
         await tx.CommitAsync(ct);
-        return Results.Ok(new { calculationId, calendarId = calendar.Id, calendarVersion = calendar.Version, workloadVersions = snapshot.WorkloadVersions, placed, unplaced, warnings,
+        return Results.Ok(new { calculationId, calendarId = calendar.Id, calendarVersion = calendar.Version, workloadVersions = snapshot.WorkloadVersions, placed = finalPlaced, unplaced = finalUnplaced, warnings = finalWarnings,
             notice = "Предварительный последовательный расчёт без оптимизации. Вместимость подгрупп проверяется по численности полных групп. Результат не публикуется; полный результат можно отдельно сохранить в черновик." });
     }
 
