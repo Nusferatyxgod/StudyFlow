@@ -6,6 +6,7 @@ import ImportPanel from './ImportPanel'
 import WorkloadPanel from './WorkloadPanel'
 import UnavailabilityPanel from './UnavailabilityPanel'
 import CalendarPanel from './CalendarPanel'
+import WorkloadCalculationPanel from './WorkloadCalculationPanel'
 type Input = { groupId: number; teacherId: number; subjectId: number; roomId: number; date: string; startsAt: string; endsAt: string; equipmentIds: number[] }
 type Lesson = { id: number; input: Input }
 type Publication = { revision: number; delivered: boolean; createdAt: string }
@@ -72,6 +73,7 @@ export default function PlanningPanel({ session, data, loadingCatalog, onCatalog
     <WorkloadPanel session={session} data={data} loadingCatalog={loadingCatalog} />
     <CalendarPanel session={session} />
     <UnavailabilityPanel session={session} data={data} loadingCatalog={loadingCatalog} />
+    <WorkloadCalculationPanel session={session} data={data} />
     <ImportPanel session={session} data={data} onCatalogApplied={onCatalogApplied} />
     <details className="card"><summary>Создание занятий вручную</summary>
     <p>Ручной редактор ниже работает с общим черновиком. Импорты хранятся отдельно и публикуются через просмотр изменений выше. Даты и время — по Москве. В ручном редакторе проверяются пересечения, вместимость, дисциплины преподавателя и оборудование. Публикация общего черновика заменяет расписание всех групп целиком; после публикации импортированных занятий эта операция заблокирована для защиты остальных пар.</p>

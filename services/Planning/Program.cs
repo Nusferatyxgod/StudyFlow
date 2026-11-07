@@ -10,6 +10,7 @@ builder.Services.AddSingleton<PublishedClient>();builder.Services.AddSingleton<O
 builder.Services.AddSingleton<WorkloadStore>();
 builder.Services.AddSingleton<UnavailabilityStore>();
 builder.Services.AddSingleton<CalendarStore>();
+builder.Services.AddSingleton<WorkloadCalculation>();
 var app=builder.Build();app.UseExceptionHandler();app.MapDatabaseHealth();
 await app.MigrateAsync(typeof(PlanningStore).Assembly);
 var routes=app.MapGroup("/api/planning").AddEndpointFilter<AccessFilter>();
@@ -35,6 +36,7 @@ routes.MapGet("/calendars",(CalendarStore store,CancellationToken ct)=>store.Lis
 routes.MapPost("/calendars",(CalendarChange input,CalendarStore store,CancellationToken ct)=>store.Save(null,input,ct));
 routes.MapPut("/calendars/{id:int}",(int id,CalendarChange input,CalendarStore store,CancellationToken ct)=>store.Save(id,input,ct));
 routes.MapDelete("/calendars/{id:int}",(int id,int version,CalendarStore store,CancellationToken ct)=>store.Delete(id,version,ct));
+routes.MapPost("/workload-calculation/preview",(WorkloadCalculationInput input,WorkloadCalculation store,HttpContext http,CancellationToken ct)=>store.Preview(input,http,ct));
 routes.MapPost("/lessons",(LessonInput input,PlanningStore store,HttpContext http,CancellationToken ct)=>store.Save(null,input,http,ct));
 routes.MapPut("/lessons/{id:int}",(int id,LessonInput input,PlanningStore store,HttpContext http,CancellationToken ct)=>store.Save(id,input,http,ct));
 routes.MapDelete("/lessons/{id:int}",(int id,PlanningStore store,CancellationToken ct)=>store.Delete(id,ct));

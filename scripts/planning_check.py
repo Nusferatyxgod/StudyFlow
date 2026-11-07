@@ -68,6 +68,17 @@ assert edited_work['version']==2 and edited_work['input']['lessonCount']==13
 request('PUT',f"/api/planning/workload/{created_work['id']}",{'version':1,'input':work},dispatcher,409)
 request('DELETE',f"/api/planning/workload/{created_work['id']}?version=1",token=dispatcher,expected=409)
 assert request('GET','/api/planning/lessons',token=dispatcher)==[]
+calculation_work=request('POST','/api/planning/workload',{'version':0,'input':{**work,'participants':[{'groupId':groups[0],'subgroup':1}],'from':'2026-10-05','to':'2026-10-12','lessonCount':2}},dispatcher)
+calculation={'calendarId':created_calendar['id'],'workloadIds':[calculation_work['id']]}
+request('POST','/api/planning/workload-calculation/preview',calculation,student,403)
+preview=request('POST','/api/planning/workload-calculation/preview',calculation,dispatcher)
+assert [x['date'] for x in preview['placed']]==['2026-10-05','2026-10-12'] and not preview['unplaced'],preview
+calc_block=request('POST','/api/planning/unavailability',{'version':0,'input':{'kind':'teachers','resourceId':teachers[0],'date':'2026-10-05','startsAt':'09:00','endsAt':'10:30','reason':'Заседание'}},dispatcher)
+preview=request('POST','/api/planning/workload-calculation/preview',calculation,dispatcher)
+assert len(preview['placed'])==1 and preview['placed'][0]['date']=='2026-10-12' and preview['unplaced'][0]['count']==1,preview
+assert request('GET','/api/planning/lessons',token=dispatcher)==[]
+request('DELETE',f"/api/planning/unavailability/{calc_block['id']}?version=1",token=dispatcher,expected=204)
+request('DELETE',f"/api/planning/workload/{calculation_work['id']}?version=1",token=dispatcher,expected=204)
 a={'groupId':groups[0],'teacherId':teachers[0],'subjectId':subject,'roomId':rooms[0],'date':'2026-10-05','startsAt':'09:00','endsAt':'10:30','equipmentIds':[equipment]}
 def save(data, expected=200):return request('POST','/api/planning/lessons',data,dispatcher,expected)
 for changes in [{'endsAt':'08:00'},{'date':'1999-10-05'},{'startsAt':'09:00:01'},{'equipmentIds':[-1]}]:save({**a,**changes},400)
