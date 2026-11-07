@@ -57,7 +57,8 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
         var warnings = new HashSet<string>();
         long attempts = 0;
         long comparisons = 0;
-        foreach (var workload in workloads.OrderBy(w => w.Input.TeacherIds.Length).ThenByDescending(w => w.Input.Participants.Length).ThenBy(w => w.Id))
+        int MatchingSlotCount(WorkloadItem w) => slots.Count(s => s.Date >= w.Input.From && s.Date <= w.Input.To && (s.End - s.Start).TotalMinutes >= w.Input.DurationMinutes);
+        foreach (var workload in workloads.OrderBy(MatchingSlotCount).ThenBy(w => w.Input.TeacherIds.Length).ThenByDescending(w => w.Input.Participants.Length).ThenBy(w => w.Id))
         {
             var input = workload.Input;
             var groups = input.Participants.Select(p => data["groups"].FirstOrDefault(g => g.Id == p.GroupId)).ToArray();
@@ -74,6 +75,7 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
             for (var number = 1; number <= input.LessonCount; number++)
             {
                 CalculatedLesson? chosen = null;
+                string? firstUnavailable = null, firstConflict = null;
                 foreach (var slot in matching)
                 {
                     foreach (var teacher in teachers)
@@ -86,14 +88,14 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
                             if (comparisons > 5000000) return Results.BadRequest(new { message = "Превышен предел проверки занятости. Сократите период или набор нагрузки." });
                             var end = slot.Start.AddMinutes(input.DurationMinutes);
                             var manual = new StudyFlow.Shared.LessonInput(input.Participants[0].GroupId, teacher.Id, input.SubjectId, room.Id, slot.Date, slot.Start, end, input.EquipmentIds);
-                            if (UnavailabilityStore.Conflict(manual, blocks, input.Participants) is not null) continue;
+                            if (UnavailabilityStore.Conflict(manual, blocks, input.Participants) is {} unavailable) { firstUnavailable ??= unavailable; continue; }
                             var candidate = new OccupiedLesson("результат расчёта", placed.Count + 1, slot.Date.ToString("yyyy-MM-dd"), slot.Start.ToString("HH:mm"), end.ToString("HH:mm"),
                                 input.Participants.Select(p => new OccupiedGroup([$"groups:id:{p.GroupId}"], p.Subgroup)).ToArray(), [$"teachers:id:{teacher.Id}"], [$"rooms:id:{room.Id}"]);
                             var neighbours = byDate[candidate.Date].Concat(placedOccupancy.Where(p => p.Date == candidate.Date)).ToArray();
                             comparisons += neighbours.Length;
                             if (comparisons > 5000000) return Results.BadRequest(new { message = "Превышен предел проверки занятости. Сократите период или набор нагрузки." });
                             var result = ScheduleOccupancy.Validate(candidate, null, neighbours);
-                            if (result.Error is not null) continue;
+                            if (result.Error is not null) { firstConflict ??= result.Error; continue; }
                             warnings.UnionWith(result.Warnings);
                             chosen = new(workload.Id, number, input.SubjectId, input.Kind, input.Participants, teacher.Id, room.Id, slot.Date, slot.Start, end, input.EquipmentIds);
                             placedOccupancy.Add(candidate); break;
@@ -102,7 +104,12 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
                     }
                     if (chosen is not null) break;
                 }
-                if (chosen is null) { unplaced.Add(new(workload.Id, input.LessonCount - number + 1, "В календаре не найден свободный вариант. Последовательный поиск не гарантирует, что решения не существует.")); break; }
+                if (chosen is null)
+                {
+                    var detail = matching.Length == 0 ? "В периоде нагрузки нет интервала календаря подходящей длительности." :
+                        firstConflict is not null ? $"Один из конфликтов: {firstConflict}" : firstUnavailable is not null ? $"Одна из причин недоступности: {firstUnavailable}" : "Подходящие варианты не найдены.";
+                    unplaced.Add(new(workload.Id, input.LessonCount - number + 1, $"{detail} Последовательный поиск не гарантирует, что решения не существует.")); break;
+                }
                 placed.Add(chosen);
             }
         }

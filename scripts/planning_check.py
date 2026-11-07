@@ -68,6 +68,15 @@ assert edited_work['version']==2 and edited_work['input']['lessonCount']==13
 request('PUT',f"/api/planning/workload/{created_work['id']}",{'version':1,'input':work},dispatcher,409)
 request('DELETE',f"/api/planning/workload/{created_work['id']}?version=1",token=dispatcher,expected=409)
 assert request('GET','/api/planning/lessons',token=dispatcher)==[]
+flexible_input={**work,'participants':[{'groupId':groups[0],'subgroup':0}],'from':'2026-10-05','to':'2026-10-12','lessonCount':1}
+flexible=request('POST','/api/planning/workload',{'version':0,'input':flexible_input},dispatcher)
+constrained=request('POST','/api/planning/workload',{'version':0,'input':{**flexible_input,'to':'2026-10-05'}},dispatcher)
+priority=request('POST','/api/planning/workload-calculation/preview',{'calendarId':created_calendar['id'],'workloadIds':[flexible['id'],constrained['id']]},dispatcher)
+assert not priority['unplaced'] and {x['workloadId']:x['date'] for x in priority['placed']}=={constrained['id']:'2026-10-05',flexible['id']:'2026-10-12'},priority
+too_long=request('POST','/api/planning/workload',{'version':0,'input':{**flexible_input,'durationMinutes':120}},dispatcher)
+no_slot=request('POST','/api/planning/workload-calculation/preview',{'calendarId':created_calendar['id'],'workloadIds':[too_long['id']]},dispatcher)
+assert not no_slot['placed'] and 'длительности' in no_slot['unplaced'][0]['reason'],no_slot
+for row in (flexible,constrained,too_long): request('DELETE',f"/api/planning/workload/{row['id']}?version=1",token=dispatcher,expected=204)
 calculation_work=request('POST','/api/planning/workload',{'version':0,'input':{**work,'participants':[{'groupId':groups[0],'subgroup':1}],'from':'2026-10-05','to':'2026-10-12','lessonCount':2}},dispatcher)
 calculation={'calendarId':created_calendar['id'],'workloadIds':[calculation_work['id']]}
 request('POST','/api/planning/workload-calculation/preview',calculation,student,403)
