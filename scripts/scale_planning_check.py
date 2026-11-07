@@ -99,6 +99,40 @@ for index, one in enumerate(all_lessons):
             continue
         assert one['teacherId'] != two['teacherId'] and one['roomId'] != two['roomId'] and not ({p['groupId'] for p in one['participants']} & {p['groupId'] for p in two['participants']}), (one, two)
 report['independent_conflict_check'] = 'passed'
+
+# Повторяем ту же нагрузку при шести интервалах в неделю: около двух третей
+# теоретической вместимости аудиторий, до учёта их оборудования и недоступности.
+dense_slots = [slot for slot in slots if slot['weekday'] <= 3 and slot['startsAt'] in ('09:00', '10:45')]
+dense_calendar = planning('calendars', {'name': 'Тест масштаба: плотный календарь', 'from': start, 'to': end, 'slots': dense_slots, 'excludedDates': [], 'weeks': []})
+started = time.perf_counter()
+dense = call('POST', '/api/planning/workload-calculation/preview', {'calendarId': dense_calendar['id'], 'workloadIds': list(inputs)}, token)
+dense_seconds = round(time.perf_counter() - started, 3)
+dense_unplaced = sum(row['count'] for row in dense['unplaced'])
+assert len(dense['placed']) + dense_unplaced == 192, dense
+dense_weeks = collections.Counter()
+for lesson in dense['placed']:
+    source = inputs[lesson['workloadId']]
+    day = dt.date.fromisoformat(lesson['date'])
+    assert lesson['teacherId'] in source['teacherIds'] and lesson['subjectId'] == source['subjectId']
+    assert lesson['participants'] == source['participants'] and lesson['equipmentIds'] == source['equipmentIds']
+    assert room_equipment[lesson['roomId']] in source['equipmentIds']
+    assert start <= lesson['date'] <= end and day.isoweekday() <= 3 and lesson['startsAt'][:5] in ('09:00', '10:45')
+    assert (lesson['startsAt'][:5], lesson['endsAt'][:5]) in times[:2]
+    dense_weeks[(lesson['workloadId'], day - dt.timedelta(days=day.weekday()))] += 1
+    for block in blocks:
+        resource = lesson['teacherId'] if block['kind'] == 'teachers' else lesson['roomId'] if block['kind'] == 'rooms' else lesson['participants'][0]['groupId']
+        assert not (resource == block['resourceId'] and day.isoweekday() == 1 and lesson['startsAt'][:5] < block['endsAt'] and block['startsAt'] < lesson['endsAt'][:5]), (lesson, block)
+assert all(count <= 1 for count in dense_weeks.values()), dense_weeks
+dense_all = external_result['placed'] + dense['placed']
+for index, one in enumerate(dense_all):
+    for two in dense_all[index + 1:]:
+        if one['date'] != two['date'] or one['startsAt'] >= two['endsAt'] or two['startsAt'] >= one['endsAt']:
+            continue
+        assert one['teacherId'] != two['teacherId'] and one['roomId'] != two['roomId'] and not ({p['groupId'] for p in one['participants']} & {p['groupId'] for p in two['participants']}), (one, two)
+if dense_unplaced:
+    call('POST', f"/api/planning/workload-calculation/{dense['calculationId']}/apply", token=token, expected=409)
+report['dense_scenario'] = {'slots_per_week': len(dense_slots), 'theoretical_room_utilization_percent': round(100 * 192 / (len(dense_slots) * 4 * len(rooms)), 2), 'preview_seconds': dense_seconds, 'placed': len(dense['placed']), 'unplaced': dense_unplaced, 'placement_percent': round(100 * len(dense['placed']) / 192, 2), 'unplaced_reasons': dense['unplaced'], 'warnings': dense['warnings'], 'independent_conflict_check': 'passed', 'partial_apply': 'rejected' if dense_unplaced else 'not_applicable'}
+
 if unplaced:
     call('POST', f"/api/planning/workload-calculation/{result['calculationId']}/apply", token=token, expected=409)
     report['apply'] = 'partial_result_rejected'
