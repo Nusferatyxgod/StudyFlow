@@ -96,3 +96,29 @@ jobs:
           name: first-run-preview
           path: output/playwright/first-run-publication.png
           if-no-files-found: error
+  scale-planning:
+    # Все данные синтетические; отдельный runner и проект Compose.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cp .env.example .env
+      - run: docker compose -p studyflow-scale-ci up --build -d
+      - name: Синтетическая нагрузка и проверка конфликтов
+        run: |
+          set -a
+          source .env
+          set +a
+          for attempt in $(seq 1 60); do
+            if curl -fsS --max-time 5 http://localhost:5101/health/ready >/dev/null && curl -fsS --max-time 5 http://localhost:5102/health/ready >/dev/null && curl -fsS --max-time 5 http://localhost:5103/health/ready >/dev/null && curl -fsS --max-time 5 http://localhost:5104/health/ready >/dev/null; then break; fi
+            sleep 2
+          done
+          curl -fsS http://localhost:5102/health/ready >/dev/null
+          RUN_SCALE_TEST=1 python3 scripts/scale_planning_check.py
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: scale-planning-report
+          path: output/scale-test/report.json
+          if-no-files-found: ignore
+      - if: always()
+        run: docker compose -p studyflow-scale-ci logs && docker compose -p studyflow-scale-ci down
