@@ -56,3 +56,37 @@ jobs:
             output/playwright/calendar-form.png
             output/playwright/workload-form.png
           if-no-files-found: error
+  first-run:
+    # Отдельный runner и отдельный проект Compose: очистка только демоданных тестового стенда.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci && npx playwright install --with-deps chromium
+        working-directory: frontend
+      - run: cp .env.example .env
+      - run: docker compose -p studyflow-first-run-ci up --build -d
+      - name: Проверить первый запуск с пустыми справочниками
+        run: |
+          set -a
+          source .env
+          set +a
+          for attempt in $(seq 1 60); do
+            if curl -fsS --max-time 5 http://localhost:5101/health/ready >/dev/null && curl -fsS --max-time 5 http://localhost:5102/health/ready >/dev/null && curl -fsS --max-time 5 http://localhost:5103/health/ready >/dev/null && curl -fsS --max-time 5 http://localhost:5104/health/ready >/dev/null; then break; fi
+            sleep 2
+          done
+          curl -fsS http://localhost:5102/health/ready >/dev/null
+          cd frontend
+          RUN_EMPTY_SETUP_TEST=1 npx playwright test tests/first-run.spec.ts
+      - if: always()
+        run: docker compose -p studyflow-first-run-ci logs && docker compose -p studyflow-first-run-ci down
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: first-run-failure
+          path: frontend/test-results
+          if-no-files-found: ignore
