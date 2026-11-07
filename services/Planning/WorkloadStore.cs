@@ -4,7 +4,7 @@ using NpgsqlTypes;
 
 record WorkloadParticipant(int GroupId, int Subgroup);
 record WorkloadInput(string Kind, int SubjectId, WorkloadParticipant[] Participants, int[] TeacherIds,
-    DateOnly From, DateOnly To, int LessonCount, int DurationMinutes, int[] EquipmentIds, int? MaxPerWeek = null);
+    DateOnly From, DateOnly To, int LessonCount, int DurationMinutes, int[] EquipmentIds, int? MaxPerWeek = null, string[]? WeekLabels = null);
 record WorkloadChange(int Version, WorkloadInput Input);
 record WorkloadItem(int Id, int Version, WorkloadInput Input);
 
@@ -33,6 +33,7 @@ sealed class WorkloadStore(NpgsqlDataSource source, CatalogClient catalog)
         if (input is null || string.IsNullOrWhiteSpace(input.Kind) || input.Kind.Trim().Length > 100 ||
             input.From.Year is < 2000 or > 2100 || input.To.Year is < 2000 or > 2100 || input.From > input.To ||
             input.LessonCount is < 1 or > 1000 || input.DurationMinutes is < 1 or > 720 || input.MaxPerWeek is < 1 or > 50 ||
+            input.WeekLabels is { Length: > 20 } || input.WeekLabels is {} weekLabels && (weekLabels.Any(x => string.IsNullOrWhiteSpace(x) || x.Trim().Length > 100) || weekLabels.Select(x => x.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Count() != weekLabels.Length) ||
             input.Participants is null || input.Participants.Length is < 1 or > 100 || input.Participants.Any(p => p is null || p.GroupId <= 0 || p.Subgroup < 0 || p.Subgroup > 100) ||
             input.Participants.Select(p => (p.GroupId, p.Subgroup)).Distinct().Count() != input.Participants.Length ||
             input.TeacherIds is null || input.TeacherIds.Length > 100 || input.TeacherIds.Any(x => x <= 0) || input.TeacherIds.Distinct().Count() != input.TeacherIds.Length ||
@@ -44,7 +45,7 @@ sealed class WorkloadStore(NpgsqlDataSource source, CatalogClient catalog)
             input.TeacherIds.Any(t => !data["teachers"].Any(x => x.Id == t && x.SubjectIds.Contains(input.SubjectId))) ||
             input.EquipmentIds.Any(e => !data["equipment"].Any(x => x.Id == e)))
             return Results.Conflict(new { message = "Запись справочника не найдена или преподаватель не закреплён за дисциплиной. Обновите справочники." });
-        input = input with { Kind = input.Kind.Trim(), TeacherIds = input.TeacherIds.Order().ToArray(), EquipmentIds = input.EquipmentIds.Order().ToArray() };
+        input = input with { Kind = input.Kind.Trim(), TeacherIds = input.TeacherIds.Order().ToArray(), EquipmentIds = input.EquipmentIds.Order().ToArray(), WeekLabels = input.WeekLabels?.Select(x => x.Trim()).Order(StringComparer.OrdinalIgnoreCase).ToArray() };
         await using var connection = await source.OpenConnectionAsync(ct);
         await using var tx = await connection.BeginTransactionAsync(ct);
         await PlanningStore.Lock(connection, tx, ct);

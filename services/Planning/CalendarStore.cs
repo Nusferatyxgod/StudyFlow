@@ -3,7 +3,8 @@ using Npgsql;
 using NpgsqlTypes;
 
 record CalendarSlot(int Weekday, TimeOnly StartsAt, TimeOnly EndsAt);
-record CalendarInput(string Name, DateOnly From, DateOnly To, CalendarSlot[] Slots, DateOnly[] ExcludedDates);
+record CalendarWeek(DateOnly Start, string Label);
+record CalendarInput(string Name, DateOnly From, DateOnly To, CalendarSlot[] Slots, DateOnly[] ExcludedDates, CalendarWeek[]? Weeks = null);
 record CalendarChange(int Version, CalendarInput Input);
 record CalendarItem(int Id, int Version, CalendarInput Input);
 
@@ -26,11 +27,12 @@ sealed class CalendarStore(NpgsqlDataSource source)
             input.Slots is null || input.Slots.Length is < 1 or > 140 || input.Slots.Any(s => s is null || s.Weekday is < 1 or > 7 ||
                 s.StartsAt >= s.EndsAt || s.StartsAt.Second != 0 || s.EndsAt.Second != 0 || s.StartsAt.Ticks % TimeSpan.TicksPerMinute != 0 || s.EndsAt.Ticks % TimeSpan.TicksPerMinute != 0) ||
             input.ExcludedDates is null || input.ExcludedDates.Length > 731 || input.ExcludedDates.Distinct().Count() != input.ExcludedDates.Length ||
-            input.ExcludedDates.Any(d => d < input.From || d > input.To))
+            input.ExcludedDates.Any(d => d < input.From || d > input.To) ||
+            input.Weeks is { Length: > 110 } || input.Weeks is {} weeks && (weeks.Any(w => w is null || w.Start.DayOfWeek != DayOfWeek.Monday || w.Start < input.From.AddDays(-6) || w.Start > input.To || string.IsNullOrWhiteSpace(w.Label) || w.Label.Trim().Length > 100) || weeks.Select(w => w.Start).Distinct().Count() != weeks.Length))
             return Results.BadRequest(new { message = "Проверьте название, период до двух лет, интервалы дней недели и исключённые даты внутри периода." });
         if (input.Slots.GroupBy(s => s.Weekday).Any(day => day.OrderBy(s => s.StartsAt).Zip(day.OrderBy(s => s.StartsAt).Skip(1), (a, b) => a.EndsAt > b.StartsAt).Any(overlap => overlap)))
             return Results.BadRequest(new { message = "Интервалы одного дня недели не должны пересекаться." });
-        input = input with { Name = input.Name.Trim(), Slots = input.Slots.OrderBy(s => s.Weekday).ThenBy(s => s.StartsAt).ToArray(), ExcludedDates = input.ExcludedDates.Order().ToArray() };
+        input = input with { Name = input.Name.Trim(), Slots = input.Slots.OrderBy(s => s.Weekday).ThenBy(s => s.StartsAt).ToArray(), ExcludedDates = input.ExcludedDates.Order().ToArray(), Weeks = input.Weeks?.Select(w => w with { Label = w.Label.Trim() }).OrderBy(w => w.Start).ToArray() };
         await using var connection = await source.OpenConnectionAsync(ct);
         await using var tx = await connection.BeginTransactionAsync(ct);
         await PlanningStore.Lock(connection, tx, ct);
@@ -47,6 +49,13 @@ sealed class CalendarStore(NpgsqlDataSource source)
         }
         await tx.CommitAsync(ct);
         return Results.Ok(new CalendarItem(savedId, version, input));
+    }
+    internal static bool AllowsWeek(CalendarInput calendar, WorkloadInput workload, DateOnly date)
+    {
+        if (workload.WeekLabels is not { Length: > 0 }) return true;
+        var start = WorkloadCalculation.WeekStart(date);
+        var label = calendar.Weeks?.FirstOrDefault(w => w.Start == start)?.Label;
+        return label is not null && workload.WeekLabels.Contains(label, StringComparer.OrdinalIgnoreCase);
     }
     public async Task<IResult> Delete(int id, int version, CancellationToken ct)
     {

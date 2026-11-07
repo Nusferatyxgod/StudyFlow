@@ -7,7 +7,7 @@ static class BoundedScheduleSearch
     private record Demand(int Number, WorkloadItem Workload, Candidate[] Candidates);
 
     public static BoundedSearchResult Find(WorkloadItem[] workloads, Dictionary<int, int> assigned,
-        (DateOnly Date, TimeOnly Start, TimeOnly End)[] slots, Dictionary<string, CatalogItem[]> data,
+        (DateOnly Date, TimeOnly Start, TimeOnly End)[] slots, CalendarInput calendar, Dictionary<string, CatalogItem[]> data,
         ILookup<string, OccupiedLesson> occupied, IReadOnlyList<UnavailabilityItem> blocks,
         Dictionary<(int WorkloadId, DateOnly Week), int> weeks, CancellationToken ct)
     {
@@ -26,7 +26,7 @@ static class BoundedScheduleSearch
             var capacity = groups.DistinctBy(g => g!.Id).Sum(g => g!.StudentCount!.Value);
             var rooms = data["rooms"].Where(r => r.Capacity >= capacity && (input.EquipmentIds.Length == 0 || r.EquipmentKnown && input.EquipmentIds.All(r.EquipmentIds.Contains))).OrderBy(r => r.Name).ThenBy(r => r.Id).ToArray();
             var candidates = new List<Candidate>();
-            foreach (var slot in slots.Where(s => s.Date >= input.From && s.Date <= input.To && (s.End - s.Start).TotalMinutes >= input.DurationMinutes))
+            foreach (var slot in slots.Where(s => s.Date >= input.From && s.Date <= input.To && CalendarStore.AllowsWeek(calendar, input, s.Date) && (s.End - s.Start).TotalMinutes >= input.DurationMinutes))
             foreach (var teacher in teachers)
             foreach (var room in rooms)
             {

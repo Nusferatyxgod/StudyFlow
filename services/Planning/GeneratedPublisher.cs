@@ -143,7 +143,7 @@ sealed class GeneratedPublisher(NpgsqlDataSource source, CatalogClient catalog, 
                         lesson.Date < workload.From || lesson.Date > workload.To || (lesson.EndsAt - lesson.StartsAt).TotalMinutes != workload.DurationMinutes ||
                         !lesson.Participants.Select(p => (p.GroupId, p.Subgroup)).ToHashSet().SetEquals(workload.Participants.Select(p => (p.GroupId, p.Subgroup))) ||
                         !lesson.EquipmentIds.ToHashSet().SetEquals(workload.EquipmentIds) ||
-                        lesson.Date < calendar!.From || lesson.Date > calendar.To || calendar.ExcludedDates.Contains(lesson.Date) ||
+                        lesson.Date < calendar!.From || lesson.Date > calendar.To || calendar.ExcludedDates.Contains(lesson.Date) || !CalendarStore.AllowsWeek(calendar, workload, lesson.Date) ||
                         !calendar.Slots.Any(s => s.Weekday == weekday && s.StartsAt <= lesson.StartsAt && s.EndsAt >= lesson.EndsAt))
                         return Results.Conflict(new { message = $"Занятие нагрузки №{lesson.WorkloadId} не соответствует текущим нагрузке или календарю. Исправьте черновик или выполните новый расчёт." });
                 }

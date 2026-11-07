@@ -4,13 +4,14 @@ import { api, errorMessage } from './api'
 import type { Data, Session } from './CatalogPanel'
 
 type Participant = { groupId: number; subgroup: number }
-type Input = { kind: string; subjectId: number; participants: Participant[]; teacherIds: number[]; from: string; to: string; lessonCount: number; durationMinutes: number; equipmentIds: number[]; maxPerWeek: number | null }
+type Input = { kind: string; subjectId: number; participants: Participant[]; teacherIds: number[]; from: string; to: string; lessonCount: number; durationMinutes: number; equipmentIds: number[]; maxPerWeek: number | null; weekLabels: string[] | null }
 type Item = { id: number; version: number; input: Input; assignedCount: number }
-const blank = (): Input => ({ kind: '', subjectId: 0, participants: [], teacherIds: [], from: '', to: '', lessonCount: 0, durationMinutes: 0, equipmentIds: [], maxPerWeek: null })
+const blank = (): Input => ({ kind: '', subjectId: 0, participants: [], teacherIds: [], from: '', to: '', lessonCount: 0, durationMinutes: 0, equipmentIds: [], maxPerWeek: null, weekLabels: [] })
 
 export default function WorkloadPanel({ session, data, loadingCatalog, draftRevision }: { session: Session; data: Data; loadingCatalog: boolean; draftRevision: number }) {
   const [items, setItems] = useState<Item[]>([])
   const [input, setInput] = useState<Input>(blank)
+  const [weekLabels, setWeekLabels] = useState('')
   const [editing, setEditing] = useState<Item | null>(null)
   const [deleting, setDeleting] = useState<Item | null>(null)
   const [loading, setLoading] = useState(true)
@@ -26,12 +27,12 @@ export default function WorkloadPanel({ session, data, loadingCatalog, draftRevi
       .catch(e => { if (!controller.signal.aborted) { setError(errorMessage(e)); setLoading(false) } })
     return () => controller.abort()
   }, [session.token, refresh, draftRevision])
-  function reset() { setEditing(null); setDeleting(null); setInput(blank()) }
+  function reset() { setEditing(null); setDeleting(null); setInput(blank()); setWeekLabels('') }
   function reload() { setLoading(true); setRefresh(x => x + 1) }
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setError(''); setMessage(''); setBusy(true)
     try {
-      await api(`/api/planning/workload${editing ? `/${editing.id}` : ''}`, { method: editing ? 'PUT' : 'POST', body: JSON.stringify({ version: editing?.version ?? 0, input }) }, session.token)
+      await api(`/api/planning/workload${editing ? `/${editing.id}` : ''}`, { method: editing ? 'PUT' : 'POST', body: JSON.stringify({ version: editing?.version ?? 0, input: { ...input, weekLabels: weekLabels.split(',').map(x => x.trim()).filter(Boolean) } }) }, session.token)
       reset(); setMessage('Нагрузка сохранена. Занятия ещё не созданы.'); reload()
     } catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
   }
@@ -56,10 +57,11 @@ export default function WorkloadPanel({ session, data, loadingCatalog, draftRevi
       <p>Сохранено в рассчитанных черновиках: {item.assignedCount} из {item.input.lessonCount}; осталось: {Math.max(0, item.input.lessonCount - item.assignedCount)}.</p>
       {item.assignedCount > item.input.lessonCount && <p role="alert">В черновиках больше занятий, чем указано в нагрузке. Исправьте нагрузку или черновики.</p>}
       <p>Максимум в неделю: {item.input.maxPerWeek ?? 'не задан'}</p>
+      <p>Разрешённые типы недель: {(item.input.weekLabels ?? []).join(', ') || 'все'}</p>
       <p>Участники: {item.input.participants.map(p => `${name('groups', p.groupId)}${p.subgroup ? `, подгруппа ${p.subgroup}` : ', вся группа'}`).join('; ')}</p>
       <p>Допустимые преподаватели: {item.input.teacherIds.map(id => name('teachers', id)).join(', ') || 'не указаны'}</p>
       <p>Необходимое оборудование: {item.input.equipmentIds.map(id => name('equipment', id)).join(', ') || 'не задано'}</p>
-      {canEdit && <div className="actions"><button disabled={busy} onClick={() => { setEditing(item); setDeleting(null); setInput(item.input); setError(''); setMessage('') }}>Изменить нагрузку №{item.id}</button><button disabled={busy} onClick={() => setDeleting(item)}>Удалить нагрузку №{item.id}</button></div>}
+      {canEdit && <div className="actions"><button disabled={busy} onClick={() => { setEditing(item); setDeleting(null); setInput(item.input); setWeekLabels((item.input.weekLabels ?? []).join(', ')); setError(''); setMessage('') }}>Изменить нагрузку №{item.id}</button><button disabled={busy} onClick={() => setDeleting(item)}>Удалить нагрузку №{item.id}</button></div>}
     </li>)}</ul>{!items.length && <p>Записей пока нет.</p>}</>}
     {deleting && <div className="card"><p>Удалить нагрузку №{deleting.id}?</p><button disabled={busy} onClick={() => void remove()}>Подтвердить удаление нагрузки</button> <button disabled={busy} onClick={() => setDeleting(null)}>Отмена</button></div>}
     {canEdit && <form className="card" onSubmit={save}><h3>{editing ? `Изменение нагрузки №${editing.id}` : 'Новая нагрузка'}</h3><fieldset disabled={busy || loading || loadingCatalog}>
@@ -70,6 +72,7 @@ export default function WorkloadPanel({ session, data, loadingCatalog, draftRevi
       <label htmlFor="workload-count">Количество занятий</label><input id="workload-count" type="number" min={1} max={1000} required value={input.lessonCount || ''} onChange={e => setInput({ ...input, lessonCount: Number(e.target.value) })} />
       <label htmlFor="workload-duration">Длительность занятия, минут</label><input id="workload-duration" type="number" min={1} max={720} required value={input.durationMinutes || ''} onChange={e => setInput({ ...input, durationMinutes: Number(e.target.value) })} />
       <label htmlFor="workload-weekly">Максимум занятий в неделю (пусто — без ограничения)</label><input id="workload-weekly" type="number" min={1} max={50} value={input.maxPerWeek ?? ''} onChange={e => setInput({ ...input, maxPerWeek: e.target.value === '' ? null : Number(e.target.value) })} /><p>Неделя считается с понедельника по воскресенье. Верхняя и нижняя недели не определяются автоматически.</p>
+      <label htmlFor="workload-week-labels">Разрешённые типы недель через запятую (пусто — все)</label><input id="workload-week-labels" value={weekLabels} onChange={e => setWeekLabels(e.target.value)} /><p>Названия должны совпадать с явной разметкой календаря. Неразмеченные недели при заданных типах не используются.</p>
       <fieldset><legend>Группы и подгруппы</legend><p>Отметьте участников общей пары; 0 означает всю группу.</p>{data.groups.map(g => { const selected = input.participants.find(p => p.groupId === g.id); return <div key={g.id}><label className="check"><input type="checkbox" checked={!!selected} onChange={() => setInput({ ...input, participants: selected ? input.participants.filter(p => p.groupId !== g.id) : [...input.participants, { groupId: g.id, subgroup: 0 }] })} />{g.name}</label>{selected && <label>Подгруппа {g.name}<input type="number" min={0} max={100} value={selected.subgroup} onChange={e => setInput({ ...input, participants: input.participants.map(p => p.groupId === g.id ? { ...p, subgroup: Number(e.target.value) } : p) })} /></label>}</div> })}</fieldset>
       <fieldset><legend>Допустимые преподаватели</legend><p>Не выбирайте преподавателей, если назначение пока неизвестно.</p>{teachers.map(t => <label className="check" key={t.id}><input type="checkbox" checked={input.teacherIds.includes(t.id)} onChange={() => toggle('teacherIds', t.id)} />{t.name}</label>)}{!teachers.length && <p>Закреплённые преподаватели не найдены.</p>}</fieldset>
       <fieldset><legend>Требуемое оборудование</legend>{data.equipment.map(x => <label className="check" key={x.id}><input type="checkbox" checked={input.equipmentIds.includes(x.id)} onChange={() => toggle('equipmentIds', x.id)} />{x.name}</label>)}</fieldset>

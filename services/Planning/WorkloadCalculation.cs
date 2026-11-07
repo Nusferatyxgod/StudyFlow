@@ -84,7 +84,7 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
         HashSet<string>? bestWarnings = null;
         long attempts = 0;
         long comparisons = 0;
-        int MatchingSlotCount(WorkloadItem w) => slots.Count(s => s.Date >= w.Input.From && s.Date <= w.Input.To && (s.End - s.Start).TotalMinutes >= w.Input.DurationMinutes);
+        int MatchingSlotCount(WorkloadItem w) => slots.Count(s => s.Date >= w.Input.From && s.Date <= w.Input.To && CalendarStore.AllowsWeek(calendar.Input, w.Input, s.Date) && (s.End - s.Start).TotalMinutes >= w.Input.DurationMinutes);
         for (var pass = 0; pass < 2; pass++)
         {
         var placed = new List<CalculatedLesson>();
@@ -108,7 +108,7 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
                 teachers.Length != input.TeacherIds.Length ? "Выбранный преподаватель удалён или больше не закреплён за дисциплиной." : missingSize ? "Численность группы неизвестна; вместимость проверить невозможно." :
                 rooms.Length == 0 ? "Нет аудитории с подтверждённой вместимостью и необходимым оснащением." : null;
             if (reason is not null) { unplaced.Add(new(workload.Id, remaining, reason)); continue; }
-            var matching = slots.Where(s => s.Date >= input.From && s.Date <= input.To && (s.End - s.Start).TotalMinutes >= input.DurationMinutes).ToArray();
+            var matching = slots.Where(s => s.Date >= input.From && s.Date <= input.To && CalendarStore.AllowsWeek(calendar.Input, input, s.Date) && (s.End - s.Start).TotalMinutes >= input.DurationMinutes).ToArray();
             for (var number = 1; number <= remaining; number++)
             {
                 CalculatedLesson? chosen = null;
@@ -159,7 +159,7 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
                 if (chosen is null)
                 {
                     retryUseful |= firstConflict is not null;
-                    var detail = matching.Length == 0 ? "В периоде нагрузки нет интервала календаря подходящей длительности." :
+                    var detail = matching.Length == 0 ? "В периоде нагрузки нет интервала подходящей длительности на разрешённой размеченной неделе." :
                         firstConflict is not null ? $"Один из конфликтов: {firstConflict}" : firstUnavailable is not null ? $"Одна из причин недоступности: {firstUnavailable}" : weeklyLimit ? "Достигнут максимум занятий в неделю." : "Подходящие варианты не найдены.";
                     unplaced.Add(new(workload.Id, remaining - number + 1, $"{detail} Последовательный поиск не гарантирует, что решения не существует.")); break;
                 }
@@ -176,7 +176,7 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
         var finalWarnings = bestWarnings!;
         if (finalUnplaced.Count > 0 && workloads.Sum(w => w.Input.LessonCount - assigned.GetValueOrDefault(w.Id)) <= 12)
         {
-            var search = BoundedScheduleSearch.Find(workloads.ToArray(), assigned, slots.ToArray(), data, byDate, blocks, weeks, ct);
+            var search = BoundedScheduleSearch.Find(workloads.ToArray(), assigned, slots.ToArray(), calendar.Input, data, byDate, blocks, weeks, ct);
             if (search.Found) { finalPlaced = search.Lessons.ToList(); finalUnplaced = []; finalWarnings = search.Warnings.ToHashSet(); }
             else if (search.LimitReached) finalWarnings.Add("Ограниченный поиск остановлен по пределу; показан лучший последовательный результат.");
         }
@@ -379,7 +379,7 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
         }
         var weekday = change.Date.DayOfWeek == DayOfWeek.Sunday ? 7 : (int)change.Date.DayOfWeek;
         if (change.Date < calendar.From || change.Date > calendar.To || change.Date < workload.From || change.Date > workload.To || calendar.ExcludedDates.Contains(change.Date) ||
-            (change.EndsAt - change.StartsAt).TotalMinutes != workload.DurationMinutes || !calendar.Slots.Any(s => s.Weekday == weekday && s.StartsAt <= change.StartsAt && s.EndsAt >= change.EndsAt) ||
+            (change.EndsAt - change.StartsAt).TotalMinutes != workload.DurationMinutes || !CalendarStore.AllowsWeek(calendar, workload, change.Date) || !calendar.Slots.Any(s => s.Weekday == weekday && s.StartsAt <= change.StartsAt && s.EndsAt >= change.EndsAt) ||
             !workload.TeacherIds.Contains(change.TeacherId))
             return Results.Conflict(new { message = "Дата, длительность, интервал или преподаватель не соответствуют исходным календарю и нагрузке." });
         if (workload.MaxPerWeek is {} maximum)

@@ -115,6 +115,24 @@ request('POST',f"/api/planning/generated-drafts/{source_draft['id']}/publication
 request('DELETE',f"/api/planning/generated-drafts/{source_draft['id']}",token=dispatcher,expected=204)
 request('DELETE',f"/api/planning/workload/{source_work['id']}?version=3",token=dispatcher,expected=204)
 request('DELETE',f"/api/planning/calendars/{weekly_calendar['id']}?version=2",token=dispatcher,expected=204)
+marked_input={'name':'Явные недели','from':'2026-09-07','to':'2026-09-21','slots':[{'weekday':1,'startsAt':'09:00','endsAt':'10:30'}],'excludedDates':[],
+              'weeks':[{'start':'2026-09-07','label':'Верхняя'},{'start':'2026-09-14','label':'Нижняя'}]}
+request('POST','/api/planning/calendars',{'version':0,'input':{**marked_input,'weeks':[{'start':'2026-09-08','label':'Верхняя'}]}},dispatcher,400)
+marked_calendar=request('POST','/api/planning/calendars',{'version':0,'input':marked_input},dispatcher)
+marked_work_input={**flexible_input,'from':'2026-09-07','to':'2026-09-21','weekLabels':['верхняя']}
+marked_work=request('POST','/api/planning/workload',{'version':0,'input':marked_work_input},dispatcher)
+marked_plan=request('POST','/api/planning/workload-calculation/preview',{'calendarId':marked_calendar['id'],'workloadIds':[marked_work['id']]},dispatcher)
+assert len(marked_plan['placed'])==1 and marked_plan['placed'][0]['date']=='2026-09-07',marked_plan
+unmarked_work=request('POST','/api/planning/workload',{'version':0,'input':{**marked_work_input,'weekLabels':['Неизвестная']}},dispatcher)
+unmarked_plan=request('POST','/api/planning/workload-calculation/preview',{'calendarId':marked_calendar['id'],'workloadIds':[unmarked_work['id']]},dispatcher)
+assert not unmarked_plan['placed'] and unmarked_plan['unplaced'][0]['count']==1,unmarked_plan
+marked_draft=request('POST',f"/api/planning/workload-calculation/{marked_plan['calculationId']}/apply",token=dispatcher)
+request('PUT',f"/api/planning/calendars/{marked_calendar['id']}",{'version':1,'input':{**marked_input,'weeks':[{'start':'2026-09-07','label':'Нижняя'}]}},dispatcher)
+marked_publication=request('POST',f"/api/planning/generated-drafts/{marked_draft['id']}/publication-preview",token=dispatcher)
+request('POST',f"/api/planning/generated-drafts/{marked_draft['id']}/publication-plans/{marked_publication['id']}/confirm",token=dispatcher,expected=409)
+request('DELETE',f"/api/planning/generated-drafts/{marked_draft['id']}",token=dispatcher,expected=204)
+for row in (marked_work,unmarked_work): request('DELETE',f"/api/planning/workload/{row['id']}?version=1",token=dispatcher,expected=204)
+request('DELETE',f"/api/planning/calendars/{marked_calendar['id']}?version=2",token=dispatcher,expected=204)
 retry_block=request('POST','/api/planning/unavailability',{'version':0,'input':{'kind':'teachers','resourceId':teachers[0],'date':'2026-10-12','startsAt':'09:00','endsAt':'10:30','reason':'Заседание'}},dispatcher)
 retry_flexible=request('POST','/api/planning/workload',{'version':0,'input':{**flexible_input,'teacherIds':[teachers[1]]}},dispatcher)
 retry_constrained=request('POST','/api/planning/workload',{'version':0,'input':{**flexible_input,'teacherIds':[teachers[0]]}},dispatcher)
