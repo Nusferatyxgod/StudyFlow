@@ -19,6 +19,7 @@ routes.AddEndpointFilter(async (context,next)=>
     {return Results.Json(new {message="Зависимый сервис временно недоступен. Повторите запрос."},statusCode:503);}
 });
 routes.MapGet("/lessons",async (PlanningStore store,CancellationToken ct)=>Results.Ok(await store.List(ct)));
+routes.MapPost("/suggestions",(SuggestionInput input,PlanningStore store,HttpContext http,CancellationToken ct)=>store.Suggest(input,http,ct));
 routes.MapPost("/lessons",(LessonInput input,PlanningStore store,HttpContext http,CancellationToken ct)=>store.Save(null,input,http,ct));
 routes.MapPut("/lessons/{id:int}",(int id,LessonInput input,PlanningStore store,HttpContext http,CancellationToken ct)=>store.Save(id,input,http,ct));
 routes.MapDelete("/lessons/{id:int}",(int id,PlanningStore store,CancellationToken ct)=>store.Delete(id,ct));

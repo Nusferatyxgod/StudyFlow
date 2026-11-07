@@ -56,6 +56,20 @@ with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
     outcomes=list(pool.map(lambda _: request('POST','/api/planning/lessons',a,dispatcher,expected=None),range(2)))
 assert sorted(x[0] for x in outcomes)==[200,409],outcomes
 first=next(x[1] for x in outcomes if x[0]==200)
+# Suggestions use the existing group/subject, find qualified teachers and rooms,
+# and exclude occupied group slots without changing the draft.
+suggestion={'groupId':groups[0],'subjectId':subject,'date':'2026-10-05',
+            'slots':[{'startsAt':'09:00','endsAt':'10:30'},{'startsAt':'10:30','endsAt':'12:00'}],
+            'equipmentIds':[equipment]}
+request('POST','/api/planning/suggestions',suggestion,student,403)
+request('POST','/api/planning/suggestions',{**suggestion,'slots':[{'startsAt':'12:00','endsAt':'10:00'}]},dispatcher,400)
+options=request('POST','/api/planning/suggestions',suggestion,dispatcher)
+assert len(options['options'])==4 and all(x['startsAt'].startswith('10:30') for x in options['options']),options
+assert len(request('GET','/api/planning/lessons',token=dispatcher))==1
+save(options['options'][0],200)
+save(options['options'][1],409) # Same group became occupied after the preview.
+added=next(x for x in request('GET','/api/planning/lessons',token=dispatcher) if x['id']!=first['id'])
+request('DELETE',f"/api/planning/lessons/{added['id']}",token=dispatcher,expected=204)
 # Each resource is checked independently, adjacent times and different dates are allowed.
 for field in ['groupId','teacherId','roomId']:
     candidate={**a,'groupId':groups[1],'teacherId':teachers[1],'roomId':rooms[1],field:a[field]}

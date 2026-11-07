@@ -2,6 +2,7 @@ using System.Text.Json;
 using Npgsql;
 using NpgsqlTypes;
 using StudyFlow.Shared;
+record SuggestionInput(int GroupId, int SubjectId, DateOnly Date, TimeSlot[] Slots, int[]? EquipmentIds);
 sealed class PlanningStore(NpgsqlDataSource source,IHttpClientFactory clients,IConfiguration config,CatalogClient catalog,OccupancyReader occupancy)
 {
     private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
@@ -24,6 +25,54 @@ sealed class PlanningStore(NpgsqlDataSource source,IHttpClientFactory clients,IC
     }
     public async Task<List<DraftLesson>> List(CancellationToken ct)
     { await using var connection=await source.OpenConnectionAsync(ct);return await Read(connection,null,ct); }
+    public async Task<IResult> Suggest(SuggestionInput request, HttpContext http, CancellationToken ct)
+    {
+        if (request.Date.Year is < 2000 or > 2100 || request.Slots is null || request.Slots.Length is < 1 or > 20 ||
+            request.EquipmentIds is { Length: > 100 } || (request.EquipmentIds ?? []).Any(id => id <= 0))
+            return Results.BadRequest(new { message = "Укажите дату, от 1 до 20 интервалов и корректные требования к оборудованию." });
+        var intervals = new List<(TimeOnly Start, TimeOnly End)>();
+        foreach (var slot in request.Slots)
+        {
+            if (slot is null || !TimeOnly.TryParseExact(slot.StartsAt, "HH:mm", out var start) ||
+                !TimeOnly.TryParseExact(slot.EndsAt, "HH:mm", out var end) || start >= end)
+                return Results.BadRequest(new { message = "Укажите интервалы HH:mm: начало раньше окончания." });
+            if (!intervals.Contains((start, end))) intervals.Add((start, end));
+        }
+        var data = await catalog.ReadAsync(http, ct);
+        if (!data["groups"].Any(x => x.Id == request.GroupId) || !data["subjects"].Any(x => x.Id == request.SubjectId) ||
+            (request.EquipmentIds ?? []).Any(id => !data["equipment"].Any(x => x.Id == id)))
+            return Results.BadRequest(new { message = "Группа, дисциплина или оборудование не найдены. Обновите справочники." });
+        var teachers = data["teachers"].Where(x => x.SubjectIds.Contains(request.SubjectId)).OrderBy(x => x.Name).ThenBy(x => x.Id).ToArray();
+        var rooms = data["rooms"].OrderBy(x => x.Name).ThenBy(x => x.Id).ToArray();
+        if ((long)teachers.Length * rooms.Length * intervals.Count > 200000)
+            return Results.BadRequest(new { message = "Слишком много сочетаний для полного поиска. Сократите число интервалов." });
+        await using var connection = await source.OpenConnectionAsync(ct);
+        await using var tx = await connection.BeginTransactionAsync(ct);
+        await Lock(connection, tx, ct);
+        var occupied = await occupancy.Read(connection, tx, data, [request.Date.ToString("yyyy-MM-dd")], null, null, ct);
+        if ((long)teachers.Length * rooms.Length * intervals.Count * Math.Max(occupied.Length, 1) > 5000000)
+            return Results.BadRequest(new { message = "Слишком много сочетаний для полной проверки занятости. Сократите число интервалов." });
+        var model = new ScheduleOccupancy(data);
+        var options = new List<LessonInput>();
+        var warnings = new HashSet<string>();
+        var eligibleRooms = new HashSet<int>();
+        foreach (var slot in intervals.OrderBy(x => x.Start))
+            foreach (var teacher in teachers)
+                foreach (var room in rooms)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var candidate = new LessonInput(request.GroupId, teacher.Id, request.SubjectId, room.Id, request.Date, slot.Start, slot.End, request.EquipmentIds ?? []);
+                    if (CatalogClient.Validate(candidate, data) is not null) continue;
+                    eligibleRooms.Add(room.Id);
+                    var result = ScheduleOccupancy.Validate(model.Manual(new(0, candidate)), null, occupied);
+                    if (result.Error is not null) continue;
+                    warnings.UnionWith(result.Warnings);
+                    if (options.Count < 50) options.Add(candidate);
+                }
+        await tx.CommitAsync(ct);
+        return Results.Ok(new { options, warnings, qualifiedTeachers = teachers.Length, eligibleRooms = eligibleRooms.Count,
+            notice = "Показано до 50 вариантов. Занятость и справочники повторно проверяются при сохранении. Нормативная нагрузка и доступность преподавателей вне сохранённых занятий пока не учитываются." });
+    }
     private static string? Conflicts(LessonInput input,IEnumerable<DraftLesson> lessons,int? except=null)
     {
         foreach(var lesson in lessons.Where(x=>x.Id!=except))

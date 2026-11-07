@@ -48,7 +48,7 @@ sealed class OccupancyReader(PublishedClient published)
         }
         return new(null,warnings.ToArray());
     }
-    private async Task<OccupiedLesson[]> Read(NpgsqlConnection connection,NpgsqlTransaction tx,Dictionary<string,CatalogItem[]> data,
+    internal async Task<OccupiedLesson[]> Read(NpgsqlConnection connection,NpgsqlTransaction tx,Dictionary<string,CatalogItem[]> data,
         string[] dates,Guid? draftId,int? manualId,CancellationToken ct)
     {
         var selectedDates=dates.ToHashSet();
