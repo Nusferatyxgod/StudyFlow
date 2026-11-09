@@ -152,6 +152,20 @@ for teacher_id in (teachers[0],teachers[1],third_teacher):
 searched=request('POST','/api/planning/workload-calculation/preview',{'calendarId':search_calendar['id'],'workloadIds':[row['id'] for row in search_rows]},dispatcher)
 assert not searched['unplaced'] and {x['workloadId']:x['date'] for x in searched['placed']}=={search_rows[1]['id']:'2026-10-05',search_rows[0]['id']:'2026-10-12',search_rows[2]['id']:'2026-10-19'},searched
 assert searched['searchMethod']=='cp-sat', searched
+# Модель разрешает занятия разных подгрупп одновременно, но запрещает пару всей группы в то же время.
+subgroup_group=entry('groups','CP-SAT подгруппы',studentCount=20)
+subgroup_teachers=[entry('teachers',f'CP-SAT преподаватель подгруппы {i}',subjectIds=[subject]) for i in range(3)]
+subgroup_room=entry('rooms','CP-SAT аудитория подгрупп',capacity=30,roomType='Лекционная',equipmentIds=[equipment])
+subgroup_work=[]
+for subgroup,teacher_id in [(1,subgroup_teachers[0]),(2,subgroup_teachers[1]),(0,subgroup_teachers[2])]:
+    subgroup_work.append(request('POST','/api/planning/workload',{'version':0,'input':{**flexible_input,'participants':[{'groupId':subgroup_group,'subgroup':subgroup}],'teacherIds':[teacher_id],'to':'2026-10-05'}},dispatcher))
+subgroup_result=request('POST','/api/planning/workload-calculation/preview',{'calendarId':search_calendar['id'],'workloadIds':[row['id'] for row in search_rows+subgroup_work]},dispatcher)
+assert subgroup_result['searchMethod']=='cp-sat' and len(subgroup_result['placed'])==5 and sum(x['count'] for x in subgroup_result['unplaced'])==1,subgroup_result
+subgroup_placed=[x for x in subgroup_result['placed'] if x['workloadId'] in [row['id'] for row in subgroup_work]]
+assert {x['participants'][0]['subgroup'] for x in subgroup_placed}=={1,2},subgroup_placed
+assert len({x['roomId'] for x in subgroup_placed})==2 and len({x['teacherId'] for x in subgroup_placed})==2,subgroup_placed
+request('POST',f"/api/planning/workload-calculation/{subgroup_result['calculationId']}/apply",token=dispatcher,expected=409)
+for row in subgroup_work: request('DELETE',f"/api/planning/workload/{row['id']}?version=1",token=dispatcher,expected=204)
 # Больше прежних 12 занятий: трудная тройка и десять занятий на следующих неделях.
 large_calendar=request('POST','/api/planning/calendars',{'version':0,'input':{'name':'CP-SAT больше 12','from':'2026-10-05','to':'2026-12-28','slots':[{'weekday':1,'startsAt':'09:00','endsAt':'10:30'}],'excludedDates':[]}},dispatcher)
 large_extra=request('POST','/api/planning/workload',{'version':0,'input':{**flexible_input,'from':'2026-10-26','to':'2026-12-28','lessonCount':10,'maxPerWeek':1}},dispatcher)
