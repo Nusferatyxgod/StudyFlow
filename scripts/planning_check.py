@@ -85,6 +85,7 @@ base=request('POST','/api/planning/workload-calculation/preview',{'calendarId':s
 assert len(base['placed'])==2 and len({x['date'] for x in base['placed']})==1,base
 spread=request('POST','/api/planning/workload-calculation/preview',{'calendarId':spread_calendar['id'],'workloadIds':[spread_work['id']],'spreadAcrossDays':True},dispatcher)
 assert spread['searchMethod']=='cp-sat' and len(spread['placed'])==2 and len({x['date'] for x in spread['placed']})==2,spread
+assert spread['searchReport']=={'attempted':True,'limitReached':False,'initialPlaced':2,'resultPlaced':2,'initialNewDays':1,'resultNewDays':2},spread['searchReport']
 updated_spread=request('PUT',f"/api/planning/workload/{spread_work['id']}",{'version':1,'input':{**spread_input,'lessonCount':3}},dispatcher)
 three=request('POST','/api/planning/workload-calculation/preview',{'calendarId':spread_calendar['id'],'workloadIds':[spread_work['id']],'spreadAcrossDays':True},dispatcher)
 assert len(three['placed'])==3 and not three['unplaced'],three
@@ -101,6 +102,7 @@ existing_base=request('POST','/api/planning/workload-calculation/preview',{'cale
 assert len(existing_base['placed'])==1 and existing_base['placed'][0]['date']=='2028-03-06',existing_base
 existing_spread=request('POST','/api/planning/workload-calculation/preview',{'calendarId':spread_calendar['id'],'workloadIds':[existing_work['id']],'spreadAcrossDays':True},dispatcher)
 assert existing_spread['searchMethod']=='cp-sat' and len(existing_spread['placed'])==1 and existing_spread['placed'][0]['date']=='2028-03-07',existing_spread
+assert existing_spread['searchReport']['initialNewDays']==0 and existing_spread['searchReport']['resultNewDays']==1,existing_spread['searchReport']
 existing_second=request('POST',f"/api/planning/workload-calculation/{existing_spread['calculationId']}/apply",token=dispatcher)
 request('DELETE',f"/api/planning/generated-drafts/{existing_second['id']}",token=dispatcher,expected=204)
 request('DELETE',f"/api/planning/generated-drafts/{existing_draft['id']}",token=dispatcher,expected=204)
