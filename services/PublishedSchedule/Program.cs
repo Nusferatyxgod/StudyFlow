@@ -117,8 +117,10 @@ app.MapGet("/api/public/schedule",async Task<IResult> (string group,NpgsqlDataSo
 });
 app.MapGet("/api/public/notice", async (NpgsqlDataSource source, CancellationToken ct) => {
     await using var cmd=source.CreateCommand("SELECT payload->>'notice' FROM public_snapshot WHERE singleton=true");
-    var value=await cmd.ExecuteScalarAsync(ct);
-    return Results.Ok(new { notice = value is string notice ? notice : null });
+    await using var reader=await cmd.ExecuteReaderAsync(ct);
+    if(!await reader.ReadAsync(ct))
+        return Results.Ok(new { notice = "Это демонстрационное расписание. Настоящие занятия появятся после первой публикации." });
+    return Results.Ok(new { notice = reader.IsDBNull(0) ? null : reader.GetString(0) });
 });
 async Task<PublicLesson[]> AllLessons(NpgsqlDataSource source,CancellationToken ct)
 {

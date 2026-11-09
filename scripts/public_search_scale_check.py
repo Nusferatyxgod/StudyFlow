@@ -33,6 +33,7 @@ def search(kind='groups', query='', resources=(), page=1):
     return request('GET', '/api/public/search?' + urllib.parse.urlencode(params))
 
 assert request('GET', '/api/public/version')['revision'] == 0
+assert 'демонстрационное расписание' in request('GET', '/api/public/notice')['notice']
 rows = []
 start = date(2027, 9, 6)
 for number in range(1, 340001):

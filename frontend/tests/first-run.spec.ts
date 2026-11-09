@@ -23,6 +23,7 @@ test('Первое расписание: пустые справочники →
   }
 
   await page.goto('/')
+  await expect(page.getByRole('note').filter({ hasText: 'Это демонстрационное расписание.' })).toBeVisible()
   await page.getByRole('button', { name: 'Справочники и вход' }).click()
   await page.getByLabel('Логин', { exact: true }).fill('dispatcher')
   await page.getByLabel('Пароль', { exact: true }).fill(process.env.DISPATCHER_PASSWORD!)
@@ -103,6 +104,7 @@ test('Первое расписание: пустые справочники →
   await expect(page.getByRole('heading', { name: 'Просмотр публикации рассчитанного черновика' })).toHaveCount(0)
   await page.getByRole('button', { name: 'Выйти', exact: true }).click()
   await page.getByRole('button', { name: 'Расписание', exact: true }).click()
+  await expect(page.getByRole('note').filter({ hasText: 'Это демонстрационное расписание.' })).toHaveCount(0)
   await page.getByLabel('Группа', { exact: true }).fill('Первая группа')
   await page.getByRole('button', { name: 'Выбрать Первая группа', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Первая дисциплина', exact: true })).toBeVisible()
