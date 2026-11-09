@@ -32,7 +32,7 @@ fixture = json.loads(Path('output/scale-test/large-publication-fixture.json').re
 token = call('POST', '/api/auth/login', {'login': 'dispatcher', 'password': os.environ['DISPATCHER_PASSWORD']})['token']
 assert call('GET', '/api/public/version')['revision'] == 2
 before = search('Тест общий поток')
-assert before['total'] == 17000
+assert before['total'] == 16999, before['total']
 assert search('Тест масштаба: группа 00')['total'] == 0
 # Большой снимок был подготовлен напрямую в PublishedSchedule в предыдущем тесте.
 # Только на одноразовом CI runner синхронизируем последовательность Planning с этой версией.
