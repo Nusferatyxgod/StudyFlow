@@ -10,7 +10,7 @@ static class BoundedScheduleSearch
     public static BoundedSearchResult Find(WorkloadItem[] workloads, Dictionary<int, int> assigned,
         (DateOnly Date, TimeOnly Start, TimeOnly End)[] slots, CalendarInput calendar, Dictionary<string, CatalogItem[]> data,
         ILookup<string, OccupiedLesson> occupied, IReadOnlyList<UnavailabilityItem> blocks,
-        Dictionary<(int WorkloadId, DateOnly Week), int> weeks, CancellationToken ct)
+        Dictionary<(int WorkloadId, DateOnly Week), int> weeks, bool spreadAcrossDays, CancellationToken ct)
     {
         BoundedSearchResult Empty(bool limit = false) => new(false, limit, [], []);
         var options = new List<Options>();
@@ -54,6 +54,7 @@ static class BoundedScheduleSearch
         var teachersById = new Dictionary<int, List<IntervalVar>>();
         var roomsById = new Dictionary<int, List<IntervalVar>>();
         var groupsById = new Dictionary<int, Dictionary<int, List<IntervalVar>>>();
+        var occupiedDays = new List<BoolVar>();
         static void Append(Dictionary<int, List<IntervalVar>> target, int id, IntervalVar interval)
         {
             if (!target.TryGetValue(id, out var list)) target[id] = list = [];
@@ -75,6 +76,18 @@ static class BoundedScheduleSearch
                 {
                     if (!groupsById.TryGetValue(participant.GroupId, out var subgroups)) groupsById[participant.GroupId] = subgroups = [];
                     Append(subgroups, participant.Subgroup, interval);
+                }
+            }
+            if (spreadAcrossDays)
+            {
+                foreach (var date in option.Candidates.Select(c => c.Lesson.Date).Distinct())
+                {
+                    var selected = Enumerable.Range(0, option.Candidates.Length)
+                        .Where(j => option.Candidates[j].Lesson.Date == date).Select(j => variables[i][j]).ToArray();
+                    var used = model.NewBoolVar($"day{i}_{date.DayNumber}");
+                    model.Add(LinearExpr.Sum(selected) >= 1).OnlyEnforceIf(used);
+                    model.Add(LinearExpr.Sum(selected) == 0).OnlyEnforceIf(used.Not());
+                    occupiedDays.Add(used);
                 }
             }
             if (option.Workload.Input.MaxPerWeek is {} max)
@@ -101,7 +114,9 @@ static class BoundedScheduleSearch
                 if (intervals.Length > 1) model.AddNoOverlap(intervals);
             }
         }
-        model.Maximize(LinearExpr.Sum(variables.SelectMany(x => x)));
+        var placed = LinearExpr.Sum(variables.SelectMany(x => x));
+        // В расчёте не больше 200 пар: лишняя размещённая пара всегда важнее распределения.
+        model.Maximize(spreadAcrossDays ? placed * 201 + LinearExpr.Sum(occupiedDays) : placed);
         var solver = new CpSolver { StringParameters = "max_time_in_seconds:5 num_search_workers:1" };
         using var cancellation = ct.Register(solver.StopSearch);
         var status = solver.Solve(model);

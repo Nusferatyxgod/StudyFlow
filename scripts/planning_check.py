@@ -77,6 +77,21 @@ too_long=request('POST','/api/planning/workload',{'version':0,'input':{**flexibl
 no_slot=request('POST','/api/planning/workload-calculation/preview',{'calendarId':created_calendar['id'],'workloadIds':[too_long['id']]},dispatcher)
 assert not no_slot['placed'] and 'длительности' in no_slot['unplaced'][0]['reason'],no_slot
 for row in (flexible,constrained,too_long): request('DELETE',f"/api/planning/workload/{row['id']}?version=1",token=dispatcher,expected=204)
+# Пожелание распределить пары по дням учитывается только после числа размещённых занятий.
+spread_calendar=request('POST','/api/planning/calendars',{'version':0,'input':{'name':'Распределение по дням','from':'2028-03-06','to':'2028-03-07','slots':[{'weekday':1,'startsAt':'09:00','endsAt':'10:30'},{'weekday':1,'startsAt':'10:45','endsAt':'12:15'},{'weekday':2,'startsAt':'09:00','endsAt':'10:30'}],'excludedDates':[]}},dispatcher)
+spread_input={**flexible_input,'from':'2028-03-06','to':'2028-03-07','lessonCount':2}
+spread_work=request('POST','/api/planning/workload',{'version':0,'input':spread_input},dispatcher)
+base=request('POST','/api/planning/workload-calculation/preview',{'calendarId':spread_calendar['id'],'workloadIds':[spread_work['id']]},dispatcher)
+assert len(base['placed'])==2 and len({x['date'] for x in base['placed']})==1,base
+spread=request('POST','/api/planning/workload-calculation/preview',{'calendarId':spread_calendar['id'],'workloadIds':[spread_work['id']],'spreadAcrossDays':True},dispatcher)
+assert spread['searchMethod']=='cp-sat' and len(spread['placed'])==2 and len({x['date'] for x in spread['placed']})==2,spread
+updated_spread=request('PUT',f"/api/planning/workload/{spread_work['id']}",{'version':1,'input':{**spread_input,'lessonCount':3}},dispatcher)
+three=request('POST','/api/planning/workload-calculation/preview',{'calendarId':spread_calendar['id'],'workloadIds':[spread_work['id']],'spreadAcrossDays':True},dispatcher)
+assert len(three['placed'])==3 and not three['unplaced'],three
+spread_draft=request('POST',f"/api/planning/workload-calculation/{three['calculationId']}/apply",token=dispatcher)
+request('DELETE',f"/api/planning/generated-drafts/{spread_draft['id']}",token=dispatcher,expected=204)
+request('DELETE',f"/api/planning/workload/{spread_work['id']}?version={updated_spread['version']}",token=dispatcher,expected=204)
+request('DELETE',f"/api/planning/calendars/{spread_calendar['id']}?version=1",token=dispatcher,expected=204)
 weekly_calendar=request('POST','/api/planning/calendars',{'version':0,'input':{'name':'Недельный предел','from':'2026-10-05','to':'2026-10-13','slots':[{'weekday':1,'startsAt':'09:00','endsAt':'10:30'},{'weekday':2,'startsAt':'09:00','endsAt':'10:30'}],'excludedDates':[]}},dispatcher)
 weekly_input={**flexible_input,'to':'2026-10-13','lessonCount':2,'maxPerWeek':1}
 request('POST','/api/planning/workload',{'version':0,'input':{**weekly_input,'maxPerWeek':0}},dispatcher,400)

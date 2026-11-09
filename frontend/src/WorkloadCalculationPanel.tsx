@@ -17,6 +17,7 @@ export default function WorkloadCalculationPanel({ session, data, onDraftChanged
   const [workloads, setWorkloads] = useState<Workload[]>([])
   const [drafts, setDrafts] = useState<GeneratedDraft[]>([])
   const [calendarId, setCalendarId] = useState(0)
+  const [spreadAcrossDays, setSpreadAcrossDays] = useState(false)
   const [selected, setSelected] = useState<number[]>([])
   const [result, setResult] = useState<Result | null>(null)
   const [loading, setLoading] = useState(true)
@@ -43,7 +44,7 @@ export default function WorkloadCalculationPanel({ session, data, onDraftChanged
   }, [session.token, refresh])
   async function calculate() {
     setBusy(true); setError(''); setMessage(''); setResult(null)
-    try { setResult(await api<Result>('/api/planning/workload-calculation/preview', { method: 'POST', body: JSON.stringify({ calendarId, workloadIds: selected }) }, session.token)) }
+    try { setResult(await api<Result>('/api/planning/workload-calculation/preview', { method: 'POST', body: JSON.stringify({ calendarId, workloadIds: selected, spreadAcrossDays }) }, session.token)) }
     catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
   }
   async function apply() {
@@ -107,6 +108,7 @@ export default function WorkloadCalculationPanel({ session, data, onDraftChanged
         {workloadPages > 1 && <div className="actions"><button type="button" disabled={visibleWorkloadPage <= 1} onClick={() => setWorkloadPage(visibleWorkloadPage - 1)}>Предыдущая нагрузка расчёта</button><button type="button" disabled={visibleWorkloadPage >= workloadPages} onClick={() => setWorkloadPage(visibleWorkloadPage + 1)}>Следующая нагрузка расчёта</button></div>}
         {(selected.length > 50 || remaining > 200) && <p role="alert">За один расчёт можно выбрать до 50 записей и до 200 ещё не размещённых занятий.</p>}
       </fieldset>
+      <label className="check"><input type="checkbox" checked={spreadAcrossDays} onChange={e => { setSpreadAcrossDays(e.target.checked); setResult(null) }} />Стараться распределить занятия одной нагрузки по разным дням</label><p>Учитываются только занятия этого расчёта. Сначала алгоритм старается разместить как можно больше пар, затем — распределить их; желаемый результат не гарантируется.</p>
       <button type="button" disabled={!calendarId || !selected.length || selected.length > 50 || remaining > 200} onClick={() => void calculate()}>Рассчитать предварительно</button>
     </fieldset>
     {result && <div className="calculation-result"><div className="result-intro"><div><p className="section-kicker">ПРЕДВАРИТЕЛЬНЫЙ ПРОСМОТР</p><h3>Предварительный результат</h3><p>Проверьте предложенные занятия перед сохранением.</p></div><span className="calendar-badge">Расписание не опубликовано</span></div><p className="result-counts" role="status">Размещено: {result.placed.length}; не размещено: {result.unplaced.reduce((sum, item) => sum + item.count, 0)}.</p><p className="calculation-notice">{result.notice}</p>

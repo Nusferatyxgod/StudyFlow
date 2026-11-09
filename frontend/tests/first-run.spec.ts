@@ -89,6 +89,7 @@ test('Первое расписание: пустые справочники →
   await page.getByRole('button', { name: 'Обновить данные расчёта' }).click()
   await page.getByLabel('Календарь расчёта').selectOption({ label: 'Первый семестр · 2027-06-07 – 2027-06-07' })
   await page.getByRole('group', { name: 'Нагрузка для расчёта' }).getByRole('checkbox').check()
+  await page.getByLabel('Стараться распределить занятия одной нагрузки по разным дням').check()
   await page.getByRole('button', { name: 'Рассчитать предварительно' }).click()
   await expect(page.getByText('Размещено: 1; не размещено: 0.')).toBeVisible()
   await page.getByRole('button', { name: 'Сохранить результат в черновик' }).click()
