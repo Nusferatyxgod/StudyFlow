@@ -151,13 +151,17 @@ app.MapGet("/api/public/search",async Task<IResult> (HttpContext http,NpgsqlData
             AND ($5='' OR strpos(lower(l.subject),lower($5))>0 OR strpos(lower(l.teacher),lower($5))>0 OR strpos(lower(l.room),lower($5))>0
               OR EXISTS(SELECT 1 FROM unnest(l.group_names) AS g(name) WHERE strpos(lower(g.name),lower($5))>0))
             """;
-        await using var indexed=new NpgsqlCommand($"SELECT count(*) {where}; SELECT l.payload::text {where} ORDER BY l.date_value,l.starts_at,l.id OFFSET $6 LIMIT 50",connection,tx);
-        indexed.Parameters.AddWithValue(from);indexed.Parameters.AddWithValue(to);
-        indexed.Parameters.AddWithValue(NpgsqlDbType.Array|NpgsqlDbType.Text,selected.ToArray());
-        indexed.Parameters.AddWithValue(kind);indexed.Parameters.AddWithValue(query);indexed.Parameters.AddWithValue((page-1)*50);
-        await using var reader=await indexed.ExecuteReaderAsync(ct);
-        await reader.ReadAsync(ct);var total=reader.GetInt64(0);
-        await reader.NextResultAsync(ct);var found=new List<PublicLesson>();
+        void Filters(NpgsqlCommand command)
+        {
+            command.Parameters.AddWithValue(from);command.Parameters.AddWithValue(to);
+            command.Parameters.AddWithValue(NpgsqlDbType.Array|NpgsqlDbType.Text,selected.ToArray());
+            command.Parameters.AddWithValue(kind);command.Parameters.AddWithValue(query);
+        }
+        await using var count=new NpgsqlCommand($"SELECT count(*) {where}",connection,tx);
+        Filters(count);var total=(long)(await count.ExecuteScalarAsync(ct))!;
+        await using var indexed=new NpgsqlCommand($"SELECT l.payload::text {where} ORDER BY l.date_value,l.starts_at,l.id OFFSET $6 LIMIT 50",connection,tx);
+        Filters(indexed);indexed.Parameters.AddWithValue((page-1)*50);
+        await using var reader=await indexed.ExecuteReaderAsync(ct);var found=new List<PublicLesson>();
         while(await reader.ReadAsync(ct))found.Add(JsonSerializer.Deserialize<PublicLesson>(reader.GetString(0),json)!);
         return Results.Ok(new {total,page,pageSize=50,lessons=found});
     }
