@@ -44,6 +44,11 @@ batch_plan=call('POST',f"/api/planning/imports/{batch['id']}/publication-preview
 call('POST',f"/api/planning/imports/{batch['id']}/publication-plans/{batch_plan['id']}/confirm",{'acknowledgeSourceWarnings':True},token)
 call('POST',f"/api/planning/generated-drafts/{draft['id']}/publication-plans/{plan['id']}/confirm",token=token,expected=409)
 plan=preview(1)
+# Изменение имени ресурса после предпросмотра не должно пройти при подтверждении.
+call('PUT',f'/api/catalog/teachers/{teacher}',{'name':'Переименованный преподаватель расчёта','subjectIds':[subject]},token)
+call('POST',f"/api/planning/generated-drafts/{draft['id']}/publication-plans/{plan['id']}/confirm",token=token,expected=409)
+call('PUT',f'/api/catalog/teachers/{teacher}',{'name':'Преподаватель расчёта','subjectIds':[subject]},token)
+plan=preview(1)
 block=call('POST','/api/planning/unavailability',{'version':0,'input':{'kind':'teachers','resourceId':teacher,'date':'2027-06-07','startsAt':'09:00','endsAt':'10:30','reason':'Заседание'}},token)
 call('POST',f"/api/planning/generated-drafts/{draft['id']}/publication-plans/{plan['id']}/confirm",token=token,expected=409)
 call('DELETE',f"/api/planning/unavailability/{block['id']}?version=1",token=token,expected=204)

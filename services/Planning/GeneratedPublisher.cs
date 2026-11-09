@@ -155,7 +155,12 @@ sealed class GeneratedPublisher(NpgsqlDataSource source, CatalogClient catalog, 
                 var current = await published.Read(ct);
                 if (current.Revision != plan.BaseRevision) return Results.Conflict(new { message = "Публичное расписание изменилось. Подготовьте новый просмотр." });
                 var fresh = Build(id, version, lessons, removed, current, data, plan.Selection);
-                if (JsonSerializer.Serialize(fresh.Snapshot, Json) != JsonSerializer.Serialize(plan.Snapshot, Json))
+                // Базовая версия уже совпадает: остальные занятия в обоих снимках одинаковы.
+                // Сравниваем изменяемые пары и итоговые группы, не сериализуя сотни тысяч чужих занятий.
+                var changedKeys = lessons.Concat(removed).Select(l => WorkloadCalculation.Origin(id, l)).ToHashSet(StringComparer.Ordinal);
+                PublicLesson[] Changed(ScheduleSnapshot s) => s.Lessons.Where(l => l.OriginKey is not null && changedKeys.Contains(l.OriginKey)).ToArray();
+                if (JsonSerializer.Serialize(Changed(fresh.Snapshot), Json) != JsonSerializer.Serialize(Changed(plan.Snapshot), Json) ||
+                    !(fresh.Snapshot.Groups ?? []).SequenceEqual(plan.Snapshot.Groups ?? [], StringComparer.Ordinal))
                     return Results.Conflict(new { message = "Справочники изменились. Подготовьте новый просмотр публикации." });
                 var dates = lessons.Select(l => l.Date.ToString("yyyy-MM-dd")).Distinct().ToArray();
                 var occupied = (await occupancy.Read(connection, tx, data, dates, null, null, ct)).ToLookup(l => l.Date);
