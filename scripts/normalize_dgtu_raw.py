@@ -106,7 +106,8 @@ def main():
             collector = parser.Collector(output / name, workers=2, limit_groups=None)
             collector.group_ids = set(selected)
             collector.started_at = manifest['startedAt']
-            collector.capture_finished_at = manifest['finishedAt']
+            # Страница факультетов получена позже групповых ответов и тоже является источником.
+            collector.capture_finished_at = max(manifest['finishedAt'], captured)
             collector.dataset_id = f'dgtu-{manifest["academicYear"]}-{stamp}-{fid if fid is not None else "unknown"}-{part:03}'
             zip_path = collector.run()
             check = verifier.verify(collector.out_dir)
