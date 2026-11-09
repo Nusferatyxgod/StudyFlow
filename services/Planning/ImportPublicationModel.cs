@@ -52,7 +52,7 @@ static class ImportPublicationModel
         }
         foreach (var old in owned.Values) { removed++; changes.Add(new("removed", old, null)); }
         var rows = retained.Concat(imported).OrderBy(l => l.Id).ToArray();
-        if (rows.Length > 100000) throw new InvalidDataException("Публичный снимок не должен превышать 100000 занятий.");
+        if (rows.Length > PublicScheduleLimits.MaxLessons) throw new InvalidDataException($"Публичный снимок не должен превышать {PublicScheduleLimits.MaxLessons} занятий.");
         var groups = (current.Groups ?? []).Concat(retained.SelectMany(l => l.Participants?.Select(p => p.Group) ?? [l.Group])).Concat(document.Groups.Select(g => g.Name)).Distinct().Order().ToArray();
         if (groups.Length > 5000) throw new InvalidDataException("Публичный снимок не должен превышать 5000 групп.");
         return new(Guid.NewGuid(), draftId, version, current.Revision, new(0, "Europe/Moscow", rows, current.Revision, groups, Notice), added, changed, removed, unchanged, changes.Take(100).ToArray(), changes.Count > 100, lessonIds);

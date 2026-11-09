@@ -21,7 +21,7 @@ def request(method, path, payload=None, expected=200, internal=False):
     encoded = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8') if payload is not None else None
     req = urllib.request.Request(BASE + path, data=encoded, method=method, headers=headers)
     try:
-        with urllib.request.urlopen(req, timeout=180) as response:
+        with urllib.request.urlopen(req, timeout=360) as response:
             status, body = response.status, response.read()
     except urllib.error.HTTPError as error:
         status, body = error.code, error.read()
@@ -35,11 +35,11 @@ def search(kind='groups', query='', resources=(), page=1):
 assert request('GET', '/api/public/version')['revision'] == 0
 rows = []
 start = date(2027, 9, 6)
-for number in range(1, 100001):
+for number in range(1, 340001):
     group = f'Тест группа {number % 300:03}'
     day = (start + timedelta(days=number % 20)).isoformat()
     subject = 'Тест 100% литерал' if number == 1 else 'Тест _ литерал' if number == 2 else 'Тест дисциплина'
-    if number == 100000:
+    if number == 340000:
         group, subject = 'Тест атомарности', 'Тест атомарности'
     row = {'id': number, 'group': group, 'day': day, 'startsAt': '09:00', 'endsAt': '10:30', 'subject': subject, 'teacher': f'Тест преподаватель {number % 40:02}', 'room': f'Тест аудитория {number % 20:02}', 'date': day}
     if number % 20 == 0:
@@ -55,17 +55,17 @@ resources = request('GET', '/api/public/resources?kind=groups')
 assert 'Тест группа без занятий' in resources and 'Тест общий поток' in resources
 assert search(query='%')['total'] == 1
 assert search(query='_')['total'] == 1
-assert search(query='тест дисциплина')['total'] == 99997
-assert search(query='ТЕСТ ДИСЦИПЛИНА')['total'] == 99997
-assert search(resources=['Тест общий поток'])['total'] == 5000
-assert len(request('GET', '/api/public/schedule?' + urllib.parse.urlencode({'group': 'Тест общий поток'}))) == 5000
+assert search(query='тест дисциплина')['total'] == 339997
+assert search(query='ТЕСТ ДИСЦИПЛИНА')['total'] == 339997
+assert search(resources=['Тест общий поток'])['total'] == 17000
+assert len(request('GET', '/api/public/schedule?' + urllib.parse.urlencode({'group': 'Тест общий поток'}))) == 17000
 assert search(resources=['Тест группа без занятий'])['total'] == 0
-assert search(resources=['Тест общий поток', 'Тест группа 000'])['total'] == 5000
+assert search(resources=['Тест общий поток', 'Тест группа 000'])['total'] == 17000
 first = search(page=1)
-last = search(page=2000)
-assert first['total'] == 100000 and len(first['lessons']) == 50
-assert last['total'] == 100000 and len(last['lessons']) == 50
-assert search(page=2001)['total'] == 100000 and not search(page=2001)['lessons']
+last = search(page=6800)
+assert first['total'] == 340000 and len(first['lessons']) == 50
+assert last['total'] == 340000 and len(last['lessons']) == 50
+assert search(page=6801)['total'] == 340000 and not search(page=6801)['lessons']
 started = time.perf_counter()
 for _ in range(5):
     result = search(kind='teachers', resources=['Тест преподаватель 01'])
@@ -74,7 +74,7 @@ read_seconds = round((time.perf_counter() - started) / 5, 3)
 # Идемпотентный повтор и устаревшая базовая версия не меняют опубликованное состояние.
 request('PUT', '/api/internal/snapshot', snapshot, internal=True)
 request('PUT', '/api/internal/snapshot', {'revision': 2, 'baseRevision': 0, 'timeZone': 'Europe/Moscow', 'lessons': []}, expected=409, internal=True)
-assert search()['total'] == 100000
+assert search()['total'] == 340000
 
 stop = threading.Event()
 observations = []
@@ -95,5 +95,5 @@ with ThreadPoolExecutor(max_workers=2) as pool:
         future.result()
 assert observations and search(query='Тест атомарности')['total'] == 0
 assert request('GET', '/api/public/notice')['notice'] == 'Новая версия'
-assert search()['total'] == 99999
-print(json.dumps({'syntheticLessons': 100000, 'initialPublishSeconds': write_seconds, 'averageFilteredSearchSeconds': read_seconds, 'concurrentReads': len(observations), 'newRevision': 2, 'correctness': 'passed'}, ensure_ascii=False), flush=True)
+assert search()['total'] == 339999
+print(json.dumps({'syntheticLessons': 340000, 'initialPublishSeconds': write_seconds, 'averageFilteredSearchSeconds': read_seconds, 'concurrentReads': len(observations), 'newRevision': 2, 'correctness': 'passed'}, ensure_ascii=False), flush=True)

@@ -5,7 +5,7 @@ builder.Services.Configure<Microsoft.AspNetCore.Http.Features.FormOptions>(optio
 builder.Services.AddProblemDetails();builder.AddDatabase();
 if((builder.Configuration["Publication:Key"]?.Length??0)<32)throw new InvalidOperationException("Publication__Key must contain at least 32 characters.");
 foreach(var (name,key,fallback) in new[]{("identity","Identity:BaseUrl","http://localhost:5104/"),("catalog","Catalog:BaseUrl","http://localhost:5101/"),("published","Published:BaseUrl","http://localhost:5103/")})
-    builder.Services.AddHttpClient(name,client=>{client.BaseAddress=new Uri(builder.Configuration[key]??fallback);client.Timeout=TimeSpan.FromSeconds(5);});
+    builder.Services.AddHttpClient(name,client=>{client.BaseAddress=new Uri(builder.Configuration[key]??fallback);client.Timeout=TimeSpan.FromSeconds(name == "published" ? 300 : 5);});
 builder.Services.AddSingleton<PublishedClient>();builder.Services.AddSingleton<OccupancyReader>();builder.Services.AddSingleton<CatalogClient>();builder.Services.AddSingleton<PlanningStore>();builder.Services.AddSingleton<ImportStore>();builder.Services.AddSingleton<ImportPublisher>();
 builder.Services.AddSingleton<WorkloadStore>();
 builder.Services.AddSingleton<UnavailabilityStore>();

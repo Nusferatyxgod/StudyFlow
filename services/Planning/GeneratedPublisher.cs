@@ -69,7 +69,7 @@ sealed class GeneratedPublisher(NpgsqlDataSource source, CatalogClient catalog, 
         foreach (var lesson in lessons) if (Validate(lesson, data) is {} error) return Results.Conflict(new { message = error });
         var current = await published.Read(ct);
         var plan = Build(id, version, lessons, removed, current, data, selection);
-        if (plan.Snapshot.Lessons.Length > 100000 || (plan.Snapshot.Groups?.Length ?? 0) > 5000) return Results.BadRequest(new { message = "Превышен предел публичного снимка." });
+        if (plan.Snapshot.Lessons.Length > PublicScheduleLimits.MaxLessons || (plan.Snapshot.Groups?.Length ?? 0) > 5000) return Results.BadRequest(new { message = "Превышен предел публичного снимка." });
         await using var save = new NpgsqlCommand("INSERT INTO generated_publication_plans(id,draft_id,payload) VALUES ($1,$2,$3)", connection, tx);
         save.Parameters.AddWithValue(plan.Id); save.Parameters.AddWithValue(id); save.Parameters.AddWithValue(NpgsqlDbType.Jsonb, JsonSerializer.Serialize(plan, Json));
         await save.ExecuteNonQueryAsync(ct);

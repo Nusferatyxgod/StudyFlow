@@ -5,7 +5,7 @@ using Npgsql;
 using NpgsqlTypes;
 using StudyFlow.Shared;
 var builder=WebApplication.CreateBuilder(args);
-builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = 128L * 1024 * 1024);
+builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = PublicScheduleLimits.MaxSnapshotBytes);
 builder.Services.AddProblemDetails();builder.AddDatabase();
 var key=builder.Configuration["Publication:Key"]??"";
 if(key.Length<32)throw new InvalidOperationException("Publication__Key must contain at least 32 characters.");
@@ -24,7 +24,7 @@ app.MapPut("/api/internal/snapshot",async Task<IResult> (ScheduleSnapshot snapsh
 {
     var given=http.Request.Headers["X-Publish-Key"].ToString();
     if(!CryptographicOperations.FixedTimeEquals(SHA256.HashData(Encoding.UTF8.GetBytes(given)),SHA256.HashData(Encoding.UTF8.GetBytes(key))))return Results.Unauthorized();
-    if(snapshot.Revision<=0 || snapshot.TimeZone!="Europe/Moscow" || snapshot.Lessons is null || snapshot.Lessons.Length>100000 || snapshot.Lessons.Any(x => x is null) || snapshot.Lessons.Select(x=>x.Id).Distinct().Count()!=snapshot.Lessons.Length)return Results.BadRequest();
+    if(snapshot.Revision<=0 || snapshot.TimeZone!="Europe/Moscow" || snapshot.Lessons is null || snapshot.Lessons.Length>PublicScheduleLimits.MaxLessons || snapshot.Lessons.Any(x => x is null) || snapshot.Lessons.Select(x=>x.Id).Distinct().Count()!=snapshot.Lessons.Length)return Results.BadRequest();
     if (snapshot.Groups is not null && (snapshot.Groups.Length > 5000 || snapshot.Groups.Any(x => string.IsNullOrWhiteSpace(x) || x.Length > 150))) return Results.BadRequest();
     foreach(var lesson in snapshot.Lessons)
         if(lesson.Id<=0 || lesson.TeacherId is <=0 || lesson.RoomId is <=0 || lesson.GroupId is <=0 || lesson.Participants?.Any(p=>p?.GroupId is <=0)==true || string.IsNullOrWhiteSpace(lesson.Group) || lesson.Group.Length > 150 || new[]{lesson.Day,lesson.Subject,lesson.Teacher,lesson.Room}.Any(x=>x is null||x.Length>2000)
@@ -51,11 +51,12 @@ app.MapPut("/api/internal/snapshot",async Task<IResult> (ScheduleSnapshot snapsh
     }
     if (snapshot.BaseRevision is { } expected && expected != currentRevision) return Results.Conflict(new { message = "Опубликованная версия изменилась после предпросмотра." });
     await using var save=new NpgsqlCommand("INSERT INTO public_snapshot(singleton,revision,checksum,payload) VALUES(true,$1,$2,$3) ON CONFLICT(singleton) DO UPDATE SET revision=excluded.revision,checksum=excluded.checksum,payload=excluded.payload,published_at=now()",connection,tx);
+    save.CommandTimeout=300;
     save.Parameters.AddWithValue(snapshot.Revision);save.Parameters.AddWithValue(checksum);save.Parameters.AddWithValue(NpgsqlDbType.Jsonb,payload);
     await save.ExecuteNonQueryAsync(ct);
     // Снимок и его поисковый индекс всегда переключаются в одной транзакции.
     await using(var projection=new NpgsqlCommand("SELECT replace_public_search_projection($1)",connection,tx))
-    { projection.Parameters.AddWithValue(NpgsqlDbType.Jsonb,payload); await projection.ExecuteNonQueryAsync(ct); }
+    { projection.CommandTimeout=300; projection.Parameters.AddWithValue(NpgsqlDbType.Jsonb,payload); await projection.ExecuteNonQueryAsync(ct); }
     await tx.CommitAsync(ct);
     return Results.Ok(new {revision=snapshot.Revision});
 });
