@@ -38,6 +38,16 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
             { var key = (lesson.WorkloadId, WeekStart(lesson.Date)); counts[key] = counts.GetValueOrDefault(key) + 1; }
         return counts;
     }
+    internal static async Task<HashSet<(int WorkloadId, DateOnly Date)>> AssignedDays(NpgsqlConnection connection, NpgsqlTransaction tx, int[] workloadIds, CancellationToken ct)
+    {
+        if (workloadIds.Length == 0) return [];
+        await using var cmd = new NpgsqlCommand("SELECT DISTINCT (lesson->>'workloadId')::int, lesson->>'date' FROM generated_drafts d, jsonb_array_elements(d.payload) lesson WHERE (lesson->>'workloadId')::int=ANY($1)", connection, tx);
+        cmd.Parameters.AddWithValue(workloadIds);
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        var days = new HashSet<(int, DateOnly)>();
+        while (await reader.ReadAsync(ct)) days.Add((reader.GetInt32(0), DateOnly.ParseExact(reader.GetString(1), "yyyy-MM-dd")));
+        return days;
+    }
     public async Task<IResult> Preview(WorkloadCalculationInput request, HttpContext http, CancellationToken ct)
     {
         if (request.CalendarId <= 0 || request.WorkloadIds is null || request.WorkloadIds.Length is < 1 or > 50 || request.WorkloadIds.Any(x => x <= 0) || request.WorkloadIds.Distinct().Count() != request.WorkloadIds.Length)
@@ -63,6 +73,7 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
         }
         if (workloads.Count != request.WorkloadIds.Length) return Results.BadRequest(new { message = "Одна из записей нагрузки удалена. Обновите список." });
         var assigned = await AssignedCounts(connection, tx, request.WorkloadIds, ct);
+        var assignedDays = request.SpreadAcrossDays ? await AssignedDays(connection, tx, request.WorkloadIds, ct) : [];
         var weeks = await AssignedWeeks(connection, tx, workloads.Where(w => w.Input.MaxPerWeek is not null).Select(w => w.Id).ToArray(), ct);
         if (workloads.Any(w => assigned.GetValueOrDefault(w.Id) > w.Input.LessonCount))
             return Results.Conflict(new { message = "В черновиках уже больше занятий, чем указано в изменённой нагрузке. Сначала исправьте нагрузку или черновики." });
@@ -175,10 +186,10 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
         var finalUnplaced = bestUnplaced!;
         var finalWarnings = bestWarnings!;
         var searchMethod = "sequential";
-        static int SpreadScore(IEnumerable<CalculatedLesson> lessons) => lessons.Select(x => (x.WorkloadId, x.Date)).Distinct().Count();
-        if (finalUnplaced.Count > 0 || request.SpreadAcrossDays && finalPlaced.Count > 1)
+        int SpreadScore(IEnumerable<CalculatedLesson> lessons) => lessons.Select(x => (x.WorkloadId, x.Date)).Distinct().Count(x => !assignedDays.Contains(x));
+        if (finalUnplaced.Count > 0 || request.SpreadAcrossDays && finalPlaced.Count > 0)
         {
-            var search = BoundedScheduleSearch.Find(workloads.ToArray(), assigned, slots.ToArray(), calendar.Input, data, byDate, blocks, weeks, request.SpreadAcrossDays, ct);
+            var search = BoundedScheduleSearch.Find(workloads.ToArray(), assigned, slots.ToArray(), calendar.Input, data, byDate, blocks, weeks, assignedDays, request.SpreadAcrossDays, ct);
             if (search.Found && (search.Lessons.Length > finalPlaced.Count || request.SpreadAcrossDays && search.Lessons.Length == finalPlaced.Count && SpreadScore(search.Lessons) > SpreadScore(finalPlaced)))
             {
                 var previousReasons = finalUnplaced.ToDictionary(x => x.WorkloadId, x => x.Reason);

@@ -91,6 +91,20 @@ assert len(three['placed'])==3 and not three['unplaced'],three
 spread_draft=request('POST',f"/api/planning/workload-calculation/{three['calculationId']}/apply",token=dispatcher)
 request('DELETE',f"/api/planning/generated-drafts/{spread_draft['id']}",token=dispatcher,expected=204)
 request('DELETE',f"/api/planning/workload/{spread_work['id']}?version={updated_spread['version']}",token=dispatcher,expected=204)
+# Повторный расчёт учитывает дни ранее сохранённых пар той же нагрузки.
+existing_work=request('POST','/api/planning/workload',{'version':0,'input':{**spread_input,'lessonCount':1}},dispatcher)
+existing_first=request('POST','/api/planning/workload-calculation/preview',{'calendarId':spread_calendar['id'],'workloadIds':[existing_work['id']]},dispatcher)
+assert existing_first['placed'][0]['date']=='2028-03-06',existing_first
+existing_draft=request('POST',f"/api/planning/workload-calculation/{existing_first['calculationId']}/apply",token=dispatcher)
+existing_update=request('PUT',f"/api/planning/workload/{existing_work['id']}",{'version':1,'input':{**spread_input,'lessonCount':2}},dispatcher)
+existing_base=request('POST','/api/planning/workload-calculation/preview',{'calendarId':spread_calendar['id'],'workloadIds':[existing_work['id']]},dispatcher)
+assert len(existing_base['placed'])==1 and existing_base['placed'][0]['date']=='2028-03-06',existing_base
+existing_spread=request('POST','/api/planning/workload-calculation/preview',{'calendarId':spread_calendar['id'],'workloadIds':[existing_work['id']],'spreadAcrossDays':True},dispatcher)
+assert existing_spread['searchMethod']=='cp-sat' and len(existing_spread['placed'])==1 and existing_spread['placed'][0]['date']=='2028-03-07',existing_spread
+existing_second=request('POST',f"/api/planning/workload-calculation/{existing_spread['calculationId']}/apply",token=dispatcher)
+request('DELETE',f"/api/planning/generated-drafts/{existing_second['id']}",token=dispatcher,expected=204)
+request('DELETE',f"/api/planning/generated-drafts/{existing_draft['id']}",token=dispatcher,expected=204)
+request('DELETE',f"/api/planning/workload/{existing_work['id']}?version={existing_update['version']}",token=dispatcher,expected=204)
 request('DELETE',f"/api/planning/calendars/{spread_calendar['id']}?version=1",token=dispatcher,expected=204)
 weekly_calendar=request('POST','/api/planning/calendars',{'version':0,'input':{'name':'Недельный предел','from':'2026-10-05','to':'2026-10-13','slots':[{'weekday':1,'startsAt':'09:00','endsAt':'10:30'},{'weekday':2,'startsAt':'09:00','endsAt':'10:30'}],'excludedDates':[]}},dispatcher)
 weekly_input={**flexible_input,'to':'2026-10-13','lessonCount':2,'maxPerWeek':1}

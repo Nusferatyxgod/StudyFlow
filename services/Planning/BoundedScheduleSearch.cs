@@ -10,7 +10,7 @@ static class BoundedScheduleSearch
     public static BoundedSearchResult Find(WorkloadItem[] workloads, Dictionary<int, int> assigned,
         (DateOnly Date, TimeOnly Start, TimeOnly End)[] slots, CalendarInput calendar, Dictionary<string, CatalogItem[]> data,
         ILookup<string, OccupiedLesson> occupied, IReadOnlyList<UnavailabilityItem> blocks,
-        Dictionary<(int WorkloadId, DateOnly Week), int> weeks, bool spreadAcrossDays, CancellationToken ct)
+        Dictionary<(int WorkloadId, DateOnly Week), int> weeks, HashSet<(int WorkloadId, DateOnly Date)> assignedDays, bool spreadAcrossDays, CancellationToken ct)
     {
         BoundedSearchResult Empty(bool limit = false) => new(false, limit, [], []);
         var options = new List<Options>();
@@ -80,7 +80,7 @@ static class BoundedScheduleSearch
             }
             if (spreadAcrossDays)
             {
-                foreach (var date in option.Candidates.Select(c => c.Lesson.Date).Distinct())
+                foreach (var date in option.Candidates.Select(c => c.Lesson.Date).Distinct().Where(date => !assignedDays.Contains((option.Workload.Id, date))))
                 {
                     var selected = Enumerable.Range(0, option.Candidates.Length)
                         .Where(j => option.Candidates[j].Lesson.Date == date).Select(j => variables[i][j]).ToArray();
