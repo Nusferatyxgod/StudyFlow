@@ -166,6 +166,13 @@ assert {x['participants'][0]['subgroup'] for x in subgroup_placed}=={1,2},subgro
 assert len({x['roomId'] for x in subgroup_placed})==2 and len({x['teacherId'] for x in subgroup_placed})==2,subgroup_placed
 request('POST',f"/api/planning/workload-calculation/{subgroup_result['calculationId']}/apply",token=dispatcher,expected=409)
 for row in subgroup_work: request('DELETE',f"/api/planning/workload/{row['id']}?version=1",token=dispatcher,expected=204)
+for teacher_id in subgroup_teachers:
+    request('DELETE',f'/api/catalog/teachers/{teacher_id}',token=dispatcher,expected=204)
+    created.remove(('teachers',teacher_id))
+request('DELETE',f'/api/catalog/rooms/{subgroup_room}',token=dispatcher,expected=204)
+created.remove(('rooms',subgroup_room))
+request('DELETE',f'/api/catalog/groups/{subgroup_group}',token=dispatcher,expected=204)
+created.remove(('groups',subgroup_group))
 # Больше прежних 12 занятий: трудная тройка и десять занятий на следующих неделях.
 large_calendar=request('POST','/api/planning/calendars',{'version':0,'input':{'name':'CP-SAT больше 12','from':'2026-10-05','to':'2026-12-28','slots':[{'weekday':1,'startsAt':'09:00','endsAt':'10:30'}],'excludedDates':[]}},dispatcher)
 large_extra=request('POST','/api/planning/workload',{'version':0,'input':{**flexible_input,'from':'2026-10-26','to':'2026-12-28','lessonCount':10,'maxPerWeek':1}},dispatcher)
