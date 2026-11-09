@@ -175,10 +175,21 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
         var finalUnplaced = bestUnplaced!;
         var finalWarnings = bestWarnings!;
         var searchMethod = "sequential";
-        if (finalUnplaced.Count > 0 && workloads.Sum(w => w.Input.LessonCount - assigned.GetValueOrDefault(w.Id)) <= 12)
+        if (finalUnplaced.Count > 0)
         {
             var search = BoundedScheduleSearch.Find(workloads.ToArray(), assigned, slots.ToArray(), calendar.Input, data, byDate, blocks, weeks, ct);
-            if (search.Found) { finalPlaced = search.Lessons.ToList(); finalUnplaced = []; finalWarnings = search.Warnings.ToHashSet(); searchMethod = "cp-sat"; }
+            if (search.Found && search.Lessons.Length > finalPlaced.Count)
+            {
+                var previousReasons = finalUnplaced.ToDictionary(x => x.WorkloadId, x => x.Reason);
+                var counts = search.Lessons.GroupBy(x => x.WorkloadId).ToDictionary(x => x.Key, x => x.Count());
+                finalPlaced = search.Lessons.ToList();
+                finalUnplaced = workloads.Select(w => new { w.Id, Remaining = w.Input.LessonCount - assigned.GetValueOrDefault(w.Id) - counts.GetValueOrDefault(w.Id) })
+                    .Where(w => w.Remaining > 0)
+                    .Select(w => new UnplacedWorkload(w.Id, w.Remaining, previousReasons.GetValueOrDefault(w.Id) ?? "Не все занятия удалось разместить с учётом ограничений; поиск не доказывает отсутствие решения."))
+                    .ToList();
+                finalWarnings = search.Warnings.ToHashSet(); searchMethod = "cp-sat";
+                if (search.LimitReached) finalWarnings.Add("Решатель остановлен по времени; показан лучший найденный вариант без гарантии оптимума.");
+            }
             else if (search.LimitReached) finalWarnings.Add("Ограниченный поиск остановлен по пределу; показан лучший последовательный результат.");
         }
         var calculationId = Guid.NewGuid();
@@ -191,7 +202,7 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
         await tx.CommitAsync(ct);
         return Results.Ok(new { calculationId, searchMethod, calendarId = calendar.Id, calendarVersion = calendar.Version, workloadVersions = snapshot.WorkloadVersions, placed = finalPlaced, unplaced = finalUnplaced, warnings = finalWarnings,
             alreadyScheduled = workloads.Select(w => new { workloadId = w.Id, count = assigned.GetValueOrDefault(w.Id), target = w.Input.LessonCount }),
-            notice = "Предварительный расчёт без гарантии оптимума; для небольших задач при неудаче применяется ограниченный решатель CP-SAT. Вместимость подгрупп проверяется по численности полных групп. Результат не публикуется; полный результат можно отдельно сохранить в черновик." });
+            notice = "Предварительный расчёт без гарантии оптимума; при неполном результате применяется ограниченный решатель CP-SAT. Вместимость подгрупп проверяется по численности полных групп. Результат не публикуется; полный результат можно отдельно сохранить в черновик." });
     }
 
     public async Task<IResult> Apply(Guid id, HttpContext http, CancellationToken ct)

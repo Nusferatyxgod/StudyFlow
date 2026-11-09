@@ -152,6 +152,22 @@ for teacher_id in (teachers[0],teachers[1],third_teacher):
 searched=request('POST','/api/planning/workload-calculation/preview',{'calendarId':search_calendar['id'],'workloadIds':[row['id'] for row in search_rows]},dispatcher)
 assert not searched['unplaced'] and {x['workloadId']:x['date'] for x in searched['placed']}=={search_rows[1]['id']:'2026-10-05',search_rows[0]['id']:'2026-10-12',search_rows[2]['id']:'2026-10-19'},searched
 assert searched['searchMethod']=='cp-sat', searched
+# Больше прежних 12 занятий: трудная тройка и десять занятий на следующих неделях.
+large_calendar=request('POST','/api/planning/calendars',{'version':0,'input':{'name':'CP-SAT больше 12','from':'2026-10-05','to':'2026-12-28','slots':[{'weekday':1,'startsAt':'09:00','endsAt':'10:30'}],'excludedDates':[]}},dispatcher)
+large_extra=request('POST','/api/planning/workload',{'version':0,'input':{**flexible_input,'from':'2026-10-26','to':'2026-12-28','lessonCount':10,'maxPerWeek':1}},dispatcher)
+large_result=request('POST','/api/planning/workload-calculation/preview',{'calendarId':large_calendar['id'],'workloadIds':[row['id'] for row in search_rows]+[large_extra['id']]},dispatcher)
+assert large_result['searchMethod']=='cp-sat' and len(large_result['placed'])==13 and not large_result['unplaced'],large_result
+# Невозможное занятие не должно мешать улучшить остальные, но частичное решение нельзя применить.
+large_impossible=request('POST','/api/planning/workload',{'version':0,'input':{**flexible_input,'durationMinutes':120}},dispatcher)
+partial=request('POST','/api/planning/workload-calculation/preview',{'calendarId':large_calendar['id'],'workloadIds':[row['id'] for row in search_rows]+[large_extra['id'],large_impossible['id']]},dispatcher)
+assert partial['searchMethod']=='cp-sat' and len(partial['placed'])==13 and sum(x['count'] for x in partial['unplaced'])==1,partial
+request('POST',f"/api/planning/workload-calculation/{partial['calculationId']}/apply",token=dispatcher,expected=409)
+request('DELETE',f"/api/planning/workload/{large_impossible['id']}?version=1",token=dispatcher,expected=204)
+large_draft=request('POST',f"/api/planning/workload-calculation/{large_result['calculationId']}/apply",token=dispatcher)
+assert large_draft['lessons']==13
+request('DELETE',f"/api/planning/generated-drafts/{large_draft['id']}",token=dispatcher,expected=204)
+request('DELETE',f"/api/planning/workload/{large_extra['id']}?version=1",token=dispatcher,expected=204)
+request('DELETE',f"/api/planning/calendars/{large_calendar['id']}?version=1",token=dispatcher,expected=204)
 searched_draft=request('POST',f"/api/planning/workload-calculation/{searched['calculationId']}/apply",token=dispatcher)
 assert searched_draft['lessons']==3
 request('DELETE',f"/api/planning/generated-drafts/{searched_draft['id']}",token=dispatcher,expected=204)

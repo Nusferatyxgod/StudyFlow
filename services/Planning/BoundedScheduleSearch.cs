@@ -4,8 +4,8 @@ using Google.OrTools.Sat;
 record BoundedSearchResult(bool Found, bool LimitReached, CalculatedLesson[] Lessons, string[] Warnings);
 static class BoundedScheduleSearch
 {
-    private record Candidate(CalculatedLesson Lesson, OccupiedLesson Occupancy, string[] Warnings);
-    private record Demand(int Number, WorkloadItem Workload, Candidate[] Candidates);
+    private record Candidate(CalculatedLesson Lesson, string[] Warnings);
+    private record Options(WorkloadItem Workload, Candidate[] Candidates);
 
     public static BoundedSearchResult Find(WorkloadItem[] workloads, Dictionary<int, int> assigned,
         (DateOnly Date, TimeOnly Start, TimeOnly End)[] slots, CalendarInput calendar, Dictionary<string, CatalogItem[]> data,
@@ -13,7 +13,7 @@ static class BoundedScheduleSearch
         Dictionary<(int WorkloadId, DateOnly Week), int> weeks, CancellationToken ct)
     {
         BoundedSearchResult Empty(bool limit = false) => new(false, limit, [], []);
-        var demands = new List<Demand>();
+        var options = new List<Options>();
         long candidatesChecked = 0, externalComparisons = 0;
         foreach (var workload in workloads)
         {
@@ -23,7 +23,7 @@ static class BoundedScheduleSearch
             var groups = input.Participants.Select(p => data["groups"].FirstOrDefault(g => g.Id == p.GroupId)).ToArray();
             var teachers = data["teachers"].Where(t => input.TeacherIds.Contains(t.Id) && t.SubjectIds.Contains(input.SubjectId)).OrderBy(t => t.Name).ThenBy(t => t.Id).ToArray();
             if (!data["subjects"].Any(s => s.Id == input.SubjectId) || groups.Any(g => g?.StudentCount is null) || input.TeacherIds.Length == 0 || teachers.Length != input.TeacherIds.Length ||
-                input.EquipmentIds.Any(id => !data["equipment"].Any(e => e.Id == id))) return Empty();
+                input.EquipmentIds.Any(id => !data["equipment"].Any(e => e.Id == id))) continue;
             var capacity = groups.DistinctBy(g => g!.Id).Sum(g => g!.StudentCount!.Value);
             var rooms = data["rooms"].Where(r => r.Capacity >= capacity && (input.EquipmentIds.Length == 0 || r.EquipmentKnown && input.EquipmentIds.All(r.EquipmentIds.Contains))).OrderBy(r => r.Name).ThenBy(r => r.Id).ToArray();
             var candidates = new List<Candidate>();
@@ -44,53 +44,77 @@ static class BoundedScheduleSearch
                 externalComparisons += neighbours.Length;
                 if (externalComparisons > 5000000) return Empty(true);
                 var checkedCandidate = ScheduleOccupancy.Validate(candidate, null, neighbours);
-                if (checkedCandidate.Error is null) candidates.Add(new(lesson, candidate, checkedCandidate.Warnings));
+                if (checkedCandidate.Error is null) candidates.Add(new(lesson, checkedCandidate.Warnings));
             }
-            if (candidates.Count == 0) return Empty();
-            for (var number = 1; number <= remaining; number++) demands.Add(new(number, workload, candidates.ToArray()));
+            if (candidates.Count > 0) options.Add(new(workload, candidates.ToArray()));
         }
-        // Только небольшой дополнительный поиск: сначала строим проверенные варианты,
-        // затем CP-SAT выбирает по одному варианту для каждого занятия.
-        var ordered = demands.OrderBy(d => d.Candidates.Length).ThenBy(d => d.Workload.Id).ThenBy(d => d.Number).ToArray();
+        if (options.Count == 0) return Empty();
         var model = new CpModel();
-        var variables = ordered.Select((d, i) => d.Candidates.Select((_, j) => model.NewBoolVar($"d{i}_c{j}")).ToArray()).ToArray();
-        for (var i = 0; i < ordered.Length; i++) model.AddExactlyOne(variables[i]);
-        long comparisons = 0;
-        for (var i = 0; i < ordered.Length; i++)
-        for (var j = i + 1; j < ordered.Length; j++)
-        for (var a = 0; a < ordered[i].Candidates.Length; a++)
-        for (var b = 0; b < ordered[j].Candidates.Length; b++)
+        var variables = options.Select((o, i) => o.Candidates.Select((_, j) => model.NewBoolVar($"w{i}_c{j}")).ToArray()).ToArray();
+        var teachersById = new Dictionary<int, List<IntervalVar>>();
+        var roomsById = new Dictionary<int, List<IntervalVar>>();
+        var groupsById = new Dictionary<int, Dictionary<int, List<IntervalVar>>>();
+        static void Append(Dictionary<int, List<IntervalVar>> target, int id, IntervalVar interval)
         {
-            ct.ThrowIfCancellationRequested();
-            if (++comparisons > 2000000) return Empty(true);
-            var left = ordered[i].Candidates[a].Occupancy;
-            var right = ordered[j].Candidates[b].Occupancy;
-            if (left.Date == right.Date && ScheduleOccupancy.Validate(left, null, [right]).Error is not null)
-                model.AddAtMostOne([variables[i][a], variables[j][b]]);
+            if (!target.TryGetValue(id, out var list)) target[id] = list = [];
+            list.Add(interval);
         }
-        foreach (var workload in workloads.Where(w => w.Input.MaxPerWeek is not null))
+        for (var i = 0; i < options.Count; i++)
         {
-            var indices = Enumerable.Range(0, ordered.Length).Where(i => ordered[i].Workload.Id == workload.Id).ToArray();
-            var candidateWeeks = indices.SelectMany(i => ordered[i].Candidates.Select(c => WorkloadCalculation.WeekStart(c.Lesson.Date))).Distinct();
-            foreach (var week in candidateWeeks)
+            var option = options[i];
+            model.Add(LinearExpr.Sum(variables[i]) <= option.Workload.Input.LessonCount - assigned.GetValueOrDefault(option.Workload.Id));
+            for (var j = 0; j < option.Candidates.Length; j++)
             {
-                var selected = indices.SelectMany(i => Enumerable.Range(0, ordered[i].Candidates.Length)
-                    .Where(j => WorkloadCalculation.WeekStart(ordered[i].Candidates[j].Lesson.Date) == week)
-                    .Select(j => variables[i][j])).ToArray();
-                var available = workload.Input.MaxPerWeek!.Value - weeks.GetValueOrDefault((workload.Id, week));
-                model.Add(LinearExpr.Sum(selected) <= available);
+                ct.ThrowIfCancellationRequested();
+                var lesson = option.Candidates[j].Lesson;
+                long start = (long)lesson.Date.DayNumber * 1440 + lesson.StartsAt.Hour * 60 + lesson.StartsAt.Minute;
+                var interval = model.NewOptionalFixedSizeIntervalVar(start, option.Workload.Input.DurationMinutes, variables[i][j], $"i{i}_{j}");
+                Append(teachersById, lesson.TeacherId, interval);
+                Append(roomsById, lesson.RoomId, interval);
+                foreach (var participant in lesson.Participants)
+                {
+                    if (!groupsById.TryGetValue(participant.GroupId, out var subgroups)) groupsById[participant.GroupId] = subgroups = [];
+                    Append(subgroups, participant.Subgroup, interval);
+                }
+            }
+            if (option.Workload.Input.MaxPerWeek is {} max)
+            {
+                foreach (var week in option.Candidates.Select(c => WorkloadCalculation.WeekStart(c.Lesson.Date)).Distinct())
+                {
+                    var selected = Enumerable.Range(0, option.Candidates.Length)
+                        .Where(j => WorkloadCalculation.WeekStart(option.Candidates[j].Lesson.Date) == week)
+                        .Select(j => variables[i][j]).ToArray();
+                    model.Add(LinearExpr.Sum(selected) <= Math.Max(0, max - weeks.GetValueOrDefault((option.Workload.Id, week))));
+                }
             }
         }
+        foreach (var intervals in teachersById.Values.Concat(roomsById.Values))
+            if (intervals.Count > 1) model.AddNoOverlap(intervals);
+        foreach (var subgroups in groupsById.Values)
+        {
+            var whole = subgroups.GetValueOrDefault(0) ?? [];
+            var parts = subgroups.Where(x => x.Key != 0).Select(x => x.Value).ToArray();
+            if (parts.Length == 0) { if (whole.Count > 1) model.AddNoOverlap(whole); }
+            else foreach (var part in parts)
+            {
+                var intervals = whole.Concat(part).ToArray();
+                if (intervals.Length > 1) model.AddNoOverlap(intervals);
+            }
+        }
+        model.Maximize(LinearExpr.Sum(variables.SelectMany(x => x)));
         var solver = new CpSolver { StringParameters = "max_time_in_seconds:5 num_search_workers:1" };
         using var cancellation = ct.Register(solver.StopSearch);
         var status = solver.Solve(model);
         ct.ThrowIfCancellationRequested();
         if (status is not (CpSolverStatus.Optimal or CpSolverStatus.Feasible)) return Empty(status == CpSolverStatus.Unknown);
         var chosen = new List<Candidate>();
-        for (var i = 0; i < ordered.Length; i++)
-        for (var j = 0; j < variables[i].Length; j++)
-            if (solver.BooleanValue(variables[i][j]))
-                chosen.Add(ordered[i].Candidates[j] with { Lesson = ordered[i].Candidates[j].Lesson with { Number = ordered[i].Number } });
-        return new(true, false, chosen.Select(c => c.Lesson).ToArray(), chosen.SelectMany(c => c.Warnings).Distinct().ToArray());
+        for (var i = 0; i < options.Count; i++)
+        {
+            var number = 0;
+            for (var j = 0; j < variables[i].Length; j++)
+                if (solver.BooleanValue(variables[i][j]))
+                    chosen.Add(options[i].Candidates[j] with { Lesson = options[i].Candidates[j].Lesson with { Number = ++number } });
+        }
+        return new(true, status == CpSolverStatus.Feasible, chosen.Select(c => c.Lesson).ToArray(), chosen.SelectMany(c => c.Warnings).Distinct().ToArray());
     }
 }
