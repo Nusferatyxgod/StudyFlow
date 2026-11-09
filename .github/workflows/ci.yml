@@ -125,6 +125,7 @@ jobs:
           RUN_SCALE_TEST=1 python3 scripts/scale_planning_check.py
           RUN_PUBLIC_SCALE_TEST=1 python3 scripts/public_projection_migration_check.py
           RUN_PUBLIC_SCALE_TEST=1 python3 scripts/public_search_scale_check.py
+          RUN_PUBLIC_SCALE_TEST=1 python3 scripts/large_planning_publication_check.py
       - if: always()
         uses: actions/upload-artifact@v4
         with:

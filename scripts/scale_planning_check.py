@@ -153,6 +153,16 @@ report['impossible_case'] = 'one_placed_one_unplaced_partial_apply_rejected'
 public = call('GET', '/api/public/schedule?group=' + urllib.parse.quote('Тест масштаба: группа 00'))
 assert public == [], public
 report['automatic_publication'] = 'none_for_test_group'
+# Заготовка для последующей проверки публикации поверх большого снимка.
+# Дата вне синтетического публичного периода: чужая занятость не маскирует тест доставки.
+large_calendar = planning('calendars', {'name': 'Большая публикация: календарь', 'from': '2028-02-07', 'to': '2028-02-07', 'slots': [{'weekday': 1, 'startsAt': '09:00', 'endsAt': '10:30'}], 'excludedDates': [], 'weeks': []})
+large_work = planning('workload', workload(groups[0], teachers[0], subjects[0], equipment[0], count=1, from_date='2028-02-07', to_date='2028-02-07'))
+large_result = call('POST', '/api/planning/workload-calculation/preview', {'calendarId': large_calendar['id'], 'workloadIds': [large_work['id']]}, token)
+assert len(large_result['placed']) == 1 and not large_result['unplaced'], large_result
+large_draft = call('POST', f"/api/planning/workload-calculation/{large_result['calculationId']}/apply", token=token)
+os.makedirs('output/scale-test', exist_ok=True)
+with open('output/scale-test/large-publication-fixture.json', 'w', encoding='utf-8') as output:
+    json.dump({'draft': large_draft['id'], 'workload': large_work['id']}, output)
 os.makedirs('output/scale-test', exist_ok=True)
 with open('output/scale-test/report.json', 'w', encoding='utf-8') as output:
     json.dump(report, output, ensure_ascii=False, indent=2)
