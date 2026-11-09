@@ -28,6 +28,14 @@ static SourceRow Row(int group, long code, long[] codes, int subgroup = 0, int t
     subgroup == 0 ? "лек Базы данных" : $"лаб Базы данных п/г {subgroup}", teacher, "Иванова А. В.", room,
     3, null, 0, subgroup > 0 ? subgroup : null, subgroup, 1, false, codes,
     JsonSerializer.SerializeToElement(new Dictionary<string, object> { ["учебныйГод"] = "2026-2027", ["код"] = code, ["номерПодгруппы"] = 0 }));
+if (args.Length == 2 && args[0] == "--validate-json-folder")
+{
+    var folder = Path.GetFullPath(args[1]);
+    var files = Directory.GetFiles(folder, "*", SearchOption.AllDirectories).ToDictionary(x => Path.GetRelativePath(folder, x).Replace('\\', '/'), File.ReadAllBytes);
+    var document = JsonDatasetImport.Parse(files);
+    Console.WriteLine(JsonSerializer.Serialize(new { groups = document.Groups.Length, lessons = document.Lessons.Length, files = files.Count }, DgtuImport.Json));
+    return;
+}
 static void Rejected(byte[] archive, string message)
 {
     try { DgtuImport.Parse(archive); } catch (InvalidDataException) { return; }
