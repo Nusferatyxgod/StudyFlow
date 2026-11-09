@@ -20,6 +20,25 @@ async Task<ScheduleSnapshot?> Snapshot(NpgsqlDataSource source,CancellationToken
 bool Authorized(HttpContext http) => CryptographicOperations.FixedTimeEquals(SHA256.HashData(Encoding.UTF8.GetBytes(http.Request.Headers["X-Publish-Key"].ToString())), SHA256.HashData(Encoding.UTF8.GetBytes(key)));
 app.MapGet("/api/internal/snapshot", async Task<IResult> (HttpContext http, NpgsqlDataSource source, CancellationToken ct) =>
     Authorized(http) ? Results.Ok(await Snapshot(source, ct) ?? new ScheduleSnapshot(0, "Europe/Moscow", [])) : Results.Unauthorized());
+app.MapPost("/api/internal/occupancy",async Task<IResult> (string[] dates,HttpContext http,NpgsqlDataSource source,CancellationToken ct)=>
+{
+    if(!Authorized(http))return Results.Unauthorized();
+    if(dates is null || dates.Any(d=>d is null || !DateOnly.TryParseExact(d,"yyyy-MM-dd",out _)))return Results.BadRequest();
+    await using var connection=await source.OpenConnectionAsync(ct);
+    await using var tx=await connection.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead,ct);
+    await using var version=new NpgsqlCommand("SELECT revision FROM public_snapshot WHERE singleton=true",connection,tx);
+    var value=await version.ExecuteScalarAsync(ct);
+    var revision=value is long current ? current : 0;
+    var lessons=new List<PublicLesson>();
+    if(revision>0 && dates.Length>0)
+    {
+        await using var query=new NpgsqlCommand("SELECT payload::text FROM public_search_lessons WHERE date_value=ANY($1)",connection,tx);
+        query.Parameters.AddWithValue(dates.Distinct().ToArray());
+        await using var reader=await query.ExecuteReaderAsync(ct);
+        while(await reader.ReadAsync(ct))lessons.Add(JsonSerializer.Deserialize<PublicLesson>(reader.GetString(0),json)!);
+    }
+    return Results.Ok(new ScheduleSnapshot(revision,"Europe/Moscow",lessons.ToArray()));
+});
 app.MapPut("/api/internal/snapshot",async Task<IResult> (ScheduleSnapshot snapshot,HttpContext http,NpgsqlDataSource source,CancellationToken ct)=>
 {
     var given=http.Request.Headers["X-Publish-Key"].ToString();

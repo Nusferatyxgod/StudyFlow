@@ -85,7 +85,7 @@ sealed class OccupancyReader(PublishedClient published)
                 }
             }
         }
-        var snapshot=await published.Read(ct);
+        var snapshot=await published.ReadDates(dates,ct);
         void AddSnapshot(ScheduleSnapshot s,string area)
         {
             foreach(var l in s.Lessons.Where(l=>selectedDates.Contains(l.Date) && l.ReplacementStatus!="cancelled"))

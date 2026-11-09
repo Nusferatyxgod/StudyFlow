@@ -49,6 +49,13 @@ snapshot = {'revision': 1, 'timeZone': 'Europe/Moscow', 'lessons': rows, 'groups
 started = time.perf_counter()
 request('PUT', '/api/internal/snapshot', snapshot, internal=True)
 write_seconds = round(time.perf_counter() - started, 3)
+# Выборка занятости возвращает только запрошенные даты и согласованную версию.
+request('POST', '/api/internal/occupancy', [start.isoformat()], expected=401)
+request('POST', '/api/internal/occupancy', ['ошибка'], expected=400, internal=True)
+occupied = request('POST', '/api/internal/occupancy', [start.isoformat()], internal=True)
+assert occupied['revision'] == 1 and len(occupied['lessons']) == 17000
+assert all(lesson['date'] == start.isoformat() for lesson in occupied['lessons'])
+assert request('POST', '/api/internal/occupancy', [], internal=True)['lessons'] == []
 assert request('GET', '/api/public/notice')['notice'] is None
 assert 'Тест группа без занятий' in request('GET', '/api/public/groups')
 resources = request('GET', '/api/public/resources?kind=groups')
