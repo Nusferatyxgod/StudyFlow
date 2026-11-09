@@ -151,6 +151,7 @@ for teacher_id in (teachers[0],teachers[1],third_teacher):
     search_rows.append(request('POST','/api/planning/workload',{'version':0,'input':{**flexible_input,'to':'2026-10-19','teacherIds':[teacher_id]}},dispatcher))
 searched=request('POST','/api/planning/workload-calculation/preview',{'calendarId':search_calendar['id'],'workloadIds':[row['id'] for row in search_rows]},dispatcher)
 assert not searched['unplaced'] and {x['workloadId']:x['date'] for x in searched['placed']}=={search_rows[1]['id']:'2026-10-05',search_rows[0]['id']:'2026-10-12',search_rows[2]['id']:'2026-10-19'},searched
+assert searched['searchMethod']=='cp-sat', searched
 searched_draft=request('POST',f"/api/planning/workload-calculation/{searched['calculationId']}/apply",token=dispatcher)
 assert searched_draft['lessons']==3
 request('DELETE',f"/api/planning/generated-drafts/{searched_draft['id']}",token=dispatcher,expected=204)

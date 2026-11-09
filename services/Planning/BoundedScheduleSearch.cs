@@ -1,4 +1,5 @@
 using StudyFlow.Shared;
+using Google.OrTools.Sat;
 
 record BoundedSearchResult(bool Found, bool LimitReached, CalculatedLesson[] Lessons, string[] Warnings);
 static class BoundedScheduleSearch
@@ -48,29 +49,48 @@ static class BoundedScheduleSearch
             if (candidates.Count == 0) return Empty();
             for (var number = 1; number <= remaining; number++) demands.Add(new(number, workload, candidates.ToArray()));
         }
+        // Только небольшой дополнительный поиск: сначала строим проверенные варианты,
+        // затем CP-SAT выбирает по одному варианту для каждого занятия.
         var ordered = demands.OrderBy(d => d.Candidates.Length).ThenBy(d => d.Workload.Id).ThenBy(d => d.Number).ToArray();
-        var chosen = new List<Candidate>();
-        long visited = 0;
-        var limitReached = false;
-        bool Search(int index)
+        var model = new CpModel();
+        var variables = ordered.Select((d, i) => d.Candidates.Select((_, j) => model.NewBoolVar($"d{i}_c{j}")).ToArray()).ToArray();
+        for (var i = 0; i < ordered.Length; i++) model.AddExactlyOne(variables[i]);
+        long comparisons = 0;
+        for (var i = 0; i < ordered.Length; i++)
+        for (var j = i + 1; j < ordered.Length; j++)
+        for (var a = 0; a < ordered[i].Candidates.Length; a++)
+        for (var b = 0; b < ordered[j].Candidates.Length; b++)
         {
             ct.ThrowIfCancellationRequested();
-            if (index == ordered.Length) return true;
-            var demand = ordered[index];
-            foreach (var option in demand.Candidates)
-            {
-                if (++visited > 50000) { limitReached = true; return false; }
-                var week = WorkloadCalculation.WeekStart(option.Lesson.Date);
-                if (demand.Workload.Input.MaxPerWeek is {} max && weeks.GetValueOrDefault((demand.Workload.Id, week)) + chosen.Count(c => c.Lesson.WorkloadId == demand.Workload.Id && WorkloadCalculation.WeekStart(c.Lesson.Date) == week) >= max) continue;
-                if (ScheduleOccupancy.Validate(option.Occupancy, null, chosen.Where(c => c.Occupancy.Date == option.Occupancy.Date).Select(c => c.Occupancy)).Error is not null) continue;
-                chosen.Add(option with { Lesson = option.Lesson with { Number = demand.Number } });
-                if (Search(index + 1)) return true;
-                chosen.RemoveAt(chosen.Count - 1);
-                if (limitReached) return false;
-            }
-            return false;
+            if (++comparisons > 2000000) return Empty(true);
+            var left = ordered[i].Candidates[a].Occupancy;
+            var right = ordered[j].Candidates[b].Occupancy;
+            if (left.Date == right.Date && ScheduleOccupancy.Validate(left, null, [right]).Error is not null)
+                model.AddAtMostOne([variables[i][a], variables[j][b]]);
         }
-        if (!Search(0)) return Empty(limitReached);
+        foreach (var workload in workloads.Where(w => w.Input.MaxPerWeek is not null))
+        {
+            var indices = Enumerable.Range(0, ordered.Length).Where(i => ordered[i].Workload.Id == workload.Id).ToArray();
+            var candidateWeeks = indices.SelectMany(i => ordered[i].Candidates.Select(c => WorkloadCalculation.WeekStart(c.Lesson.Date))).Distinct();
+            foreach (var week in candidateWeeks)
+            {
+                var selected = indices.SelectMany(i => Enumerable.Range(0, ordered[i].Candidates.Length)
+                    .Where(j => WorkloadCalculation.WeekStart(ordered[i].Candidates[j].Lesson.Date) == week)
+                    .Select(j => variables[i][j])).ToArray();
+                var available = workload.Input.MaxPerWeek!.Value - weeks.GetValueOrDefault((workload.Id, week));
+                model.Add(LinearExpr.Sum(selected) <= available);
+            }
+        }
+        var solver = new CpSolver { StringParameters = "max_time_in_seconds:5 num_search_workers:1" };
+        using var cancellation = ct.Register(solver.StopSearch);
+        var status = solver.Solve(model);
+        ct.ThrowIfCancellationRequested();
+        if (status is not (CpSolverStatus.Optimal or CpSolverStatus.Feasible)) return Empty(status == CpSolverStatus.Unknown);
+        var chosen = new List<Candidate>();
+        for (var i = 0; i < ordered.Length; i++)
+        for (var j = 0; j < variables[i].Length; j++)
+            if (solver.BooleanValue(variables[i][j]))
+                chosen.Add(ordered[i].Candidates[j] with { Lesson = ordered[i].Candidates[j].Lesson with { Number = ordered[i].Number } });
         return new(true, false, chosen.Select(c => c.Lesson).ToArray(), chosen.SelectMany(c => c.Warnings).Distinct().ToArray());
     }
 }
