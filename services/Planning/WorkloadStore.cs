@@ -68,6 +68,12 @@ sealed class WorkloadStore(NpgsqlDataSource source, CatalogClient catalog)
         await using var connection = await source.OpenConnectionAsync(ct);
         await using var tx = await connection.BeginTransactionAsync(ct);
         await PlanningStore.Lock(connection, tx, ct);
+        await using (var references = new NpgsqlCommand("SELECT EXISTS (SELECT 1 FROM generated_drafts d, jsonb_array_elements(d.payload || d.removed_payload) lesson WHERE (lesson->>'workloadId')::int=$1)", connection, tx))
+        {
+            references.Parameters.AddWithValue(id);
+            if ((bool)(await references.ExecuteScalarAsync(ct))!)
+                return Results.Conflict(new { message = "Эта нагрузка используется в рассчитанном черновике, включая удалённые пары. Сначала удалите связанный черновик; опубликованные пары предварительно снимите с публикации." });
+        }
         await using var cmd = new NpgsqlCommand("DELETE FROM planning_workload WHERE id=$1 AND version=$2", connection, tx);
         cmd.Parameters.AddWithValue(id); cmd.Parameters.AddWithValue(version);
         if (await cmd.ExecuteNonQueryAsync(ct) != 1) return Results.Conflict(new { message = "Нагрузка изменена или удалена другим пользователем. Обновите список." });

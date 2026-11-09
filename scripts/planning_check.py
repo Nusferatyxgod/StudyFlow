@@ -193,6 +193,10 @@ with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
 assert sorted(x[0] for x in applied)==[200,409],applied
 draft=next(x[1] for x in applied if x[0]==200)
 assert draft['lessons']==2
+blocked_delete=request('DELETE',f"/api/planning/workload/{calculation_work['id']}?version={updated_calc_work['version']}",token=dispatcher,expected=409)
+assert 'рассчитанном черновике' in blocked_delete['message']
+blocked_calendar=request('DELETE',f"/api/planning/calendars/{created_calendar['id']}?version={edited_calendar['version']}",token=dispatcher,expected=409)
+assert 'рассчитанном черновике' in blocked_calendar['message']
 assert next(x for x in request('GET','/api/planning/workload',token=dispatcher) if x['id']==calculation_work['id'])['assignedCount']==2
 overlap_result=request('POST',f"/api/planning/workload-calculation/{parallel_preview['calculationId']}/apply",token=dispatcher,expected=409)
 assert 'нагрузки уже размещена' in overlap_result['message'],overlap_result
@@ -239,6 +243,11 @@ request('DELETE',f"/api/planning/unavailability/{group_block_saved['id']}?versio
 stream_draft=request('POST',f"/api/planning/workload-calculation/{stream_preview['calculationId']}/apply",token=dispatcher)
 stream=next(x for x in request('GET','/api/planning/generated-drafts',token=dispatcher) if x['id']==stream_draft['id'])
 assert stream['lessons'][0]['participants']==work['participants']
+stream_path=f"/api/planning/generated-drafts/{stream_draft['id']}/lessons/{stream_work['id']}/1"
+request('DELETE',stream_path+'?version=1',token=dispatcher)
+blocked_removed=request('DELETE',f"/api/planning/workload/{stream_work['id']}?version=1",token=dispatcher,expected=409)
+assert 'удалённые пары' in blocked_removed['message']
+request('PUT',stream_path+'/restore',{'version':2},dispatcher)
 request('DELETE',f"/api/planning/generated-drafts/{stream_draft['id']}",token=dispatcher,expected=204)
 request('DELETE',f"/api/planning/workload/{stream_work['id']}?version=1",token=dispatcher,expected=204)
 request('DELETE',f'/api/catalog/rooms/{stream_room}',token=dispatcher,expected=204)
