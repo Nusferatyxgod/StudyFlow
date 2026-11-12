@@ -62,14 +62,14 @@ assert plan['added'] == 2 and plan['changed'] == plan['removed'] == 0
 confirm = root + '/publication-plans/' + plan['id'] + '/confirm'
 call('POST', confirm, {'acknowledgeSourceWarnings': False}, token, expected=400)
 # Новая запись справочника после просмотра меняет автоматическое сопоставление.
-assert any(p['group'] == 'Импорт-группа-1' and p['groupId'] is None
+assert any(p['group'] == 'Импорт-группа-1' and p.get('groupId') is None
            for change in plan['changes'] for p in change['after']['participants'])
 revision_before = call('GET', '/api/public/version')['revision']
 call('POST', '/api/catalog/groups', {'name': 'Импорт-группа-1'}, token, expected=201)
 call('POST', confirm, {'acknowledgeSourceWarnings': True}, token, expected=409)
 assert call('GET', '/api/public/version')['revision'] == revision_before
 plan = call('POST', root + '/publication-preview', {'version': view['version']}, token)
-assert any(p['group'] == 'Импорт-группа-1' and p['groupId'] is not None
+assert any(p['group'] == 'Импорт-группа-1' and p.get('groupId') is not None
            for change in plan['changes'] for p in change['after']['participants'])
 confirm = root + '/publication-plans/' + plan['id'] + '/confirm'
 first = call('POST', confirm, {'acknowledgeSourceWarnings': True}, token)
