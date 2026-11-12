@@ -62,7 +62,7 @@ routes.MapGet("/imports/{id:guid}/archive",(Guid id,ImportStore store,Cancellati
 routes.MapPost("/imports/{id:guid}/catalog-files",(Guid id,ImportStore store,CancellationToken ct)=>store.CatalogFiles(id,ct));
 routes.MapPost("/imports/{id:guid}/confirm",(Guid id,ConfirmImport input,ImportStore store,HttpContext http,CancellationToken ct)=>store.Confirm(id,input,http,ct));
 routes.MapPost("/imports/{id:guid}/publication-preview",(Guid id,PublicationPreviewInput input,ImportPublisher store,HttpContext http,CancellationToken ct)=>store.Preview(id,input,http,ct));
-routes.MapPost("/imports/{id:guid}/publication-plans/{planId:guid}/confirm",(Guid id,Guid planId,PublicationConfirmation input,ImportPublisher store,CancellationToken ct)=>store.Confirm(id,planId,input,ct));
+routes.MapPost("/imports/{id:guid}/publication-plans/{planId:guid}/confirm",(Guid id,Guid planId,PublicationConfirmation input,ImportPublisher store,HttpContext http,CancellationToken ct)=>store.Confirm(id,planId,input,http,ct));
 routes.MapPut("/imports/{id:guid}/mapping",(Guid id,MappingChange input,ImportStore store,HttpContext http,CancellationToken ct)=>store.Mapping(id,input,http,ct));
 routes.MapPost("/imports/{id:guid}/merge",(Guid id,MergeChange input,ImportStore store,HttpContext http,CancellationToken ct)=>store.Merge(id,input,http,ct));
 routes.MapPut("/imports/{id:guid}/lessons/{lessonId:int}",(Guid id,int lessonId,LessonChange input,ImportStore store,HttpContext http,CancellationToken ct)=>store.Lesson(id,lessonId,input,http,ct));

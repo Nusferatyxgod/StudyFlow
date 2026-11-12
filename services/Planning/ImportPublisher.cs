@@ -35,7 +35,7 @@ sealed class ImportPublisher(NpgsqlDataSource source, IHttpClientFactory clients
         return Results.Ok(new { plan.Id, plan.SourceVersion, plan.BaseRevision, plan.Added, plan.Changed, plan.Removed, plan.Unchanged,
             plan.Changes, plan.ChangesTruncated, plan.LessonIds, notice = ImportPublicationModel.Notice });
     }
-    public async Task<IResult> Confirm(Guid id, Guid planId, PublicationConfirmation input, CancellationToken ct)
+    public async Task<IResult> Confirm(Guid id, Guid planId, PublicationConfirmation input, HttpContext http, CancellationToken ct)
     {
         if (!input.AcknowledgeSourceWarnings) return Results.BadRequest(new { message = "Подтвердите публикацию снимка с непроверенными ограничениями." });
         ScheduleSnapshot snapshot;
@@ -61,16 +61,28 @@ sealed class ImportPublisher(NpgsqlDataSource source, IHttpClientFactory clients
             }
             else
             {
-                await using (var read = new NpgsqlCommand("SELECT state,version FROM imported_drafts WHERE id=$1 FOR UPDATE", connection, tx))
+                ImportDocument document;
+                await using (var read = new NpgsqlCommand("SELECT state,version,payload::text FROM imported_drafts WHERE id=$1 FOR UPDATE", connection, tx))
                 {
                     read.Parameters.AddWithValue(id);
                     await using var reader = await read.ExecuteReaderAsync(ct);
                     if (!await reader.ReadAsync(ct)) return Results.NotFound();
                     if (reader.GetString(0) != "draft" || reader.GetInt32(1) != plan.SourceVersion)
                         return Results.Conflict(new { message = "Черновик изменился. Подготовьте новый просмотр публикации." });
+                    document = JsonSerializer.Deserialize<ImportDocument>(reader.GetString(2), DgtuImport.Json)!;
                 }
-                if ((await Current(ct)).Revision != plan.BaseRevision)
+                var current = await Current(ct);
+                if (current.Revision != plan.BaseRevision)
                     return Results.Conflict(new { message = "Опубликованное расписание изменилось. Подготовьте новый просмотр публикации." });
+                var refreshed = ImportPublicationModel.Build(id, plan.SourceVersion, document, current, plan.LessonIds, await catalog.ReadAsync(http, ct));
+                var prefix = $"import:{id}:";
+                var keys = plan.LessonIds?.Select(lessonId => prefix + lessonId).ToHashSet(StringComparer.Ordinal);
+                PublicLesson[] Selected(ScheduleSnapshot value) => value.Lessons.Where(lesson =>
+                    lesson.OriginKey?.StartsWith(prefix, StringComparison.Ordinal) == true &&
+                    (keys is null || keys.Contains(lesson.OriginKey))).ToArray();
+                if (JsonSerializer.Serialize(Selected(refreshed.Snapshot), DgtuImport.Json) != JsonSerializer.Serialize(Selected(plan.Snapshot), DgtuImport.Json) ||
+                    !(refreshed.Snapshot.Groups ?? []).SequenceEqual(plan.Snapshot.Groups ?? [], StringComparer.Ordinal))
+                    return Results.Conflict(new { message = "Справочники или сопоставления изменились. Подготовьте новый просмотр публикации." });
                 await using var create = new NpgsqlCommand("INSERT INTO publications(payload) VALUES ('{}'::jsonb) RETURNING revision", connection, tx);
                 var next = (long)(await create.ExecuteScalarAsync(ct))!;
                 snapshot = plan.Snapshot with { Revision = next };
