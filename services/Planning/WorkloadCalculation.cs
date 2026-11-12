@@ -2,7 +2,7 @@ using System.Text.Json;
 using Npgsql;
 using NpgsqlTypes;
 
-record WorkloadCalculationInput(int CalendarId, int[] WorkloadIds, bool SpreadAcrossDays = false);
+record WorkloadCalculationInput(int CalendarId, int[] WorkloadIds, bool SpreadAcrossDays = false, bool SpreadGroupDays = false);
 record CalculatedLesson(int WorkloadId, int Number, int SubjectId, string Kind, WorkloadParticipant[] Participants,
     int TeacherId, int RoomId, DateOnly Date, TimeOnly StartsAt, TimeOnly EndsAt, int[] EquipmentIds, string? WeekLabel = null);
 record UnplacedWorkload(int WorkloadId, int Count, string Reason);
@@ -190,13 +190,16 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
         var searchAttempted = false;
         var searchLimitReached = false;
         int SpreadScore(IEnumerable<CalculatedLesson> lessons) => lessons.Select(x => (x.WorkloadId, x.Date)).Distinct().Count(x => !assignedDays.Contains(x));
+        static int GroupDays(IEnumerable<CalculatedLesson> lessons) => lessons.SelectMany(x => x.Participants.Select(p => (p.GroupId, x.Date))).Distinct().Count();
+        int PreferenceScore(IEnumerable<CalculatedLesson> lessons) => (request.SpreadAcrossDays ? SpreadScore(lessons) : 0) + (request.SpreadGroupDays ? GroupDays(lessons) : 0);
         var initialNewDays = request.SpreadAcrossDays ? SpreadScore(finalPlaced) : (int?)null;
-        if (finalUnplaced.Count > 0 || request.SpreadAcrossDays && finalPlaced.Count > 0)
+        var initialGroupDays = request.SpreadGroupDays ? GroupDays(finalPlaced) : (int?)null;
+        if (finalUnplaced.Count > 0 || (request.SpreadAcrossDays || request.SpreadGroupDays) && finalPlaced.Count > 0)
         {
             searchAttempted = true;
-            var search = BoundedScheduleSearch.Find(workloads.ToArray(), assigned, slots.ToArray(), calendar.Input, data, byDate, blocks, weeks, assignedDays, request.SpreadAcrossDays, ct);
+            var search = BoundedScheduleSearch.Find(workloads.ToArray(), assigned, slots.ToArray(), calendar.Input, data, byDate, blocks, weeks, assignedDays, request.SpreadAcrossDays, request.SpreadGroupDays, ct);
             searchLimitReached = search.LimitReached;
-            if (search.Found && (search.Lessons.Length > finalPlaced.Count || request.SpreadAcrossDays && search.Lessons.Length == finalPlaced.Count && SpreadScore(search.Lessons) > SpreadScore(finalPlaced)))
+            if (search.Found && (search.Lessons.Length > finalPlaced.Count || (request.SpreadAcrossDays || request.SpreadGroupDays) && search.Lessons.Length == finalPlaced.Count && PreferenceScore(search.Lessons) > PreferenceScore(finalPlaced)))
             {
                 var previousReasons = finalUnplaced.ToDictionary(x => x.WorkloadId, x => x.Reason);
                 var counts = search.Lessons.GroupBy(x => x.WorkloadId).ToDictionary(x => x.Key, x => x.Count());
@@ -218,9 +221,10 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
             await cmd.ExecuteNonQueryAsync(ct);
         }
         await tx.CommitAsync(ct);
-        return Results.Ok(new { calculationId, searchMethod, spreadAcrossDays = request.SpreadAcrossDays,
+        return Results.Ok(new { calculationId, searchMethod, spreadAcrossDays = request.SpreadAcrossDays, spreadGroupDays = request.SpreadGroupDays,
             searchReport = new { attempted = searchAttempted, limitReached = searchLimitReached, initialPlaced, resultPlaced = finalPlaced.Count,
-                initialNewDays, resultNewDays = request.SpreadAcrossDays ? SpreadScore(finalPlaced) : (int?)null }, calendarId = calendar.Id, calendarVersion = calendar.Version, workloadVersions = snapshot.WorkloadVersions, placed = finalPlaced, unplaced = finalUnplaced, warnings = finalWarnings,
+                initialNewDays, resultNewDays = request.SpreadAcrossDays ? SpreadScore(finalPlaced) : (int?)null,
+                initialGroupDays, resultGroupDays = request.SpreadGroupDays ? GroupDays(finalPlaced) : (int?)null }, calendarId = calendar.Id, calendarVersion = calendar.Version, workloadVersions = snapshot.WorkloadVersions, placed = finalPlaced, unplaced = finalUnplaced, warnings = finalWarnings,
             alreadyScheduled = workloads.Select(w => new { workloadId = w.Id, count = assigned.GetValueOrDefault(w.Id), target = w.Input.LessonCount }),
             notice = "Предварительный расчёт без гарантии оптимума; при неполном результате применяется ограниченный решатель CP-SAT. Вместимость подгрупп проверяется по численности полных групп. Результат не публикуется; полный результат можно отдельно сохранить в черновик." });
     }

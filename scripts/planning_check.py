@@ -85,7 +85,16 @@ base=request('POST','/api/planning/workload-calculation/preview',{'calendarId':s
 assert len(base['placed'])==2 and len({x['date'] for x in base['placed']})==1,base
 spread=request('POST','/api/planning/workload-calculation/preview',{'calendarId':spread_calendar['id'],'workloadIds':[spread_work['id']],'spreadAcrossDays':True},dispatcher)
 assert spread['searchMethod']=='cp-sat' and len(spread['placed'])==2 and len({x['date'] for x in spread['placed']})==2,spread
-assert spread['searchReport']=={'attempted':True,'limitReached':False,'initialPlaced':2,'resultPlaced':2,'initialNewDays':1,'resultNewDays':2},spread['searchReport']
+assert spread['searchReport']=={'attempted':True,'limitReached':False,'initialPlaced':2,'resultPlaced':2,'initialNewDays':1,'resultNewDays':2,'initialGroupDays':None,'resultGroupDays':None},spread['searchReport']
+# Разные нагрузки одной группы: без предпочтения два занятия попадают на один день.
+second_group_work=request('POST','/api/planning/workload',{'version':0,'input':{**spread_input,'lessonCount':1}},dispatcher)
+first_group_work=request('POST','/api/planning/workload',{'version':0,'input':{**spread_input,'lessonCount':1}},dispatcher)
+group_base=request('POST','/api/planning/workload-calculation/preview',{'calendarId':spread_calendar['id'],'workloadIds':[first_group_work['id'],second_group_work['id']]},dispatcher)
+assert len(group_base['placed'])==2 and len({x['date'] for x in group_base['placed']})==1,group_base
+group_spread=request('POST','/api/planning/workload-calculation/preview',{'calendarId':spread_calendar['id'],'workloadIds':[first_group_work['id'],second_group_work['id']],'spreadGroupDays':True},dispatcher)
+assert group_spread['searchMethod']=='cp-sat' and len(group_spread['placed'])==2 and len({x['date'] for x in group_spread['placed']})==2,group_spread
+assert group_spread['searchReport']['initialGroupDays']==1 and group_spread['searchReport']['resultGroupDays']==2,group_spread
+for row in (first_group_work,second_group_work): request('DELETE',f"/api/planning/workload/{row['id']}?version=1",token=dispatcher,expected=204)
 updated_spread=request('PUT',f"/api/planning/workload/{spread_work['id']}",{'version':1,'input':{**spread_input,'lessonCount':3}},dispatcher)
 three=request('POST','/api/planning/workload-calculation/preview',{'calendarId':spread_calendar['id'],'workloadIds':[spread_work['id']],'spreadAcrossDays':True},dispatcher)
 assert len(three['placed'])==3 and not three['unplaced'],three
