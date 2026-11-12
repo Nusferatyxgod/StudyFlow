@@ -1,7 +1,9 @@
 """Публикация рассчитанного черновика без потери существующего расписания."""
 import json
 import os
+import subprocess
 import time
+import uuid
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -56,7 +58,23 @@ group_block=call('POST','/api/planning/unavailability',{'version':0,'input':{'ki
 call('POST',f"/api/planning/generated-drafts/{draft['id']}/publication-plans/{plan['id']}/confirm",token=token,expected=409)
 call('DELETE',f"/api/planning/unavailability/{group_block['id']}?version=1",token=token,expected=204)
 before=call('GET','/api/public/schedule?group='+urllib.parse.quote('ИС-21'))
-published=call('POST',f"/api/planning/generated-drafts/{draft['id']}/publication-plans/{plan['id']}/confirm",token=token)
+# Только на отдельном CI runner: несопоставленная пара сначала пересекается,
+# а затем переносится на соседний интервал. Публикация должна отличать эти случаи.
+if os.environ.get('GITHUB_ACTIONS') == 'true' and not os.environ.get('STUDYFLOW_URL'):
+    synthetic_id = str(uuid.uuid4())
+    unknown = {'metadata': {}, 'groups': [], 'lessons': [{'id': 1, 'date': '2027-06-07', 'startsAt': '09:00', 'endsAt': '10:30', 'subjectLabel': 'Неизвестный предмет', 'subject': 'Неизвестный предмет', 'kind': 'Лекция', 'teacher': 'Неизвестный преподаватель CI', 'room': 'Неизвестная аудитория CI', 'weekTypeId': 0, 'lessonNumber': 1, 'isReplacement': False, 'participants': [{'name': 'Неизвестная группа CI', 'subgroup': 0}], 'sourceIndices': [], 'sourceRowIds': []}], 'mappings': [], 'warnings': []}
+    def db(sql):
+        subprocess.run(['docker', 'compose', 'exec', '-T', 'planning-db', 'psql', '-U', 'studyflow', '-d', 'planning', '-v', 'ON_ERROR_STOP=1', '-c', sql], check=True, capture_output=True)
+    db("INSERT INTO imported_drafts(id,archive_sha256,archive,payload,name,state) VALUES ('" + synthetic_id + "','" + synthetic_id + "',decode('00','hex'),$fixture$" + json.dumps(unknown, ensure_ascii=False) + "$fixture$::jsonb,'Неопознанная пара CI','draft')")
+    try:
+        blocked=call('POST',f"/api/planning/generated-drafts/{draft['id']}/publication-plans/{plan['id']}/confirm",token=token,expected=409)
+        assert 'неоднозначные ресурсы' in blocked['message'],blocked
+        db("UPDATE imported_drafts SET payload=jsonb_set(jsonb_set(payload,'{lessons,0,startsAt}',to_jsonb('10:30'::text)),'{lessons,0,endsAt}',to_jsonb('12:00'::text)) WHERE id='" + synthetic_id + "'")
+        published=call('POST',f"/api/planning/generated-drafts/{draft['id']}/publication-plans/{plan['id']}/confirm",token=token)
+    finally:
+        db("DELETE FROM imported_drafts WHERE id='" + synthetic_id + "'")
+else:
+    published=call('POST',f"/api/planning/generated-drafts/{draft['id']}/publication-plans/{plan['id']}/confirm",token=token)
 assert call('GET','/api/public/schedule?group='+urllib.parse.quote('ИС-21'))==before
 generated=call('GET','/api/public/schedule?group='+urllib.parse.quote('Расчётная группа'))
 assert len(generated)==1 and generated[0]['subject']=='Публикация расчёта' and generated[0]['kind']=='Лекция' and generated[0]['weekType']=='Верхняя',generated

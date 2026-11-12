@@ -46,9 +46,11 @@ sealed class ScheduleOccupancy(Dictionary<string,CatalogItem[]> catalog)
         var rooms=Keys("rooms",lesson.RoomId,lesson.Room,ref uncertain);
         return new(area,lesson.Id,lesson.Date,lesson.StartsAt,lesson.EndsAt,groups.ToArray(),teachers,rooms,uncertain,lesson.OriginKey??$"manual:{lesson.Id}");
     }
+    private static bool Overlaps(OccupiedLesson a,OccupiedLesson b) => a.Date==b.Date &&
+        string.CompareOrdinal(a.StartsAt,b.EndsAt)<0 && string.CompareOrdinal(b.StartsAt,a.EndsAt)<0;
     private static string[] Conflicts(OccupiedLesson a,OccupiedLesson b)
     {
-        if(a.Date!=b.Date || string.CompareOrdinal(a.StartsAt,b.EndsAt)>=0 || string.CompareOrdinal(a.EndsAt,b.StartsAt)<=0) return [];
+        if(!Overlaps(a,b)) return [];
         var reasons=new List<string>();
         if(a.Teachers.Intersect(b.Teachers).Any()) reasons.Add("преподаватель");
         if(a.Rooms.Intersect(b.Rooms).Any()) reasons.Add("аудитория");
@@ -60,6 +62,8 @@ sealed class ScheduleOccupancy(Dictionary<string,CatalogItem[]> catalog)
         bool uncertain=candidate.Uncertain;
         foreach(var other in occupied)
         {
+            // Неопознанный ресурс имеет значение только при пересечении по времени.
+            if (!Overlaps(candidate,other)) continue;
             uncertain |= other.Uncertain;
             var added=Conflicts(candidate,other).Except(previous is null?[]:Conflicts(previous,other)).ToArray();
             if(added.Length>0) return new($"{(other.Uncertain||candidate.Uncertain?"Возможное пересечение":"Пересечение")} с занятием №{other.Id} ({other.Area}), {other.Date} {other.StartsAt}–{other.EndsAt}: {string.Join(", ",added)}.",[]);

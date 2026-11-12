@@ -24,6 +24,12 @@ static class ScheduleOccupancyChecks
         Check(ScheduleOccupancy.Validate(candidate,null,[model.Published("публикация",sameName)]).Error is null,"Разные ID однофамильцев нельзя склеивать.");
         var legacy=publication with {TeacherId=null,RoomId=null,GroupId=null,Teacher="Неизвестный"};
         Check(ScheduleOccupancy.Validate(candidate,null,[model.Published("старый снимок",legacy)]).Warnings.Length==1,"Неполное сопоставление должно дать предупреждение.");
+        var uncertainLegacy=model.Published("старый снимок",legacy);
+        Check(ScheduleOccupancy.Validate(candidate,null,[uncertainLegacy with {StartsAt="10:30",EndsAt="12:00"}]).Warnings.Length==0,"Неоднозначная соседняя пара не должна мешать проверке.");
+        Check(ScheduleOccupancy.Validate(candidate,null,[uncertainLegacy with {StartsAt="12:00",EndsAt="13:30"}]).Warnings.Length==0,"Неоднозначная пара в другое время не должна мешать проверке.");
+        Check(ScheduleOccupancy.Validate(candidate,null,[uncertainLegacy with {Date="2026-10-06"}]).Warnings.Length==0,"Неоднозначная пара в другую дату не должна мешать проверке.");
+        Check(ScheduleOccupancy.Validate(candidate,null,[uncertainLegacy with {StartsAt="10:29",EndsAt="12:00"}]).Warnings.Length==1,"Даже минутное пересечение с неопознанным ресурсом требует предупреждения.");
+        Check(ScheduleOccupancy.Validate(candidate with {Uncertain=true},null,[]).Warnings.Length==1,"Неопределённость самой пары должна сохраняться.");
         var duplicated=new Dictionary<string,CatalogItem[]>(data) { ["teachers"]=[data["teachers"][0],data["teachers"][1] with {Name="Новая фамилия"}] };
         var ambiguous=new ScheduleOccupancy(duplicated).Published("старый снимок",publication with {Teacher="Новая фамилия",TeacherId=null});
         Check(ScheduleOccupancy.Validate(candidate,null,[ambiguous]).Error?.Contains("Возможное")==true,"Неоднозначность должна обрабатываться консервативно.");
