@@ -2,7 +2,7 @@
 var random = new Random(17041);
 var monday = new DateOnly(2028, 3, 6);
 var tuesday = monday.AddDays(1);
-var slots = new[] { (monday, new TimeOnly(9, 0), new TimeOnly(10, 30)), (monday, new TimeOnly(10, 45), new TimeOnly(12, 15)), (tuesday, new TimeOnly(9, 0), new TimeOnly(10, 30)) };
+var slots = new[] { (monday, new TimeOnly(9, 0), new TimeOnly(10, 30)), (monday, new TimeOnly(10, 45), new TimeOnly(12, 15)), (monday, new TimeOnly(13, 0), new TimeOnly(14, 30)), (tuesday, new TimeOnly(9, 0), new TimeOnly(10, 30)) };
 var calendar = new CalendarInput("Тест", monday, tuesday, [], []);
 var data = new Dictionary<string, CatalogItem[]> {
     ["subjects"] = [new(1, "Предмет", null, null, [], [])],
@@ -27,6 +27,8 @@ for (var test = 0; test < 80; test++)
     var external = new List<OccupiedLesson>();
     if (test % 3 == 0)
         external.Add(new("Внешнее занятие", 1, monday.ToString("yyyy-MM-dd"), "09:00", "10:30", [new(["groups:id:1"], 1)], ["teachers:id:1"], ["rooms:id:1"]));
+    if (test % 6 == 0)
+        external.Add(new("Внешнее занятие", 2, monday.ToString("yyyy-MM-dd"), "13:00", "14:30", [new(["groups:id:1"], 2)], ["teachers:id:2"], ["rooms:id:2"]));
     var priorDays = new HashSet<(int WorkloadId, DateOnly Date)>();
     if (test % 2 == 0) priorDays.Add((random.Next(1, 4), monday));
     var priorGroupDays = new HashSet<(int GroupId, DateOnly Date)>();
@@ -34,6 +36,8 @@ for (var test = 0; test < 80; test++)
     if (test % 5 == 0) priorGroupDays.Add((2, tuesday));
     var spread = test % 2 == 0;
     var groupSpread = test % 4 >= 2;
+    var minimizeGaps = test % 3 == 0;
+    var fixedGroupSlots = GroupGapEvaluation.Existing(slots, external, [1, 2], CancellationToken.None);
     var options = workloads.Select(w => slots.SelectMany(slot => w.Input.TeacherIds.SelectMany(teacher => new[] { 1, 2 }.Select(room => new Choice(w.Id, slot.Item1, slot.Item2, slot.Item3, teacher, room, w.Input.Participants))))
         .Where(c => !external.Any(e => ExternalConflict(c, e))).ToArray()).ToArray();
     var demands = workloads.SelectMany((w, i) => Enumerable.Repeat(options[i], w.Input.LessonCount)).ToArray();
@@ -43,7 +47,7 @@ for (var test = 0; test < 80; test++)
     {
         if (index == demands.Length)
         {
-            var score = selected.Count * 20201 + (spread ? selected.Select(c => (c.WorkloadId, c.Date)).Distinct().Count(key => !priorDays.Contains(key)) : 0) + (groupSpread ? selected.SelectMany(c => c.Participants.Select(p => (p.GroupId, c.Date))).Distinct().Count(key => !priorGroupDays.Contains(key)) : 0);
+            var score = selected.Count * 1000000 + (spread ? selected.Select(c => (c.WorkloadId, c.Date)).Distinct().Count(key => !priorDays.Contains(key)) : 0) + (groupSpread ? selected.SelectMany(c => c.Participants.Select(p => (p.GroupId, c.Date))).Distinct().Count(key => !priorGroupDays.Contains(key)) : 0) - (minimizeGaps ? CountGaps(selected, slots, external) : 0);
             best = Math.Max(best, score);
             return;
         }
@@ -57,10 +61,10 @@ for (var test = 0; test < 80; test++)
         }
     }
     Search(0);
-    var result = BoundedScheduleSearch.Find(workloads.ToArray(), [], slots, calendar, data, external.ToLookup(e => e.Date), [], [], priorDays, priorGroupDays, spread, groupSpread, CancellationToken.None);
+    var result = BoundedScheduleSearch.Find(workloads.ToArray(), [], slots, calendar, data, external.ToLookup(e => e.Date), [], [], priorDays, priorGroupDays, fixedGroupSlots, spread, groupSpread, minimizeGaps, CancellationToken.None);
     if (result.LimitReached) throw new Exception($"Тест {test}: решатель достиг предела на маленькой задаче.");
     var actual = result.Lessons.Select(l => new Choice(l.WorkloadId, l.Date, l.StartsAt, l.EndsAt, l.TeacherId, l.RoomId, l.Participants)).ToArray();
-    var scoreActual = actual.Length * 20201 + (spread ? actual.Select(c => (c.WorkloadId, c.Date)).Distinct().Count(key => !priorDays.Contains(key)) : 0) + (groupSpread ? actual.SelectMany(c => c.Participants.Select(p => (p.GroupId, c.Date))).Distinct().Count(key => !priorGroupDays.Contains(key)) : 0);
+    var scoreActual = actual.Length * 1000000 + (spread ? actual.Select(c => (c.WorkloadId, c.Date)).Distinct().Count(key => !priorDays.Contains(key)) : 0) + (groupSpread ? actual.SelectMany(c => c.Participants.Select(p => (p.GroupId, c.Date))).Distinct().Count(key => !priorGroupDays.Contains(key)) : 0) - (minimizeGaps ? CountGaps(actual, slots, external) : 0);
     if (scoreActual != best) throw new Exception($"Тест {test}: оценка CP-SAT {scoreActual}, полный перебор {best}.");
     if (actual.GroupBy(c => c.WorkloadId).Any(g => g.Count() > workloads[g.Key - 1].Input.LessonCount || g.Count() > workloads[g.Key - 1].Input.MaxPerWeek) || actual.Any(c => !options[c.WorkloadId - 1].Contains(c)) ||
         actual.SelectMany((one, i) => actual.Skip(i + 1).Select(two => (one, two))).Any(p => Conflict(p.one, p.two)))
@@ -69,6 +73,21 @@ for (var test = 0; test < 80; test++)
 }
 Console.WriteLine($"CP-SAT и независимый полный перебор совпали: {comparisons} синтетических задач.");
 
+static int CountGaps(IEnumerable<Choice> choices, (DateOnly Date, TimeOnly Start, TimeOnly End)[] slots, IEnumerable<OccupiedLesson> external)
+{
+    var chosen = choices.ToArray();
+    var result = 0;
+    foreach (var group in new[] { 1, 2 })
+    foreach (var day in slots.Select(s => s.Date).Distinct())
+    {
+        var daySlots = slots.Where(s => s.Date == day).OrderBy(s => s.Start).ToArray();
+        var busy = daySlots.Select(slot => chosen.Any(c => c.Date == day && c.Start < slot.End && slot.Start < c.End && c.Participants.Any(p => p.GroupId == group)) ||
+            external.Any(e => e.Date == day.ToString("yyyy-MM-dd") && string.CompareOrdinal(e.StartsAt, slot.End.ToString("HH:mm")) < 0 && string.CompareOrdinal(slot.Start.ToString("HH:mm"), e.EndsAt) < 0 && e.Groups.Any(g => g.Keys.Contains($"groups:id:{group}")))).ToArray();
+        var indices = Enumerable.Range(0, busy.Length).Where(i => busy[i]).ToArray();
+        if (indices.Length > 1) result += indices[^1] - indices[0] + 1 - indices.Length;
+    }
+    return result;
+}
 static bool Conflict(Choice a, Choice b) => a.Date == b.Date && a.Start < b.End && b.Start < a.End &&
     (a.Teacher == b.Teacher || a.Room == b.Room || a.Participants.Any(p => b.Participants.Any(q => p.GroupId == q.GroupId && (p.Subgroup == 0 || q.Subgroup == 0 || p.Subgroup == q.Subgroup))));
 static bool ExternalConflict(Choice c, OccupiedLesson e) => c.Date.ToString("yyyy-MM-dd") == e.Date && string.CompareOrdinal(c.Start.ToString("HH:mm"), e.EndsAt) < 0 && string.CompareOrdinal(e.StartsAt, c.End.ToString("HH:mm")) < 0 &&

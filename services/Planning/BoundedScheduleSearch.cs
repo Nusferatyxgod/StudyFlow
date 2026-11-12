@@ -10,7 +10,7 @@ static class BoundedScheduleSearch
     public static BoundedSearchResult Find(WorkloadItem[] workloads, Dictionary<int, int> assigned,
         (DateOnly Date, TimeOnly Start, TimeOnly End)[] slots, CalendarInput calendar, Dictionary<string, CatalogItem[]> data,
         ILookup<string, OccupiedLesson> occupied, IReadOnlyList<UnavailabilityItem> blocks,
-        Dictionary<(int WorkloadId, DateOnly Week), int> weeks, HashSet<(int WorkloadId, DateOnly Date)> assignedDays, HashSet<(int GroupId, DateOnly Date)> occupiedGroupDays, bool spreadAcrossDays, bool spreadGroupDays, CancellationToken ct)
+        Dictionary<(int WorkloadId, DateOnly Week), int> weeks, HashSet<(int WorkloadId, DateOnly Date)> assignedDays, HashSet<(int GroupId, DateOnly Date)> occupiedGroupDays, HashSet<(int GroupId, DateOnly Date, TimeOnly Start)> existingGroupSlots, bool spreadAcrossDays, bool spreadGroupDays, bool minimizeGroupGaps, CancellationToken ct)
     {
         BoundedSearchResult Empty(bool limit = false) => new(false, limit, [], []);
         var options = new List<Options>();
@@ -56,6 +56,7 @@ static class BoundedScheduleSearch
         var groupsById = new Dictionary<int, Dictionary<int, List<IntervalVar>>>();
         var occupiedDays = new List<BoolVar>();
         var groupDayCandidates = new Dictionary<(int Group, DateOnly Date), List<BoolVar>>();
+        var gapCandidates = new Dictionary<(int Group, DateOnly Date, TimeOnly Start), List<BoolVar>>();
         static void Append(Dictionary<int, List<IntervalVar>> target, int id, IntervalVar interval)
         {
             if (!target.TryGetValue(id, out var list)) target[id] = list = [];
@@ -79,6 +80,13 @@ static class BoundedScheduleSearch
                         var key = (group, lesson.Date);
                         if (!groupDayCandidates.TryGetValue(key, out var groupDay)) groupDayCandidates[key] = groupDay = [];
                         groupDay.Add(variables[i][j]);
+                    }
+                if (minimizeGroupGaps)
+                    foreach (var group in lesson.Participants.Select(p => p.GroupId).Distinct())
+                    {
+                        var key = (group, lesson.Date, lesson.StartsAt);
+                        if (!gapCandidates.TryGetValue(key, out var choices)) gapCandidates[key] = choices = [];
+                        choices.Add(variables[i][j]);
                     }
                 foreach (var participant in lesson.Participants)
                 {
@@ -129,9 +137,48 @@ static class BoundedScheduleSearch
             model.Add(LinearExpr.Sum(choices) == 0).OnlyEnforceIf(used.Not());
             occupiedDays.Add(used);
         }
+        var gapTerms = new List<BoolVar>();
+        if (minimizeGroupGaps)
+        {
+            var days = gapCandidates.Keys.Select(k => (k.Group, k.Date)).Distinct().ToArray();
+            var slotsByDay = slots.ToLookup(s => s.Date);
+            foreach (var (group, date) in days)
+            {
+                ct.ThrowIfCancellationRequested();
+                var daySlots = slotsByDay[date].OrderBy(s => s.Start).ToArray();
+                if (gapTerms.Count + Math.Max(0, daySlots.Length - 2) > 50000) return Empty(true);
+                var busySlots = new List<BoolVar>();
+                foreach (var slot in daySlots)
+                {
+                    var key = (group, date, slot.Start);
+                    var busy = model.NewBoolVar($"busy{group}_{date.DayNumber}_{slot.Start.Hour}_{slot.Start.Minute}");
+                    if (existingGroupSlots.Contains(key)) model.Add(busy == 1);
+                    else if (!gapCandidates.TryGetValue(key, out var choices)) model.Add(busy == 0);
+                    else
+                    {
+                        model.Add(LinearExpr.Sum(choices) >= 1).OnlyEnforceIf(busy);
+                        model.Add(LinearExpr.Sum(choices) == 0).OnlyEnforceIf(busy.Not());
+                    }
+                    busySlots.Add(busy);
+                }
+                for (var k = 1; k + 1 < busySlots.Count; k++)
+                {
+                    var before = model.NewBoolVar($"before{group}_{date.DayNumber}_{k}");
+                    var after = model.NewBoolVar($"after{group}_{date.DayNumber}_{k}");
+                    model.AddMaxEquality(before, busySlots.Take(k));
+                    model.AddMaxEquality(after, busySlots.Skip(k + 1));
+                    var gap = model.NewBoolVar($"gap{group}_{date.DayNumber}_{k}");
+                    model.AddBoolAnd([before, after, busySlots[k].Not()]).OnlyEnforceIf(gap);
+                    model.AddBoolOr([before.Not(), after.Not(), busySlots[k], gap]);
+                    gapTerms.Add(gap);
+                }
+            }
+        }
         var placed = LinearExpr.Sum(variables.SelectMany(x => x));
-        // До 200 пар по 100 групп и до 200 дней нагрузки: одна пара всегда важнее пожеланий.
-        model.Maximize(spreadAcrossDays || spreadGroupDays ? placed * 20201 + LinearExpr.Sum(occupiedDays) : placed);
+        // До 20 200 показателей дней и gapTerms.Count окон: одна пара важнее пожеланий.
+        var weight = 20201L + gapTerms.Count;
+        model.Maximize(spreadAcrossDays || spreadGroupDays || minimizeGroupGaps
+            ? placed * weight + LinearExpr.Sum(occupiedDays) - LinearExpr.Sum(gapTerms) : placed);
         var solver = new CpSolver { StringParameters = "max_time_in_seconds:5 num_search_workers:1" };
         using var cancellation = ct.Register(solver.StopSearch);
         var status = solver.Solve(model);

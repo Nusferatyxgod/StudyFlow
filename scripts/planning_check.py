@@ -85,7 +85,7 @@ base=request('POST','/api/planning/workload-calculation/preview',{'calendarId':s
 assert len(base['placed'])==2 and len({x['date'] for x in base['placed']})==1,base
 spread=request('POST','/api/planning/workload-calculation/preview',{'calendarId':spread_calendar['id'],'workloadIds':[spread_work['id']],'spreadAcrossDays':True},dispatcher)
 assert spread['searchMethod']=='cp-sat' and len(spread['placed'])==2 and len({x['date'] for x in spread['placed']})==2,spread
-assert spread['searchReport']=={'attempted':True,'limitReached':False,'initialPlaced':2,'resultPlaced':2,'initialNewDays':1,'resultNewDays':2,'initialGroupDays':None,'resultGroupDays':None},spread['searchReport']
+assert spread['searchReport']=={'attempted':True,'limitReached':False,'initialPlaced':2,'resultPlaced':2,'initialNewDays':1,'resultNewDays':2,'initialGroupDays':None,'resultGroupDays':None,'initialGaps':None,'resultGaps':None},spread['searchReport']
 # Разные нагрузки одной группы: без предпочтения два занятия попадают на один день.
 second_group_work=request('POST','/api/planning/workload',{'version':0,'input':{**spread_input,'lessonCount':1}},dispatcher)
 first_group_work=request('POST','/api/planning/workload',{'version':0,'input':{**spread_input,'lessonCount':1}},dispatcher)
@@ -134,6 +134,16 @@ request('DELETE',f"/api/planning/generated-drafts/{existing_second['id']}",token
 request('DELETE',f"/api/planning/generated-drafts/{existing_draft['id']}",token=dispatcher,expected=204)
 request('DELETE',f"/api/planning/workload/{existing_work['id']}?version={existing_update['version']}",token=dispatcher,expected=204)
 request('DELETE',f"/api/planning/calendars/{spread_calendar['id']}?version=1",token=dispatcher,expected=204)
+# Окно — свободный интервал между существующим и новым занятием, не обычный перерыв.
+gap_calendar=request('POST','/api/planning/calendars',{'version':0,'input':{'name':'Проверка окон','from':'2028-03-06','to':'2028-03-06','slots':[{'weekday':1,'startsAt':'09:00','endsAt':'10:30'},{'weekday':1,'startsAt':'10:45','endsAt':'12:15'},{'weekday':1,'startsAt':'13:00','endsAt':'14:30'}],'excludedDates':[]}},dispatcher)
+gap_manual=request('POST','/api/planning/lessons',{'groupId':groups[0],'teacherId':teachers[0],'subjectId':subject,'roomId':rooms[0],'date':'2028-03-06','startsAt':'13:00','endsAt':'14:30','equipmentIds':[equipment]},dispatcher)
+gap_work=request('POST','/api/planning/workload',{'version':0,'input':{**flexible_input,'from':'2028-03-06','to':'2028-03-06','lessonCount':1}},dispatcher)
+gap_result=request('POST','/api/planning/workload-calculation/preview',{'calendarId':gap_calendar['id'],'workloadIds':[gap_work['id']],'minimizeGroupGaps':True},dispatcher)
+assert gap_result['searchMethod']=='cp-sat' and gap_result['placed'][0]['startsAt'].startswith('10:45'),gap_result
+assert gap_result['searchReport']['initialGaps']==1 and gap_result['searchReport']['resultGaps']==0,gap_result
+request('DELETE',f"/api/planning/lessons/{gap_manual['id']}",token=dispatcher,expected=204)
+request('DELETE',f"/api/planning/workload/{gap_work['id']}?version=1",token=dispatcher,expected=204)
+request('DELETE',f"/api/planning/calendars/{gap_calendar['id']}?version=1",token=dispatcher,expected=204)
 weekly_calendar=request('POST','/api/planning/calendars',{'version':0,'input':{'name':'Недельный предел','from':'2026-10-05','to':'2026-10-13','slots':[{'weekday':1,'startsAt':'09:00','endsAt':'10:30'},{'weekday':2,'startsAt':'09:00','endsAt':'10:30'}],'excludedDates':[]}},dispatcher)
 weekly_input={**flexible_input,'to':'2026-10-13','lessonCount':2,'maxPerWeek':1}
 request('POST','/api/planning/workload',{'version':0,'input':{**weekly_input,'maxPerWeek':0}},dispatcher,400)
