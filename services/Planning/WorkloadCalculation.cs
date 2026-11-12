@@ -89,6 +89,13 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
         var dates = slots.Select(s => s.Date.ToString("yyyy-MM-dd")).Distinct().ToArray();
         var occupied = dates.Length == 0 ? [] : await occupancy.Read(connection, tx, data, dates, null, null, ct);
         var byDate = occupied.ToLookup(x => x.Date);
+        var occupiedGroupDays = new HashSet<(int GroupId, DateOnly Date)>();
+        if (request.SpreadGroupDays)
+            foreach (var lesson in occupied)
+                if (DateOnly.TryParseExact(lesson.Date, "yyyy-MM-dd", out var date))
+                    foreach (var key in lesson.Groups.SelectMany(g => g.Keys))
+                        if (key.StartsWith("groups:id:", StringComparison.Ordinal) && int.TryParse(key.AsSpan("groups:id:".Length), out var groupId))
+                            occupiedGroupDays.Add((groupId, date));
         var blocks = await UnavailabilityStore.Read(connection, tx, ct);
         List<CalculatedLesson>? bestPlaced = null;
         List<UnplacedWorkload>? bestUnplaced = null;
@@ -190,14 +197,14 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
         var searchAttempted = false;
         var searchLimitReached = false;
         int SpreadScore(IEnumerable<CalculatedLesson> lessons) => lessons.Select(x => (x.WorkloadId, x.Date)).Distinct().Count(x => !assignedDays.Contains(x));
-        static int GroupDays(IEnumerable<CalculatedLesson> lessons) => lessons.SelectMany(x => x.Participants.Select(p => (p.GroupId, x.Date))).Distinct().Count();
+        int GroupDays(IEnumerable<CalculatedLesson> lessons) => lessons.SelectMany(x => x.Participants.Select(p => (p.GroupId, x.Date))).Distinct().Count(x => !occupiedGroupDays.Contains(x));
         int PreferenceScore(IEnumerable<CalculatedLesson> lessons) => (request.SpreadAcrossDays ? SpreadScore(lessons) : 0) + (request.SpreadGroupDays ? GroupDays(lessons) : 0);
         var initialNewDays = request.SpreadAcrossDays ? SpreadScore(finalPlaced) : (int?)null;
         var initialGroupDays = request.SpreadGroupDays ? GroupDays(finalPlaced) : (int?)null;
         if (finalUnplaced.Count > 0 || (request.SpreadAcrossDays || request.SpreadGroupDays) && finalPlaced.Count > 0)
         {
             searchAttempted = true;
-            var search = BoundedScheduleSearch.Find(workloads.ToArray(), assigned, slots.ToArray(), calendar.Input, data, byDate, blocks, weeks, assignedDays, request.SpreadAcrossDays, request.SpreadGroupDays, ct);
+            var search = BoundedScheduleSearch.Find(workloads.ToArray(), assigned, slots.ToArray(), calendar.Input, data, byDate, blocks, weeks, assignedDays, occupiedGroupDays, request.SpreadAcrossDays, request.SpreadGroupDays, ct);
             searchLimitReached = search.LimitReached;
             if (search.Found && (search.Lessons.Length > finalPlaced.Count || (request.SpreadAcrossDays || request.SpreadGroupDays) && search.Lessons.Length == finalPlaced.Count && PreferenceScore(search.Lessons) > PreferenceScore(finalPlaced)))
             {

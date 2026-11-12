@@ -29,6 +29,9 @@ for (var test = 0; test < 80; test++)
         external.Add(new("Внешнее занятие", 1, monday.ToString("yyyy-MM-dd"), "09:00", "10:30", [new(["groups:id:1"], 1)], ["teachers:id:1"], ["rooms:id:1"]));
     var priorDays = new HashSet<(int WorkloadId, DateOnly Date)>();
     if (test % 2 == 0) priorDays.Add((random.Next(1, 4), monday));
+    var priorGroupDays = new HashSet<(int GroupId, DateOnly Date)>();
+    if (external.Count > 0) priorGroupDays.Add((1, monday));
+    if (test % 5 == 0) priorGroupDays.Add((2, tuesday));
     var spread = test % 2 == 0;
     var groupSpread = test % 4 >= 2;
     var options = workloads.Select(w => slots.SelectMany(slot => w.Input.TeacherIds.SelectMany(teacher => new[] { 1, 2 }.Select(room => new Choice(w.Id, slot.Item1, slot.Item2, slot.Item3, teacher, room, w.Input.Participants))))
@@ -40,7 +43,7 @@ for (var test = 0; test < 80; test++)
     {
         if (index == demands.Length)
         {
-            var score = selected.Count * 20201 + (spread ? selected.Select(c => (c.WorkloadId, c.Date)).Distinct().Count(key => !priorDays.Contains(key)) : 0) + (groupSpread ? selected.SelectMany(c => c.Participants.Select(p => (p.GroupId, c.Date))).Distinct().Count() : 0);
+            var score = selected.Count * 20201 + (spread ? selected.Select(c => (c.WorkloadId, c.Date)).Distinct().Count(key => !priorDays.Contains(key)) : 0) + (groupSpread ? selected.SelectMany(c => c.Participants.Select(p => (p.GroupId, c.Date))).Distinct().Count(key => !priorGroupDays.Contains(key)) : 0);
             best = Math.Max(best, score);
             return;
         }
@@ -54,10 +57,10 @@ for (var test = 0; test < 80; test++)
         }
     }
     Search(0);
-    var result = BoundedScheduleSearch.Find(workloads.ToArray(), [], slots, calendar, data, external.ToLookup(e => e.Date), [], [], priorDays, spread, groupSpread, CancellationToken.None);
+    var result = BoundedScheduleSearch.Find(workloads.ToArray(), [], slots, calendar, data, external.ToLookup(e => e.Date), [], [], priorDays, priorGroupDays, spread, groupSpread, CancellationToken.None);
     if (result.LimitReached) throw new Exception($"Тест {test}: решатель достиг предела на маленькой задаче.");
     var actual = result.Lessons.Select(l => new Choice(l.WorkloadId, l.Date, l.StartsAt, l.EndsAt, l.TeacherId, l.RoomId, l.Participants)).ToArray();
-    var scoreActual = actual.Length * 20201 + (spread ? actual.Select(c => (c.WorkloadId, c.Date)).Distinct().Count(key => !priorDays.Contains(key)) : 0) + (groupSpread ? actual.SelectMany(c => c.Participants.Select(p => (p.GroupId, c.Date))).Distinct().Count() : 0);
+    var scoreActual = actual.Length * 20201 + (spread ? actual.Select(c => (c.WorkloadId, c.Date)).Distinct().Count(key => !priorDays.Contains(key)) : 0) + (groupSpread ? actual.SelectMany(c => c.Participants.Select(p => (p.GroupId, c.Date))).Distinct().Count(key => !priorGroupDays.Contains(key)) : 0);
     if (scoreActual != best) throw new Exception($"Тест {test}: оценка CP-SAT {scoreActual}, полный перебор {best}.");
     if (actual.GroupBy(c => c.WorkloadId).Any(g => g.Count() > workloads[g.Key - 1].Input.LessonCount || g.Count() > workloads[g.Key - 1].Input.MaxPerWeek) || actual.Any(c => !options[c.WorkloadId - 1].Contains(c)) ||
         actual.SelectMany((one, i) => actual.Skip(i + 1).Select(two => (one, two))).Any(p => Conflict(p.one, p.two)))

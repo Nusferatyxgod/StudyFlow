@@ -94,6 +94,23 @@ assert len(group_base['placed'])==2 and len({x['date'] for x in group_base['plac
 group_spread=request('POST','/api/planning/workload-calculation/preview',{'calendarId':spread_calendar['id'],'workloadIds':[first_group_work['id'],second_group_work['id']],'spreadGroupDays':True},dispatcher)
 assert group_spread['searchMethod']=='cp-sat' and len(group_spread['placed'])==2 and len({x['date'] for x in group_spread['placed']})==2,group_spread
 assert group_spread['searchReport']['initialGroupDays']==1 and group_spread['searchReport']['resultGroupDays']==2,group_spread
+# Сохранённая пара другой нагрузки занимает день группы для оценки удобства.
+group_first=request('POST','/api/planning/workload-calculation/preview',{'calendarId':spread_calendar['id'],'workloadIds':[first_group_work['id']]},dispatcher)
+assert group_first['placed'][0]['date']=='2028-03-06',group_first
+group_first_draft=request('POST',f"/api/planning/workload-calculation/{group_first['calculationId']}/apply",token=dispatcher)
+group_next_base=request('POST','/api/planning/workload-calculation/preview',{'calendarId':spread_calendar['id'],'workloadIds':[second_group_work['id']]},dispatcher)
+assert len(group_next_base['placed'])==1 and group_next_base['placed'][0]['date']=='2028-03-06',group_next_base
+group_next=request('POST','/api/planning/workload-calculation/preview',{'calendarId':spread_calendar['id'],'workloadIds':[second_group_work['id']],'spreadGroupDays':True},dispatcher)
+assert group_next['searchMethod']=='cp-sat' and len(group_next['placed'])==1 and group_next['placed'][0]['date']=='2028-03-07',group_next
+assert group_next['searchReport']['initialGroupDays']==0 and group_next['searchReport']['resultGroupDays']==1,group_next
+second_group_draft=request('POST',f"/api/planning/workload-calculation/{group_next['calculationId']}/apply",token=dispatcher)
+request('DELETE',f"/api/planning/generated-drafts/{second_group_draft['id']}",token=dispatcher,expected=204)
+request('DELETE',f"/api/planning/generated-drafts/{group_first_draft['id']}",token=dispatcher,expected=204)
+# Та же оценка учитывает занятие, созданное вручную для группы.
+group_manual=request('POST','/api/planning/lessons',{'groupId':groups[0],'teacherId':teachers[0],'subjectId':subject,'roomId':rooms[0],'date':'2028-03-06','startsAt':'09:00','endsAt':'10:30','equipmentIds':[equipment]},dispatcher)
+group_after_manual=request('POST','/api/planning/workload-calculation/preview',{'calendarId':spread_calendar['id'],'workloadIds':[second_group_work['id']],'spreadGroupDays':True},dispatcher)
+assert len(group_after_manual['placed'])==1 and group_after_manual['placed'][0]['date']=='2028-03-07',group_after_manual
+request('DELETE',f"/api/planning/lessons/{group_manual['id']}",token=dispatcher,expected=204)
 for row in (first_group_work,second_group_work): request('DELETE',f"/api/planning/workload/{row['id']}?version=1",token=dispatcher,expected=204)
 updated_spread=request('PUT',f"/api/planning/workload/{spread_work['id']}",{'version':1,'input':{**spread_input,'lessonCount':3}},dispatcher)
 three=request('POST','/api/planning/workload-calculation/preview',{'calendarId':spread_calendar['id'],'workloadIds':[spread_work['id']],'spreadAcrossDays':True},dispatcher)

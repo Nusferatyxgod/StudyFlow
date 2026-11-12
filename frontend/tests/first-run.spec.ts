@@ -95,7 +95,7 @@ test('Первое расписание: пустые справочники →
   await expect(page.getByText('Размещено: 1; не размещено: 0.')).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Как получен результат' })).toBeVisible()
   await expect(page.getByText(/Новых дней для выбранных нагрузок:/)).toBeVisible()
-  await expect(page.getByText(/Дней занятий для выбранных групп в этом расчёте:/)).toBeVisible()
+  await expect(page.getByText(/Новых дней занятий для выбранных групп:/)).toBeVisible()
   await page.getByRole('button', { name: 'Сохранить результат в черновик' }).click()
   await expect(page.getByText(/Результат сохранён в отдельный черновик/)).toBeVisible()
   const beforePublication = await request.get('/api/public/schedule?group=' + encodeURIComponent('Первая группа'))

@@ -10,7 +10,7 @@ static class BoundedScheduleSearch
     public static BoundedSearchResult Find(WorkloadItem[] workloads, Dictionary<int, int> assigned,
         (DateOnly Date, TimeOnly Start, TimeOnly End)[] slots, CalendarInput calendar, Dictionary<string, CatalogItem[]> data,
         ILookup<string, OccupiedLesson> occupied, IReadOnlyList<UnavailabilityItem> blocks,
-        Dictionary<(int WorkloadId, DateOnly Week), int> weeks, HashSet<(int WorkloadId, DateOnly Date)> assignedDays, bool spreadAcrossDays, bool spreadGroupDays, CancellationToken ct)
+        Dictionary<(int WorkloadId, DateOnly Week), int> weeks, HashSet<(int WorkloadId, DateOnly Date)> assignedDays, HashSet<(int GroupId, DateOnly Date)> occupiedGroupDays, bool spreadAcrossDays, bool spreadGroupDays, CancellationToken ct)
     {
         BoundedSearchResult Empty(bool limit = false) => new(false, limit, [], []);
         var options = new List<Options>();
@@ -74,7 +74,7 @@ static class BoundedScheduleSearch
                 Append(teachersById, lesson.TeacherId, interval);
                 Append(roomsById, lesson.RoomId, interval);
                 if (spreadGroupDays)
-                    foreach (var group in lesson.Participants.Select(p => p.GroupId).Distinct())
+                    foreach (var group in lesson.Participants.Select(p => p.GroupId).Distinct().Where(group => !occupiedGroupDays.Contains((group, lesson.Date))))
                     {
                         var key = (group, lesson.Date);
                         if (!groupDayCandidates.TryGetValue(key, out var groupDay)) groupDayCandidates[key] = groupDay = [];
