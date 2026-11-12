@@ -1,0 +1,72 @@
+// Независимый полный перебор маленьких синтетических задач для проверки CP-SAT.
+var random = new Random(17041);
+var monday = new DateOnly(2028, 3, 6);
+var tuesday = monday.AddDays(1);
+var slots = new[] { (monday, new TimeOnly(9, 0), new TimeOnly(10, 30)), (monday, new TimeOnly(10, 45), new TimeOnly(12, 15)), (tuesday, new TimeOnly(9, 0), new TimeOnly(10, 30)) };
+var calendar = new CalendarInput("Тест", monday, tuesday, [], []);
+var data = new Dictionary<string, CatalogItem[]> {
+    ["subjects"] = [new(1, "Предмет", null, null, [], [])],
+    ["groups"] = [new(1, "Группа 1", null, 20, [], []), new(2, "Группа 2", null, 15, [], [])],
+    ["teachers"] = [new(1, "Преподаватель 1", null, null, [], [1]), new(2, "Преподаватель 2", null, null, [], [1])],
+    ["rooms"] = [new(1, "Аудитория 1", 50, null, [], []), new(2, "Аудитория 2", 50, null, [], [])],
+    ["equipment"] = []
+};
+var comparisons = 0;
+for (var test = 0; test < 80; test++)
+{
+    var workloads = new List<WorkloadItem>();
+    var doubleWorkload = random.Next(1, 4);
+    for (var i = 1; i <= 3; i++)
+    {
+        var group = random.Next(1, 3);
+        var participants = new List<WorkloadParticipant> { new(group, random.Next(0, 3)) };
+        if (random.Next(5) == 0) participants.Add(new(3 - group, random.Next(0, 3)));
+        var teachers = random.Next(3) switch { 0 => new[] { 1 }, 1 => new[] { 2 }, _ => new[] { 1, 2 } };
+        workloads.Add(new(i, 1, new("Практика", 1, participants.ToArray(), teachers, monday, tuesday, i == doubleWorkload ? 2 : 1, 90, [], random.Next(2) + 1)));
+    }
+    var external = new List<OccupiedLesson>();
+    if (test % 3 == 0)
+        external.Add(new("Внешнее занятие", 1, monday.ToString("yyyy-MM-dd"), "09:00", "10:30", [new(["groups:id:1"], 1)], ["teachers:id:1"], ["rooms:id:1"]));
+    var priorDays = new HashSet<(int WorkloadId, DateOnly Date)>();
+    if (test % 2 == 0) priorDays.Add((random.Next(1, 4), monday));
+    var spread = test % 2 == 0;
+    var options = workloads.Select(w => slots.SelectMany(slot => w.Input.TeacherIds.SelectMany(teacher => new[] { 1, 2 }.Select(room => new Choice(w.Id, slot.Item1, slot.Item2, slot.Item3, teacher, room, w.Input.Participants))))
+        .Where(c => !external.Any(e => ExternalConflict(c, e))).ToArray()).ToArray();
+    var demands = workloads.SelectMany((w, i) => Enumerable.Repeat(options[i], w.Input.LessonCount)).ToArray();
+    var best = -1;
+    var selected = new List<Choice>();
+    void Search(int index)
+    {
+        if (index == demands.Length)
+        {
+            var score = selected.Count * 201 + (spread ? selected.Select(c => (c.WorkloadId, c.Date)).Distinct().Count(key => !priorDays.Contains(key)) : 0);
+            best = Math.Max(best, score);
+            return;
+        }
+        Search(index + 1);
+        foreach (var candidate in demands[index])
+        {
+            if (selected.Any(other => Conflict(candidate, other)) || selected.Count(c => c.WorkloadId == candidate.WorkloadId) >= workloads[candidate.WorkloadId - 1].Input.MaxPerWeek) continue;
+            selected.Add(candidate);
+            Search(index + 1);
+            selected.RemoveAt(selected.Count - 1);
+        }
+    }
+    Search(0);
+    var result = BoundedScheduleSearch.Find(workloads.ToArray(), [], slots, calendar, data, external.ToLookup(e => e.Date), [], [], priorDays, spread, CancellationToken.None);
+    if (result.LimitReached) throw new Exception($"Тест {test}: решатель достиг предела на маленькой задаче.");
+    var actual = result.Lessons.Select(l => new Choice(l.WorkloadId, l.Date, l.StartsAt, l.EndsAt, l.TeacherId, l.RoomId, l.Participants)).ToArray();
+    var scoreActual = actual.Length * 201 + (spread ? actual.Select(c => (c.WorkloadId, c.Date)).Distinct().Count(key => !priorDays.Contains(key)) : 0);
+    if (scoreActual != best) throw new Exception($"Тест {test}: оценка CP-SAT {scoreActual}, полный перебор {best}.");
+    if (actual.GroupBy(c => c.WorkloadId).Any(g => g.Count() > workloads[g.Key - 1].Input.LessonCount || g.Count() > workloads[g.Key - 1].Input.MaxPerWeek) || actual.Any(c => !options[c.WorkloadId - 1].Contains(c)) ||
+        actual.SelectMany((one, i) => actual.Skip(i + 1).Select(two => (one, two))).Any(p => Conflict(p.one, p.two)))
+        throw new Exception($"Тест {test}: ответ содержит недопустимый вариант или пересечение.");
+    comparisons++;
+}
+Console.WriteLine($"CP-SAT и независимый полный перебор совпали: {comparisons} синтетических задач.");
+
+static bool Conflict(Choice a, Choice b) => a.Date == b.Date && a.Start < b.End && b.Start < a.End &&
+    (a.Teacher == b.Teacher || a.Room == b.Room || a.Participants.Any(p => b.Participants.Any(q => p.GroupId == q.GroupId && (p.Subgroup == 0 || q.Subgroup == 0 || p.Subgroup == q.Subgroup))));
+static bool ExternalConflict(Choice c, OccupiedLesson e) => c.Date.ToString("yyyy-MM-dd") == e.Date && string.CompareOrdinal(c.Start.ToString("HH:mm"), e.EndsAt) < 0 && string.CompareOrdinal(e.StartsAt, c.End.ToString("HH:mm")) < 0 &&
+    (e.Teachers.Contains($"teachers:id:{c.Teacher}") || e.Rooms.Contains($"rooms:id:{c.Room}") || c.Participants.Any(p => e.Groups.Any(g => g.Keys.Contains($"groups:id:{p.GroupId}") && (p.Subgroup == 0 || g.Subgroup == 0 || p.Subgroup == g.Subgroup))));
+record Choice(int WorkloadId, DateOnly Date, TimeOnly Start, TimeOnly End, int Teacher, int Room, WorkloadParticipant[] Participants);

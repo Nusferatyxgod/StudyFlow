@@ -37,6 +37,8 @@ jobs:
             dotnet build services/$service/$service.csproj --configuration Release
           done
       - run: dotnet run --project services/Planning.Tests -- --fixture /tmp/studyflow-import-test.zip
+      - name: Сравнить CP-SAT с независимым перебором
+        run: dotnet run --project services/SolverOracle --configuration Release
       - run: cp .env.example .env
       - run: docker compose config --quiet
       - run: docker compose up --build -d
