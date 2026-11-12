@@ -37,7 +37,7 @@ for (var test = 0; test < 80; test++)
     var spread = test % 2 == 0;
     var groupSpread = test % 4 >= 2;
     var minimizeGaps = test % 3 == 0;
-    var fixedGroupSlots = GroupGapEvaluation.Existing(slots, external, [1, 2], CancellationToken.None);
+    var fixedGroupSlots = GroupGapEvaluation.Prepare(slots, external, workloads.SelectMany(w => w.Input.Participants), CancellationToken.None);
     var options = workloads.Select(w => slots.SelectMany(slot => w.Input.TeacherIds.SelectMany(teacher => new[] { 1, 2 }.Select(room => new Choice(w.Id, slot.Item1, slot.Item2, slot.Item3, teacher, room, w.Input.Participants))))
         .Where(c => !external.Any(e => ExternalConflict(c, e))).ToArray()).ToArray();
     var demands = workloads.SelectMany((w, i) => Enumerable.Repeat(options[i], w.Input.LessonCount)).ToArray();
@@ -47,7 +47,7 @@ for (var test = 0; test < 80; test++)
     {
         if (index == demands.Length)
         {
-            var score = selected.Count * 1000000 + (spread ? selected.Select(c => (c.WorkloadId, c.Date)).Distinct().Count(key => !priorDays.Contains(key)) : 0) + (groupSpread ? selected.SelectMany(c => c.Participants.Select(p => (p.GroupId, c.Date))).Distinct().Count(key => !priorGroupDays.Contains(key)) : 0) - (minimizeGaps ? CountGaps(selected, slots, external) : 0);
+            var score = selected.Count * 1000000 + (spread ? selected.Select(c => (c.WorkloadId, c.Date)).Distinct().Count(key => !priorDays.Contains(key)) : 0) + (groupSpread ? selected.SelectMany(c => c.Participants.Select(p => (p.GroupId, c.Date))).Distinct().Count(key => !priorGroupDays.Contains(key)) : 0) - (minimizeGaps ? CountGaps(selected, slots, external, workloads) : 0);
             best = Math.Max(best, score);
             return;
         }
@@ -64,7 +64,7 @@ for (var test = 0; test < 80; test++)
     var result = BoundedScheduleSearch.Find(workloads.ToArray(), [], slots, calendar, data, external.ToLookup(e => e.Date), [], [], priorDays, priorGroupDays, fixedGroupSlots, spread, groupSpread, minimizeGaps, CancellationToken.None);
     if (result.LimitReached) throw new Exception($"Тест {test}: решатель достиг предела на маленькой задаче.");
     var actual = result.Lessons.Select(l => new Choice(l.WorkloadId, l.Date, l.StartsAt, l.EndsAt, l.TeacherId, l.RoomId, l.Participants)).ToArray();
-    var scoreActual = actual.Length * 1000000 + (spread ? actual.Select(c => (c.WorkloadId, c.Date)).Distinct().Count(key => !priorDays.Contains(key)) : 0) + (groupSpread ? actual.SelectMany(c => c.Participants.Select(p => (p.GroupId, c.Date))).Distinct().Count(key => !priorGroupDays.Contains(key)) : 0) - (minimizeGaps ? CountGaps(actual, slots, external) : 0);
+    var scoreActual = actual.Length * 1000000 + (spread ? actual.Select(c => (c.WorkloadId, c.Date)).Distinct().Count(key => !priorDays.Contains(key)) : 0) + (groupSpread ? actual.SelectMany(c => c.Participants.Select(p => (p.GroupId, c.Date))).Distinct().Count(key => !priorGroupDays.Contains(key)) : 0) - (minimizeGaps ? CountGaps(actual, slots, external, workloads) : 0);
     if (scoreActual != best) throw new Exception($"Тест {test}: оценка CP-SAT {scoreActual}, полный перебор {best}.");
     if (actual.GroupBy(c => c.WorkloadId).Any(g => g.Count() > workloads[g.Key - 1].Input.LessonCount || g.Count() > workloads[g.Key - 1].Input.MaxPerWeek) || actual.Any(c => !options[c.WorkloadId - 1].Contains(c)) ||
         actual.SelectMany((one, i) => actual.Skip(i + 1).Select(two => (one, two))).Any(p => Conflict(p.one, p.two)))
@@ -73,18 +73,24 @@ for (var test = 0; test < 80; test++)
 }
 Console.WriteLine($"CP-SAT и независимый полный перебор совпали: {comparisons} синтетических задач.");
 
-static int CountGaps(IEnumerable<Choice> choices, (DateOnly Date, TimeOnly Start, TimeOnly End)[] slots, IEnumerable<OccupiedLesson> external)
+static int CountGaps(IEnumerable<Choice> choices, (DateOnly Date, TimeOnly Start, TimeOnly End)[] slots, IEnumerable<OccupiedLesson> external, IEnumerable<WorkloadItem> workloads)
 {
     var chosen = choices.ToArray();
     var result = 0;
-    foreach (var group in new[] { 1, 2 })
-    foreach (var day in slots.Select(s => s.Date).Distinct())
+    foreach (var group in workloads.SelectMany(w => w.Input.Participants).Select(p => p.GroupId).Distinct())
     {
-        var daySlots = slots.Where(s => s.Date == day).OrderBy(s => s.Start).ToArray();
-        var busy = daySlots.Select(slot => chosen.Any(c => c.Date == day && c.Start < slot.End && slot.Start < c.End && c.Participants.Any(p => p.GroupId == group)) ||
-            external.Any(e => e.Date == day.ToString("yyyy-MM-dd") && string.CompareOrdinal(e.StartsAt, slot.End.ToString("HH:mm")) < 0 && string.CompareOrdinal(slot.Start.ToString("HH:mm"), e.EndsAt) < 0 && e.Groups.Any(g => g.Keys.Contains($"groups:id:{group}")))).ToArray();
-        var indices = Enumerable.Range(0, busy.Length).Where(i => busy[i]).ToArray();
-        if (indices.Length > 1) result += indices[^1] - indices[0] + 1 - indices.Length;
+        var subgroups = workloads.SelectMany(w => w.Input.Participants).Where(p => p.GroupId == group && p.Subgroup > 0).Select(p => p.Subgroup)
+            .Concat(external.SelectMany(e => e.Groups).Where(g => g.Subgroup > 0 && g.Keys.Contains($"groups:id:{group}")).Select(g => g.Subgroup)).Distinct().ToArray();
+        if (subgroups.Length == 0) subgroups = [0];
+        foreach (var subgroup in subgroups)
+        foreach (var day in slots.Select(s => s.Date).Distinct())
+        {
+            var daySlots = slots.Where(s => s.Date == day).OrderBy(s => s.Start).ToArray();
+            var busy = daySlots.Select(slot => chosen.Any(c => c.Date == day && c.Start < slot.End && slot.Start < c.End && c.Participants.Any(p => p.GroupId == group && (p.Subgroup == 0 || p.Subgroup == subgroup))) ||
+                external.Any(e => e.Date == day.ToString("yyyy-MM-dd") && string.CompareOrdinal(e.StartsAt, slot.End.ToString("HH:mm")) < 0 && string.CompareOrdinal(slot.Start.ToString("HH:mm"), e.EndsAt) < 0 && e.Groups.Any(g => g.Keys.Contains($"groups:id:{group}") && (g.Subgroup == 0 || g.Subgroup == subgroup)))).ToArray();
+            var indices = Enumerable.Range(0, busy.Length).Where(i => busy[i]).ToArray();
+            if (indices.Length > 1) result += indices[^1] - indices[0] + 1 - indices.Length;
+        }
     }
     return result;
 }

@@ -143,6 +143,24 @@ assert gap_result['searchMethod']=='cp-sat' and gap_result['placed'][0]['startsA
 assert gap_result['searchReport']['initialGaps']==1 and gap_result['searchReport']['resultGaps']==0,gap_result
 request('DELETE',f"/api/planning/lessons/{gap_manual['id']}",token=dispatcher,expected=204)
 request('DELETE',f"/api/planning/workload/{gap_work['id']}?version=1",token=dispatcher,expected=204)
+# Занятие второй подгруппы не закрывает окно у первой.
+sg_late_calendar=request('POST','/api/planning/calendars',{'version':0,'input':{'name':'Первая подгруппа поздно','from':'2028-03-06','to':'2028-03-06','slots':[{'weekday':1,'startsAt':'13:00','endsAt':'14:30'}],'excludedDates':[]}},dispatcher)
+sg_middle_calendar=request('POST','/api/planning/calendars',{'version':0,'input':{'name':'Вторая подгруппа в середине','from':'2028-03-06','to':'2028-03-06','slots':[{'weekday':1,'startsAt':'10:45','endsAt':'12:15'}],'excludedDates':[]}},dispatcher)
+sg_input={**flexible_input,'from':'2028-03-06','to':'2028-03-06','lessonCount':1,'participants':[{'groupId':groups[0],'subgroup':1}]}
+sg_first=request('POST','/api/planning/workload',{'version':0,'input':sg_input},dispatcher)
+sg_second=request('POST','/api/planning/workload',{'version':0,'input':{**sg_input,'participants':[{'groupId':groups[0],'subgroup':2}],'teacherIds':[teachers[1]]}},dispatcher)
+sg_first_calc=request('POST','/api/planning/workload-calculation/preview',{'calendarId':sg_late_calendar['id'],'workloadIds':[sg_first['id']]},dispatcher)
+sg_first_draft=request('POST',f"/api/planning/workload-calculation/{sg_first_calc['calculationId']}/apply",token=dispatcher)
+sg_second_calc=request('POST','/api/planning/workload-calculation/preview',{'calendarId':sg_middle_calendar['id'],'workloadIds':[sg_second['id']]},dispatcher)
+sg_second_draft=request('POST',f"/api/planning/workload-calculation/{sg_second_calc['calculationId']}/apply",token=dispatcher)
+sg_new=request('POST','/api/planning/workload',{'version':0,'input':sg_input},dispatcher)
+sg_result=request('POST','/api/planning/workload-calculation/preview',{'calendarId':gap_calendar['id'],'workloadIds':[sg_new['id']],'minimizeGroupGaps':True},dispatcher)
+assert sg_result['searchMethod']=='cp-sat' and sg_result['placed'][0]['startsAt'].startswith('10:45'),sg_result
+assert sg_result['searchReport']['initialGaps']==1 and sg_result['searchReport']['resultGaps']==0,sg_result
+sg_new_draft=request('POST',f"/api/planning/workload-calculation/{sg_result['calculationId']}/apply",token=dispatcher)
+for draft in (sg_new_draft,sg_second_draft,sg_first_draft): request('DELETE',f"/api/planning/generated-drafts/{draft['id']}",token=dispatcher,expected=204)
+for row in (sg_first,sg_second,sg_new): request('DELETE',f"/api/planning/workload/{row['id']}?version=1",token=dispatcher,expected=204)
+for item in (sg_late_calendar,sg_middle_calendar): request('DELETE',f"/api/planning/calendars/{item['id']}?version=1",token=dispatcher,expected=204)
 request('DELETE',f"/api/planning/calendars/{gap_calendar['id']}?version=1",token=dispatcher,expected=204)
 weekly_calendar=request('POST','/api/planning/calendars',{'version':0,'input':{'name':'Недельный предел','from':'2026-10-05','to':'2026-10-13','slots':[{'weekday':1,'startsAt':'09:00','endsAt':'10:30'},{'weekday':2,'startsAt':'09:00','endsAt':'10:30'}],'excludedDates':[]}},dispatcher)
 weekly_input={**flexible_input,'to':'2026-10-13','lessonCount':2,'maxPerWeek':1}
