@@ -1,0 +1,70 @@
+"""Изолированная проверка перестановок CP-SAT на 36 синтетических нагрузках."""
+import json
+import os
+from pathlib import Path
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+if os.environ.get('GITHUB_ACTIONS') != 'true' or os.environ.get('RUN_SCALE_TEST') != '1':
+    raise SystemExit('Тест создаёт данные и разрешён только на отдельном runner GitHub Actions.')
+BASE = 'http://localhost:8080'
+def call(method, path, data=None, token=None, expected=200):
+    headers = {'Content-Type': 'application/json'}
+    if token:
+        headers['Authorization'] = 'Bearer ' + token
+    req = urllib.request.Request(BASE + path, data=None if data is None else json.dumps(data).encode(), headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=120) as response:
+            status, body = response.status, response.read()
+    except urllib.error.HTTPError as error:
+        status, body = error.code, error.read()
+    assert status == expected, (method, path, status, expected, body[:1000].decode(errors='replace'))
+    return json.loads(body) if body else None
+
+token = call('POST', '/api/auth/login', {'login': 'dispatcher', 'password': os.environ['DISPATCHER_PASSWORD']})['token']
+def entry(kind, name, **fields):
+    return call('POST', '/api/catalog/' + kind, {'name': name, **fields}, token, 201)['id']
+def planning(path, value):
+    return call('POST', '/api/planning/' + path, {'version': 0, 'input': value}, token)
+
+subject = entry('subjects', 'Тест перестановок: дисциплина', code='REARRANGE-SCALE')
+dates = ['2029-02-05', '2029-02-06', '2029-02-07']
+calendar = planning('calendars', {'name': 'Тест перестановок: три дня', 'from': dates[0], 'to': dates[-1], 'slots': [{'weekday': day, 'startsAt': '09:00', 'endsAt': '10:30'} for day in (1, 2, 3)], 'excludedDates': [], 'weeks': []})
+workload_ids = []
+expected = {}
+for team in range(12):
+    group = entry('groups', f'Тест перестановок: группа {team:02}', studentCount=20)
+    entry('rooms', f'Тест перестановок: аудитория {team:02}', capacity=30, roomType='Лекционная', equipmentIds=[], equipmentKnown=True)
+    for role, unavailable, expected_date in [('A', [2], dates[1]), ('B', [1, 2], dates[0]), ('C', [1], dates[2])]:
+        teacher = entry('teachers', f'Тест перестановок: преподаватель {team:02}-{role}', subjectIds=[subject])
+        for day in unavailable:
+            planning('unavailability', {'kind': 'teachers', 'resourceId': teacher, 'date': dates[day], 'startsAt': '09:00', 'endsAt': '10:30', 'reason': 'Синтетическая недоступность'})
+        work = planning('workload', {'kind': 'Практика', 'subjectId': subject, 'participants': [{'groupId': group, 'subgroup': 0}], 'teacherIds': [teacher], 'from': dates[0], 'to': dates[-1], 'lessonCount': 1, 'durationMinutes': 90, 'equipmentIds': [], 'weekLabels': []})
+        workload_ids.append(work['id'])
+        expected[work['id']] = (group, teacher, expected_date)
+
+started = time.perf_counter()
+result = call('POST', '/api/planning/workload-calculation/preview', {'calendarId': calendar['id'], 'workloadIds': workload_ids}, token)
+seconds = round(time.perf_counter() - started, 3)
+assert result['searchMethod'] == 'cp-sat' and len(result['placed']) == len(workload_ids) and not result['unplaced'], result
+assert result['searchReport']['initialPlaced'] < len(workload_ids), result['searchReport']
+assert {x['workloadId'] for x in result['placed']} == set(expected)
+for lesson in result['placed']:
+    group, teacher, expected_date = expected[lesson['workloadId']]
+    assert lesson['date'] == expected_date and lesson['teacherId'] == teacher and lesson['participants'] == [{'groupId': group, 'subgroup': 0}], lesson
+for index, one in enumerate(result['placed']):
+    for two in result['placed'][index + 1:]:
+        if one['date'] != two['date']:
+            continue
+        assert one['teacherId'] != two['teacherId'] and one['roomId'] != two['roomId'] and one['participants'][0]['groupId'] != two['participants'][0]['groupId'], (one, two)
+assert call('GET', '/api/public/schedule?' + urllib.parse.urlencode({'group': 'Тест перестановок: группа 00'})) == []
+saved = call('POST', f"/api/planning/workload-calculation/{result['calculationId']}/apply", token=token)
+assert saved['lessons'] == len(workload_ids), saved
+assert call('GET', '/api/public/schedule?' + urllib.parse.urlencode({'group': 'Тест перестановок: группа 00'})) == []
+report_path = Path('output/scale-test/report.json')
+report = json.loads(report_path.read_text(encoding='utf-8'))
+report['cp_sat_rearrangements'] = {'synthetic': True, 'groups': 12, 'workloads': len(workload_ids), 'initialPlaced': result['searchReport']['initialPlaced'], 'placed': len(result['placed']), 'previewSeconds': seconds, 'independentCheck': 'passed', 'automaticPublication': 'none'}
+report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
+print(json.dumps(report['cp_sat_rearrangements'], ensure_ascii=False), flush=True)
