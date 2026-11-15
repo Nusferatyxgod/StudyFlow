@@ -29,6 +29,10 @@ for (var test = 0; test < 80; test++)
         external.Add(new("Внешнее занятие", 1, monday.ToString("yyyy-MM-dd"), "09:00", "10:30", [new(["groups:id:1"], 1)], ["teachers:id:1"], ["rooms:id:1"]));
     if (test % 6 == 0)
         external.Add(new("Внешнее занятие", 2, monday.ToString("yyyy-MM-dd"), "13:00", "14:30", [new(["groups:id:1"], 2)], ["teachers:id:2"], ["rooms:id:2"]));
+    var blocks = new List<UnavailabilityItem>();
+    if (test % 4 == 0) blocks.Add(new(1, 1, new("teachers", 1, monday, new(9, 0), new(10, 30), "Тест")));
+    if (test % 5 == 0) blocks.Add(new(2, 1, new("rooms", 2, monday, new(13, 0), new(14, 30), "Тест")));
+    if (test % 7 == 0) blocks.Add(new(3, 1, new("groups", 2, tuesday, new(9, 0), new(10, 30), "Тест", Subgroup: 2)));
     var priorDays = new HashSet<(int WorkloadId, DateOnly Date)>();
     if (test % 2 == 0) priorDays.Add((random.Next(1, 4), monday));
     var priorGroupDays = new HashSet<(int GroupId, DateOnly Date)>();
@@ -39,7 +43,7 @@ for (var test = 0; test < 80; test++)
     var minimizeGaps = test % 3 == 0;
     var fixedGroupSlots = GroupGapEvaluation.Prepare(slots, external, workloads.SelectMany(w => w.Input.Participants), CancellationToken.None);
     var options = workloads.Select(w => slots.SelectMany(slot => w.Input.TeacherIds.SelectMany(teacher => new[] { 1, 2 }.Select(room => new Choice(w.Id, slot.Item1, slot.Item2, slot.Item3, teacher, room, w.Input.Participants))))
-        .Where(c => !external.Any(e => ExternalConflict(c, e))).ToArray()).ToArray();
+        .Where(c => !external.Any(e => ExternalConflict(c, e)) && !blocks.Any(b => Blocked(c, b.Input))).ToArray()).ToArray();
     var demands = workloads.SelectMany((w, i) => Enumerable.Repeat(options[i], w.Input.LessonCount)).ToArray();
     var best = -1;
     var selected = new List<Choice>();
@@ -61,7 +65,7 @@ for (var test = 0; test < 80; test++)
         }
     }
     Search(0);
-    var result = BoundedScheduleSearch.Find(workloads.ToArray(), [], slots, calendar, data, external.ToLookup(e => e.Date), [], [], priorDays, priorGroupDays, fixedGroupSlots, spread, groupSpread, minimizeGaps, CancellationToken.None);
+    var result = BoundedScheduleSearch.Find(workloads.ToArray(), [], slots, calendar, data, external.ToLookup(e => e.Date), blocks, [], priorDays, priorGroupDays, fixedGroupSlots, spread, groupSpread, minimizeGaps, CancellationToken.None);
     if (result.LimitReached) throw new Exception($"Тест {test}: решатель достиг предела на маленькой задаче.");
     var actual = result.Lessons.Select(l => new Choice(l.WorkloadId, l.Date, l.StartsAt, l.EndsAt, l.TeacherId, l.RoomId, l.Participants)).ToArray();
     var scoreActual = actual.Length * 1000000 + (spread ? actual.Select(c => (c.WorkloadId, c.Date)).Distinct().Count(key => !priorDays.Contains(key)) : 0) + (groupSpread ? actual.SelectMany(c => c.Participants.Select(p => (p.GroupId, c.Date))).Distinct().Count(key => !priorGroupDays.Contains(key)) : 0) - (minimizeGaps ? CountGaps(actual, slots, external, workloads) : 0);
@@ -103,6 +107,9 @@ static int CountGaps(IEnumerable<Choice> choices, (DateOnly Date, TimeOnly Start
 }
 static bool Conflict(Choice a, Choice b) => a.Date == b.Date && a.Start < b.End && b.Start < a.End &&
     (a.Teacher == b.Teacher || a.Room == b.Room || a.Participants.Any(p => b.Participants.Any(q => p.GroupId == q.GroupId && (p.Subgroup == 0 || q.Subgroup == 0 || p.Subgroup == q.Subgroup))));
+static bool Blocked(Choice c, ResourceUnavailability b) => c.Date == b.Date && c.Start < b.EndsAt && b.StartsAt < c.End &&
+    (b.Kind == "teachers" && c.Teacher == b.ResourceId || b.Kind == "rooms" && c.Room == b.ResourceId ||
+     b.Kind == "groups" && c.Participants.Any(p => p.GroupId == b.ResourceId && (p.Subgroup == 0 || b.Subgroup == 0 || p.Subgroup == b.Subgroup)));
 static bool ExternalConflict(Choice c, OccupiedLesson e) => c.Date.ToString("yyyy-MM-dd") == e.Date && string.CompareOrdinal(c.Start.ToString("HH:mm"), e.EndsAt) < 0 && string.CompareOrdinal(e.StartsAt, c.End.ToString("HH:mm")) < 0 &&
     (e.Teachers.Contains($"teachers:id:{c.Teacher}") || e.Rooms.Contains($"rooms:id:{c.Room}") || c.Participants.Any(p => e.Groups.Any(g => g.Keys.Contains($"groups:id:{p.GroupId}") && (p.Subgroup == 0 || g.Subgroup == 0 || p.Subgroup == g.Subgroup))));
 record Choice(int WorkloadId, DateOnly Date, TimeOnly Start, TimeOnly End, int Teacher, int Room, WorkloadParticipant[] Participants);

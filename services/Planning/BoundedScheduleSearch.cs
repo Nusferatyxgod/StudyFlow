@@ -14,7 +14,7 @@ static class BoundedScheduleSearch
     {
         BoundedSearchResult Empty(bool limit = false) => new(false, limit, [], []);
         var options = new List<Options>();
-        long candidatesChecked = 0, externalComparisons = 0;
+        long candidatesChecked = 0, earlyChecks = 0, externalComparisons = 0;
         foreach (var workload in workloads)
         {
             var input = workload.Input;
@@ -27,17 +27,26 @@ static class BoundedScheduleSearch
             var capacity = groups.DistinctBy(g => g!.Id).Sum(g => g!.StudentCount!.Value);
             var rooms = data["rooms"].Where(r => r.Capacity >= capacity && (input.EquipmentIds.Length == 0 || r.EquipmentKnown && input.EquipmentIds.All(r.EquipmentIds.Contains))).OrderBy(r => r.Name).ThenBy(r => r.Id).ToArray();
             var candidates = new List<Candidate>();
+            var earlyBlocks = blocks.Where(b => b.Input.Kind == "groups" && input.Participants.Any(p => p.GroupId == b.Input.ResourceId) ||
+                b.Input.Kind == "teachers" && input.TeacherIds.Contains(b.Input.ResourceId)).ToArray();
+            var roomBlocks = blocks.Where(b => b.Input.Kind == "rooms" && rooms.Any(r => r.Id == b.Input.ResourceId)).ToArray();
             foreach (var slot in slots.Where(s => s.Date >= input.From && s.Date <= input.To && CalendarStore.AllowsWeek(calendar, input, s.Date) && (s.End - s.Start).TotalMinutes >= input.DurationMinutes))
             foreach (var teacher in teachers)
-            foreach (var room in rooms)
             {
                 ct.ThrowIfCancellationRequested();
-                if (++candidatesChecked > 30000) return Empty(true);
-                externalComparisons += blocks.Count;
-                if (externalComparisons > 5000000) return Empty(true);
                 var end = slot.Start.AddMinutes(input.DurationMinutes);
-                var manual = new LessonInput(input.Participants[0].GroupId, teacher.Id, input.SubjectId, room.Id, slot.Date, slot.Start, end, input.EquipmentIds);
-                if (UnavailabilityStore.Conflict(manual, blocks, input.Participants) is not null) continue;
+                var precheck = new LessonInput(input.Participants[0].GroupId, teacher.Id, input.SubjectId, 0, slot.Date, slot.Start, end, input.EquipmentIds);
+                externalComparisons += earlyBlocks.Length;
+                if (++earlyChecks > 30000 || externalComparisons > 5000000) return Empty(true);
+                if (UnavailabilityStore.Conflict(precheck, earlyBlocks, input.Participants) is not null) continue;
+                foreach (var room in rooms)
+                {
+                ct.ThrowIfCancellationRequested();
+                if (++candidatesChecked > 30000) return Empty(true);
+                externalComparisons += roomBlocks.Length;
+                if (externalComparisons > 5000000) return Empty(true);
+                var manual = precheck with { RoomId = room.Id };
+                if (UnavailabilityStore.Conflict(manual, roomBlocks, input.Participants) is not null) continue;
                 var lesson = new CalculatedLesson(workload.Id, 0, input.SubjectId, input.Kind, input.Participants, teacher.Id, room.Id, slot.Date, slot.Start, end, input.EquipmentIds, CalendarStore.WeekLabel(calendar, slot.Date));
                 var candidate = WorkloadCalculation.ToOccupancy("предварительный расчёт", 0, lesson);
                 var neighbours = occupied[candidate.Date].ToArray();
@@ -45,6 +54,7 @@ static class BoundedScheduleSearch
                 if (externalComparisons > 5000000) return Empty(true);
                 var checkedCandidate = ScheduleOccupancy.Validate(candidate, null, neighbours);
                 if (checkedCandidate.Error is null) candidates.Add(new(lesson, checkedCandidate.Warnings));
+                }
             }
             if (candidates.Count > 0) options.Add(new(workload, candidates.ToArray()));
         }

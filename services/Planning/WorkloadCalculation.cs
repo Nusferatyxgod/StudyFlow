@@ -114,6 +114,7 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
         List<UnplacedWorkload>? bestUnplaced = null;
         HashSet<string>? bestWarnings = null;
         long attempts = 0;
+        long earlyChecks = 0;
         long comparisons = 0;
         int MatchingSlotCount(WorkloadItem w) => slots.Count(s => s.Date >= w.Input.From && s.Date <= w.Input.To && CalendarStore.AllowsWeek(calendar.Input, w.Input, s.Date) && (s.End - s.Start).TotalMinutes >= w.Input.DurationMinutes);
         for (var pass = 0; pass < 2; pass++)
@@ -139,6 +140,9 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
                 teachers.Length != input.TeacherIds.Length ? "Выбранный преподаватель удалён или больше не закреплён за дисциплиной." : missingSize ? "Численность группы неизвестна; вместимость проверить невозможно." :
                 rooms.Length == 0 ? "Нет аудитории с подтверждённой вместимостью и необходимым оснащением." : null;
             if (reason is not null) { unplaced.Add(new(workload.Id, remaining, reason)); continue; }
+            var earlyBlocks = blocks.Where(b => b.Input.Kind == "groups" && input.Participants.Any(p => p.GroupId == b.Input.ResourceId) ||
+                b.Input.Kind == "teachers" && input.TeacherIds.Contains(b.Input.ResourceId)).ToArray();
+            var roomBlocks = blocks.Where(b => b.Input.Kind == "rooms" && rooms.Any(r => r.Id == b.Input.ResourceId)).ToArray();
             var matching = slots.Where(s => s.Date >= input.From && s.Date <= input.To && CalendarStore.AllowsWeek(calendar.Input, input, s.Date) && (s.End - s.Start).TotalMinutes >= input.DurationMinutes).ToArray();
             for (var number = 1; number <= remaining; number++)
             {
@@ -151,6 +155,12 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
                     { weeklyLimit = true; continue; }
                     foreach (var teacher in teachers)
                     {
+                        ct.ThrowIfCancellationRequested();
+                        var end = slot.Start.AddMinutes(input.DurationMinutes);
+                        var precheck = new StudyFlow.Shared.LessonInput(input.Participants[0].GroupId, teacher.Id, input.SubjectId, 0, slot.Date, slot.Start, end, input.EquipmentIds);
+                        comparisons += earlyBlocks.Length;
+                        if (++earlyChecks > 300000 || comparisons > 5000000) { limitReached = true; goto PassFinished; }
+                        if (UnavailabilityStore.Conflict(precheck, earlyBlocks, input.Participants) is {} unavailableEarly) { firstUnavailable ??= unavailableEarly; continue; }
                         foreach (var room in rooms)
                         {
                             ct.ThrowIfCancellationRequested();
@@ -158,14 +168,13 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
                             {
                                 limitReached = true; goto PassFinished;
                             }
-                            comparisons += blocks.Count;
+                            comparisons += roomBlocks.Length;
                             if (comparisons > 5000000)
                             {
                                 limitReached = true; goto PassFinished;
                             }
-                            var end = slot.Start.AddMinutes(input.DurationMinutes);
-                            var manual = new StudyFlow.Shared.LessonInput(input.Participants[0].GroupId, teacher.Id, input.SubjectId, room.Id, slot.Date, slot.Start, end, input.EquipmentIds);
-                            if (UnavailabilityStore.Conflict(manual, blocks, input.Participants) is {} unavailable) { firstUnavailable ??= unavailable; continue; }
+                            var manual = precheck with { RoomId = room.Id };
+                            if (UnavailabilityStore.Conflict(manual, roomBlocks, input.Participants) is {} unavailable) { firstUnavailable ??= unavailable; continue; }
                             var candidate = new OccupiedLesson("результат расчёта", placed.Count + 1, slot.Date.ToString("yyyy-MM-dd"), slot.Start.ToString("HH:mm"), end.ToString("HH:mm"),
                                 input.Participants.Select(p => new OccupiedGroup([$"groups:id:{p.GroupId}"], p.Subgroup)).ToArray(), [$"teachers:id:{teacher.Id}"], [$"rooms:id:{room.Id}"]);
                             var neighbours = byDate[candidate.Date].Concat(placedOccupancy.Where(p => p.Date == candidate.Date)).ToArray();

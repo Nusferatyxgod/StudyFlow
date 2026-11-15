@@ -74,20 +74,30 @@ limit_start, limit_end = '2032-01-01', '2032-08-31'
 limit_group = entry('groups', 'Тест предела: группа', studentCount=20)
 limit_teacher = entry('teachers', 'Тест предела: свободный преподаватель', subjectIds=[subject])
 blocked_teacher = entry('teachers', 'Тест предела: занятый преподаватель', subjectIds=[subject])
-for i in range(65):
-    entry('rooms', f'Тест предела: аудитория {i:02}', capacity=30, roomType='Лекционная', equipmentIds=[], equipmentKnown=True)
+limit_equipment = entry('equipment', 'Тест предела: уникальное оборудование')
+limit_rooms = [entry('rooms', f'Тест предела: аудитория {i:02}', capacity=30, roomType='Лекционная', equipmentIds=[limit_equipment], equipmentKnown=True) for i in range(65)]
 limit_slots = [{'weekday': day, 'startsAt': f'{hour:02}:{minute:02}', 'endsAt': f'{(hour * 60 + minute + 30) // 60:02}:{(minute + 30) % 60:02}'}
                for day in range(1, 8) for hour in range(8, 18) for minute in (0, 30)]
 limit_calendar = planning('calendars', {'name': 'Тест предела поиска', 'from': limit_start, 'to': limit_end, 'slots': limit_slots, 'excludedDates': [], 'weeks': []})
 planning('unavailability', {'kind': 'teachers', 'resourceId': blocked_teacher, 'date': limit_start, 'until': limit_end, 'weekdays': list(range(1, 8)), 'startsAt': '08:00', 'endsAt': '18:00', 'reason': 'Тестовый запрет'})
 def limit_workload(teacher, last_date):
-    return planning('workload', {'kind': 'Практика', 'subjectId': subject, 'participants': [{'groupId': limit_group, 'subgroup': 0}], 'teacherIds': [teacher], 'from': limit_start, 'to': last_date, 'lessonCount': 1, 'durationMinutes': 30, 'equipmentIds': [], 'weekLabels': []})['id']
+    return planning('workload', {'kind': 'Практика', 'subjectId': subject, 'participants': [{'groupId': limit_group, 'subgroup': 0}], 'teacherIds': [teacher], 'from': limit_start, 'to': last_date, 'lessonCount': 1, 'durationMinutes': 30, 'equipmentIds': [limit_equipment], 'weekLabels': []})['id']
 first_id = limit_workload(limit_teacher, limit_start)
 blocked_id = limit_workload(blocked_teacher, limit_end)
+# Недоступный преподаватель проверяется один раз на интервал, а не для каждой аудитории.
+early = call('POST', '/api/planning/workload-calculation/preview', {'calendarId': limit_calendar['id'], 'workloadIds': [first_id, blocked_id]}, token)
+assert not early['searchReport']['limitReached'] and [x['workloadId'] for x in early['placed']] == [first_id], early
+assert len(early['unplaced']) == 1 and early['unplaced'][0]['workloadId'] == blocked_id and 'недоступен' in early['unplaced'][0]['reason'], early
+# В другом случае только аудитории недоступны: реальный предел по-прежнему работает.
+room_teacher = entry('teachers', 'Тест предела: преподаватель без аудитории', subjectIds=[subject])
+planning('unavailability', {'kind': 'teachers', 'resourceId': room_teacher, 'date': limit_start, 'startsAt': '08:00', 'endsAt': '18:00', 'reason': 'Тестовый запрет'})
+for room in limit_rooms:
+    planning('unavailability', {'kind': 'rooms', 'resourceId': room, 'date': '2032-01-02', 'until': limit_end, 'weekdays': list(range(1, 8)), 'startsAt': '08:00', 'endsAt': '18:00', 'reason': 'Тестовый запрет'})
+room_blocked_id = limit_workload(room_teacher, limit_end)
 version_before = call('GET', '/api/public/version')['revision']
-limited = call('POST', '/api/planning/workload-calculation/preview', {'calendarId': limit_calendar['id'], 'workloadIds': [first_id, blocked_id]}, token)
+limited = call('POST', '/api/planning/workload-calculation/preview', {'calendarId': limit_calendar['id'], 'workloadIds': [first_id, room_blocked_id]}, token)
 assert limited['searchReport']['limitReached'] and [x['workloadId'] for x in limited['placed']] == [first_id], limited
-assert len(limited['unplaced']) == 1 and limited['unplaced'][0]['workloadId'] == blocked_id and limited['unplaced'][0]['count'] == 1, limited
+assert len(limited['unplaced']) == 1 and limited['unplaced'][0]['workloadId'] == room_blocked_id and limited['unplaced'][0]['count'] == 1, limited
 assert 'не полностью' in limited['unplaced'][0]['reason'], limited
 call('POST', f"/api/planning/workload-calculation/{limited['calculationId']}/apply", token=token, expected=409)
 assert call('GET', '/api/public/version')['revision'] == version_before
