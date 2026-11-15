@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, calculationStream, errorMessage } from './api'
-import type { CalculationProgress } from './api'
+import type { CalculationProgress, ProgressLesson } from './api'
 import type { Data, Session } from './CatalogPanel'
 
 type Calendar = { id: number; version: number; input: { name: string; from: string; to: string } }
@@ -25,6 +25,7 @@ export default function WorkloadCalculationPanel({ session, data, onDraftChanged
   const [result, setResult] = useState<Result | null>(null)
   const [resultGroup, setResultGroup] = useState(0)
   const [calculationProgress, setCalculationProgress] = useState<CalculationProgress | null>(null)
+  const [recentPlacements, setRecentPlacements] = useState<{ pass: number; lesson: ProgressLesson }[]>([])
   const activeCalculation = useRef<AbortController | null>(null)
   useEffect(() => () => activeCalculation.current?.abort(), [])
   const [loading, setLoading] = useState(true)
@@ -53,9 +54,15 @@ export default function WorkloadCalculationPanel({ session, data, onDraftChanged
     if (activeCalculation.current) return
     const controller = new AbortController()
     activeCalculation.current = controller
-    setBusy(true); setError(''); setMessage(''); setResult(null); setResultGroup(0); setCalculationProgress({ phase: 'connecting' })
+    setBusy(true); setError(''); setMessage(''); setResult(null); setResultGroup(0); setRecentPlacements([]); setCalculationProgress({ phase: 'connecting' })
     try {
-      const calculated = await calculationStream<Result>('/api/planning/workload-calculation/preview-stream', { calendarId, workloadIds: selected, spreadAcrossDays, spreadGroupDays, minimizeGroupGaps }, session.token, controller.signal, setCalculationProgress)
+      const calculated = await calculationStream<Result>('/api/planning/workload-calculation/preview-stream', { calendarId, workloadIds: selected, spreadAcrossDays, spreadGroupDays, minimizeGroupGaps }, session.token, controller.signal, progress => {
+        setCalculationProgress(progress)
+        if (progress.phase === 'sequential_placed' && progress.lesson && progress.pass != null) {
+          const lesson = progress.lesson, pass = progress.pass
+          setRecentPlacements(previous => [...previous.slice(-3), { pass, lesson }])
+        }
+      })
       if (controller.signal.aborted) throw new DOMException('Расчёт отменён', 'AbortError')
       setResult(calculated); setCalculationProgress({ phase: 'complete' })
     } catch (e) {
@@ -136,14 +143,14 @@ export default function WorkloadCalculationPanel({ session, data, onDraftChanged
   }
   const phaseLabels: Record<string, string> = {
     connecting: 'Подключаемся к сервису планирования', catalog: 'Загружаем справочники', waiting: 'Ожидаем доступности данных планирования',
-    occupancy: 'Проверяем существующую занятость', sequential: 'Расставляем занятия последовательно', solver_prepare: 'Подготавливаем варианты для решателя',
+    occupancy: 'Проверяем существующую занятость', sequential: 'Расставляем занятия последовательно', sequential_placed: 'Пробная пара размещена', solver_prepare: 'Подготавливаем варианты для решателя',
     solver_solve: 'Решатель ищет совместимое расписание', saving: 'Сохраняем предварительный результат', complete: 'Предварительный расчёт завершён',
     cancelled: 'Расчёт отменён', failed: 'Расчёт не завершён',
   }
   const calculationStages = [
     { label: 'Данные', phases: ['connecting', 'catalog', 'waiting'] },
     { label: 'Занятость', phases: ['occupancy'] },
-    { label: 'Первый проход', phases: ['sequential'] },
+    { label: 'Последовательный поиск', phases: ['sequential', 'sequential_placed'] },
     { label: 'Дополнительный поиск', phases: ['solver_prepare', 'solver_solve'] },
     { label: 'Результат', phases: ['saving', 'complete'] },
   ]
@@ -165,7 +172,7 @@ export default function WorkloadCalculationPanel({ session, data, onDraftChanged
       <label className="check"><input type="checkbox" checked={minimizeGroupGaps} onChange={e => { setMinimizeGroupGaps(e.target.checked); setResult(null) }} />Стараться уменьшить окна групп</label><p>Окно — свободный учебный интервал календаря между занятиями группы. Учитываются найденные существующие пары; короткие перерывы между интервалами окнами не считаются. Известные подгруппы оцениваются отдельно, общие пары учитываются для каждой. Неизвестные подгруппы не добавляются автоматически.</p>
       <button type="button" disabled={!calendarId || !selected.length || selected.length > 50 || remaining > 200} onClick={() => void calculate()}>Рассчитать предварительно</button>
     </fieldset>
-    {calculationProgress && (calculationProgress.phase !== 'complete' || result) && <section className="calculation-progress" aria-label="Ход расчёта" aria-live="polite"><h3>Ход расчёта</h3><ol className="calculation-stages" aria-label="Этапы составления">{calculationStages.map((stage, index) => <li key={stage.label} className={`calculation-stage${stage.phases.includes(calculationProgress.phase) ? ' is-current' : ''}`} aria-current={stage.phases.includes(calculationProgress.phase) ? 'step' : undefined}><span>{index + 1}</span><strong>{stage.label}</strong></li>)}</ol><p><strong>{phaseLabels[calculationProgress.phase] ?? 'Выполняем расчёт'}</strong>{calculationProgress.current != null && calculationProgress.total != null && ` · нагрузка ${calculationProgress.current} из ${calculationProgress.total}`}{calculationProgress.pass != null && ` · проход ${calculationProgress.pass}`}{calculationProgress.placed != null && ` · размещено: ${calculationProgress.placed}`}</p><p>Показаны реальные этапы сервера. Время и окончательный результат заранее неизвестны.</p>{busy && activeCalculation.current && <button type="button" onClick={() => activeCalculation.current?.abort()}>Отменить расчёт</button>}</section>}
+    {calculationProgress && (calculationProgress.phase !== 'complete' || result) && <section className="calculation-progress" aria-label="Ход расчёта"><h3>Ход расчёта</h3><ol className="calculation-stages" aria-label="Этапы составления">{calculationStages.map((stage, index) => <li key={stage.label} className={`calculation-stage${stage.phases.includes(calculationProgress.phase) ? ' is-current' : ''}`} aria-current={stage.phases.includes(calculationProgress.phase) ? 'step' : undefined}><span>{index + 1}</span><strong>{stage.label}</strong></li>)}</ol><p role="status"><strong>{phaseLabels[calculationProgress.phase] ?? 'Выполняем расчёт'}</strong>{calculationProgress.current != null && calculationProgress.total != null && ` · нагрузка ${calculationProgress.current} из ${calculationProgress.total}`}{calculationProgress.pass != null && ` · проход ${calculationProgress.pass}`}{calculationProgress.placed != null && ` · размещено: ${calculationProgress.placed}`}</p><p>Показаны реальные этапы сервера. Время и окончательный результат заранее неизвестны.</p>{recentPlacements.length > 0 && <div className="calculation-trace"><h4>Последние пробные размещения</h4><p>Это события последовательного поиска. Следующий проход или решатель могут изменить пары; итог находится ниже.</p><ol>{recentPlacements.map(({ pass, lesson }, index) => <li key={`${pass}-${lesson.workloadId}-${lesson.number}-${index}`}><div className="trace-time">{lesson.date} · {lesson.startsAt.slice(0, 5)}–{lesson.endsAt.slice(0, 5)} <span>· проход {pass}</span></div><div className="trace-links"><span><small>Дисциплина</small><strong>{name('subjects', lesson.subjectId)} · {lesson.kind}</strong></span><span><small>Группы</small><strong>{lesson.participants.map(p => `${name('groups', p.groupId)}${p.subgroup ? `, подгруппа ${p.subgroup}` : ''}`).join('; ')}</strong></span><span><small>Преподаватель</small><strong>{name('teachers', lesson.teacherId)}</strong></span><span><small>Аудитория</small><strong>{name('rooms', lesson.roomId)}</strong></span></div></li>)}</ol></div>}{busy && activeCalculation.current && <button type="button" onClick={() => activeCalculation.current?.abort()}>Отменить расчёт</button>}</section>}
     {result && <div className="calculation-result"><div className="result-intro"><div><p className="section-kicker">ПРЕДВАРИТЕЛЬНЫЙ ПРОСМОТР</p><h3>Предварительный результат</h3><p>Проверьте предложенные занятия перед сохранением.</p></div><span className="calendar-badge">Расписание не опубликовано</span></div><p className="result-counts" role="status">Размещено: {result.placed.length}; не размещено: {result.unplaced.reduce((sum, item) => sum + item.count, 0)}.</p><p className="calculation-notice">{result.notice}</p><div className="card"><h4>Как получен результат</h4><p>Первый проход разместил {result.searchReport.initialPlaced} занятий. {result.searchReport.attempted ? (result.searchMethod === 'cp-sat' ? `Дополнительный поиск улучшил результат: размещено ${result.searchReport.resultPlaced}.` : 'Дополнительный поиск не дал лучшего варианта в выполненной проверке; показан первый.') : 'Дополнительный поиск не запускался.'}</p>{result.searchReport.diagnostics && <div className="search-diagnostics"><p><strong>Подготовка дополнительного поиска:</strong> проверок преподавателей и групп — {result.searchReport.diagnostics.earlyChecks}; проверено сочетаний с аудиториями — {result.searchReport.diagnostics.candidatesChecked}; прошло известные проверки — {result.searchReport.diagnostics.candidatesAccepted}.</p><p>{searchOutcomes[result.searchReport.diagnostics.outcome] ?? 'Результат дополнительного поиска недоступен.'} Эти числа описывают поиск, а не подтверждение отсутствия ошибок в исходных данных.</p></div>}{result.spreadAcrossDays && <p>Новых дней для выбранных нагрузок: было {result.searchReport.initialNewDays}, стало {result.searchReport.resultNewDays}. Дни считаются отдельно для каждой нагрузки с учётом её сохранённых пар.</p>}{result.spreadGroupDays && <p>Новых дней занятий для выбранных групп: было {result.searchReport.initialGroupDays}, стало {result.searchReport.resultGroupDays}. Дни с уже известными занятиями не считаются новыми; для разных групп дни считаются отдельно.</p>}{result.minimizeGroupGaps && <p>Свободных учебных интервалов между занятиями выбранных групп и известных подгрупп: было {result.searchReport.initialGaps}, стало {result.searchReport.resultGaps}. Окна разных подгрупп считаются отдельно; неизвестные подгруппы не учитываются.</p>}{result.searchReport.limitReached && <p>Поиск достиг ограничения времени или размера; лучший вариант не гарантирован.</p>}</div>
       {result.alreadyScheduled.some(item => item.count > 0) && <><h4>Уже сохранено в черновиках</h4><ul>{result.alreadyScheduled.filter(item => item.count > 0).map(item => <li key={item.workloadId}>Нагрузка №{item.workloadId}: {item.count} из {item.target} занятий.</li>)}</ul></>}
       {result.warnings.map(w => <p role="note" key={w}>{w}</p>)}

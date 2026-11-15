@@ -324,6 +324,9 @@ with stream_request(calculation) as response:
 phases=[e['progress']['phase'] for e in events if e['type']=='progress']
 assert phases[:2]==['catalog','waiting'] and 'occupancy' in phases and 'sequential' in phases and phases[-1]=='saving',phases
 assert events[-1]['type']=='result' and events[-1]['status']==200 and [x['date'] for x in events[-1]['data']['placed']]==['2026-10-05','2026-10-12'],events[-1]
+placed_events=[e['progress'] for e in events if e['type']=='progress' and e['progress']['phase']=='sequential_placed']
+assert [e['placed'] for e in placed_events]==[1,2] and all(e['pass']==1 for e in placed_events),placed_events
+assert [e['lesson'] for e in placed_events]==events[-1]['data']['placed'],placed_events
 assert request('GET','/api/planning/lessons',token=dispatcher)==[]
 occupied=request('POST','/api/planning/lessons',{'groupId':groups[1],'teacherId':teachers[0],'subjectId':subject,'roomId':rooms[1],'date':'2026-10-05','startsAt':'09:00','endsAt':'10:30','equipmentIds':[equipment]},dispatcher)
 request('POST',f'/api/planning/workload-calculation/{full_result}/apply',token=dispatcher,expected=409)

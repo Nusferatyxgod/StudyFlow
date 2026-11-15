@@ -17,7 +17,8 @@ export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'Не удалось выполнить запрос.'
 }
 
-export type CalculationProgress = { phase: string; current?: number | null; total?: number | null; placed?: number | null; pass?: number | null }
+export type ProgressLesson = { workloadId: number; number: number; subjectId: number; kind: string; participants: { groupId: number; subgroup: number }[]; teacherId: number; roomId: number; date: string; startsAt: string; endsAt: string; weekLabel?: string | null }
+export type CalculationProgress = { phase: string; current?: number | null; total?: number | null; placed?: number | null; pass?: number | null; lesson?: ProgressLesson | null }
 export async function calculationStream<T>(url: string, body: unknown, token: string, signal: AbortSignal, onProgress: (progress: CalculationProgress) => void): Promise<T> {
   const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify(body), signal })
   if (!response.ok) {

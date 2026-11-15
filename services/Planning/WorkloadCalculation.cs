@@ -10,7 +10,7 @@ record WorkloadVersion(int Id, int Version);
 record WorkloadCalculationSnapshot(int CalendarId, int CalendarVersion, WorkloadVersion[] WorkloadVersions,
     CalculatedLesson[] Placed, UnplacedWorkload[] Unplaced, string[] Warnings, Dictionary<int, int>? AssignedCounts = null);
 record GeneratedLessonChange(int Version, DateOnly Date, TimeOnly StartsAt, TimeOnly EndsAt, int TeacherId, int RoomId);
-record CalculationProgress(string Phase, int? Current = null, int? Total = null, int? Placed = null, int? Pass = null);
+record CalculationProgress(string Phase, int? Current = null, int? Total = null, int? Placed = null, int? Pass = null, CalculatedLesson? Lesson = null);
 
 sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog, OccupancyReader occupancy, PublishedClient published)
 {
@@ -215,6 +215,7 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
                     unplaced.Add(new(workload.Id, remaining - number + 1, $"{detail} Последовательный поиск не гарантирует, что решения не существует.")); break;
                 }
                 placed.Add(chosen);
+                progress?.Invoke(new("sequential_placed", processed, workloads.Count, placed.Count, pass + 1, chosen));
             }
         }
         PassFinished:
