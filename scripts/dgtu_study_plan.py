@@ -14,7 +14,7 @@ import re
 import urllib.parse
 import urllib.request
 
-COLUMNS = ('discipline', 'rpd', 'total_hours', 'course', 'semester', 'session', 'assessment',
+COLUMNS = ('discipline', 'rpd', 'total_hours', 'course', 'semester', 'session', 'assessment', 'control_column',
            'lecture_hours', 'lesson_hours', 'practice_hours', 'lab_hours', 'ksr_hours', 'individual_hours', 'rpd_appendix', 'profile')
 HOUR_COLUMNS = ('total_hours', 'lecture_hours', 'lesson_hours', 'practice_hours', 'lab_hours', 'ksr_hours', 'individual_hours')
 SCHEDULED_HOURS = ('lecture_hours', 'lesson_hours', 'practice_hours', 'lab_hours')
@@ -22,7 +22,7 @@ HEADER_IDS = {
     '2': ('discipline', 'Дисциплина'), '3': ('rpd', 'РПД'), '4': ('total_hours', 'Всего часов'),
     '6': ('course', 'Курс'), '7': ('semester', 'Семестр'), '8': ('session', 'Сессия'), '9': ('assessment', 'Контроль'),
     '10': ('lecture_hours', 'Лек'), '11': ('lesson_hours', 'Урок'), '12': ('practice_hours', 'Пр'), '13': ('lab_hours', 'Лаб'),
-    '14': ('ksr_hours', 'КСР'), '16': ('individual_hours', 'Инд. занятия'), '18': ('rpd_appendix', 'Приложения к РПД'), '19': ('profile', 'Профиль'),
+    '14': ('ksr_hours', 'КСР'), '15': ('control_column', 'Контр.'), '16': ('individual_hours', 'Инд. занятия'), '18': ('rpd_appendix', 'Приложения к РПД'), '19': ('profile', 'Профиль'),
 }
 VOID = {'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr'}
 

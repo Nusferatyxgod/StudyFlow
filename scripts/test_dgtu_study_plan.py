@@ -69,6 +69,16 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(result['rows'][0]['source_values']['session'], '5')
         self.assertIsNone(result['rows'][0]['source_values']['semester'])
 
+    def test_control_column_is_preserved_separately(self):
+        data = page().decode('windows-1251')
+        data = data.replace('<td id="ctl00_MainContent_gvPlanTable_col18">', '<td id="ctl00_MainContent_gvPlanTable_col15">Контр.</td><td id="ctl00_MainContent_gvPlanTable_col18">')
+        data = data.replace('<td>30</td><td>3</td><td>Открыть</td>', '<td>30</td><td>3</td><td>4</td><td>Открыть</td>')
+        data = data.replace('<td>32</td><td>5</td><td>Открыть</td>', '<td>32</td><td>5</td><td>6</td><td>Открыть</td>')
+        result = plan.parse_plan(data.encode('windows-1251'), URL)
+        self.assertEqual(result['rows'][0]['source_values']['assessment'], 'Экз')
+        self.assertEqual(result['rows'][0]['source_values']['control_column'], '4')
+        self.assertNotIn('control_column', result['rows'][0]['hours'])
+
     def test_missing_columns_are_not_zero(self):
         result = plan.parse_plan(page(False), URL)
         self.assertNotIn('lab_hours', result['visible_columns'])
