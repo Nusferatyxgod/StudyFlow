@@ -22,6 +22,7 @@ export default function WorkloadCalculationPanel({ session, data, onDraftChanged
   const [minimizeGroupGaps, setMinimizeGroupGaps] = useState(false)
   const [selected, setSelected] = useState<number[]>([])
   const [result, setResult] = useState<Result | null>(null)
+  const [resultGroup, setResultGroup] = useState(0)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -45,7 +46,7 @@ export default function WorkloadCalculationPanel({ session, data, onDraftChanged
     return () => controller.abort()
   }, [session.token, refresh])
   async function calculate() {
-    setBusy(true); setError(''); setMessage(''); setResult(null)
+    setBusy(true); setError(''); setMessage(''); setResult(null); setResultGroup(0)
     try { setResult(await api<Result>('/api/planning/workload-calculation/preview', { method: 'POST', body: JSON.stringify({ calendarId, workloadIds: selected, spreadAcrossDays, spreadGroupDays, minimizeGroupGaps }) }, session.token)) }
     catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
   }
@@ -98,7 +99,10 @@ export default function WorkloadCalculationPanel({ session, data, onDraftChanged
   const workloadPages = Math.max(1, Math.ceil(matchingWorkloads.length / 25)), visibleWorkloadPage = Math.min(workloadPage, workloadPages)
   const selectedRows = workloads.filter(w => selected.includes(w.id))
   const remaining = selectedRows.reduce((sum, w) => sum + Math.max(0, w.input.lessonCount - w.assignedCount), 0)
-  const resultDays = Object.entries((result?.placed ?? []).reduce<Record<string, Lesson[]>>((days, lesson) => {
+  const resultGroups = [...new Set((result?.placed ?? []).flatMap(lesson => lesson.participants.map(p => p.groupId)))]
+    .sort((left, right) => name('groups', left).localeCompare(name('groups', right), 'ru') || left - right)
+  const visibleResult = (result?.placed ?? []).filter(lesson => !resultGroup || lesson.participants.some(p => p.groupId === resultGroup))
+  const resultDays = Object.entries(visibleResult.reduce<Record<string, Lesson[]>>((days, lesson) => {
     (days[lesson.date] ??= []).push(lesson)
     return days
   }, {})).sort(([left], [right]) => left.localeCompare(right)).map(([date, lessons]) => ({
@@ -127,7 +131,7 @@ export default function WorkloadCalculationPanel({ session, data, onDraftChanged
       {result.alreadyScheduled.some(item => item.count > 0) && <><h4>Уже сохранено в черновиках</h4><ul>{result.alreadyScheduled.filter(item => item.count > 0).map(item => <li key={item.workloadId}>Нагрузка №{item.workloadId}: {item.count} из {item.target} занятий.</li>)}</ul></>}
       {result.warnings.map(w => <p role="note" key={w}>{w}</p>)}
       {!!result.unplaced.length && <div className="unplaced-panel"><h4>Не размещены</h4><p>Проверьте причины ниже, измените данные или ограничения и запустите расчёт снова. Частичный результат нельзя сохранить.</p><ul>{result.unplaced.map(item => <li key={item.workloadId}><strong>Нагрузка №{item.workloadId} · не размещено: {item.count}</strong><p>{item.reason}</p></li>)}</ul></div>}
-      {!!result.placed.length && <><h4>Предложенные занятия</h4><p>Занятия сгруппированы по дням и расположены по времени. Общая пара показана одной карточкой со всеми участниками.</p><div className="result-days">{resultDays.map(day => <section className="result-day" key={day.date} aria-label={`Занятия на ${day.date}`}><div className="result-day-heading"><h5>{dayLabel(day.date)}</h5><span>Занятий: {day.lessons.length}</span></div><ul className="result-lessons">{day.lessons.map(item => <li className="result-lesson" key={`${item.workloadId}-${item.number}`}><div className="result-time">{item.startsAt.slice(0, 5)}–{item.endsAt.slice(0, 5)}</div><div><strong>{name('subjects', item.subjectId)}</strong><p>{item.kind} · тип недели: {item.weekLabel ?? 'не указан'}</p><p><span className="result-label">Группы:</span> {item.participants.map(p => `${name('groups', p.groupId)}${p.subgroup ? `, подгруппа ${p.subgroup}` : ''}`).join('; ')}</p><p><span className="result-label">Преподаватель:</span> {name('teachers', item.teacherId)} · <span className="result-label">Аудитория:</span> {name('rooms', item.roomId)}</p></div></li>)}</ul></section>)}</div></>}
+      {!!result.placed.length && <><h4>Предложенные занятия</h4><p>Занятия сгруппированы по дням и расположены по времени. Общая пара показана одной карточкой со всеми участниками.</p><div className="result-filter"><label htmlFor="result-group">Показать занятия группы</label><select id="result-group" value={resultGroup} onChange={e => setResultGroup(Number(e.target.value))}><option value={0}>Все группы</option>{resultGroups.map(id => <option key={id} value={id}>{name('groups', id)}</option>)}</select><p role="status">Показано занятий: {visibleResult.length} из {result.placed.length}. Выбор меняет только просмотр; в черновик сохраняется весь результат.</p></div><div className="result-days">{resultDays.map(day => <section className="result-day" key={day.date} aria-label={`Занятия на ${day.date}`}><div className="result-day-heading"><h5>{dayLabel(day.date)}</h5><span>Занятий: {day.lessons.length}</span></div><ul className="result-lessons">{day.lessons.map(item => <li className="result-lesson" key={`${item.workloadId}-${item.number}`}><div className="result-time">{item.startsAt.slice(0, 5)}–{item.endsAt.slice(0, 5)}</div><div><strong>{name('subjects', item.subjectId)}</strong><p>{item.kind} · тип недели: {item.weekLabel ?? 'не указан'}</p><p><span className="result-label">Группы:</span> {item.participants.map(p => `${name('groups', p.groupId)}${p.subgroup ? `, подгруппа ${p.subgroup}` : ''}`).join('; ')}</p><p><span className="result-label">Преподаватель:</span> {name('teachers', item.teacherId)} · <span className="result-label">Аудитория:</span> {name('rooms', item.roomId)}</p></div></li>)}</ul></section>)}</div></>}
       {canEdit && result.placed.length > 0 && !result.unplaced.length && <div className="result-save"><p>Занятия будут сохранены в отдельный черновик. Публикация выполняется позже и требует подтверждения.</p><button disabled={busy} onClick={() => void apply()}>Сохранить результат в черновик</button></div>}
     </div>}
     <h3>Черновики расчёта</h3>{!drafts.length && <p>Сохранённых черновиков пока нет.</p>}

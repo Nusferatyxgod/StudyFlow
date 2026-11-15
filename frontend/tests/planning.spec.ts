@@ -120,6 +120,26 @@ test('Ручное занятие, конфликт, публикация и п�
   await page.getByRole('heading', { name: 'Предварительный результат' }).scrollIntoViewIfNeeded()
   await page.screenshot({ path: '../output/playwright/workload-calculation.png' })
   await page.locator('.result-day').first().screenshot({ path: '../output/playwright/workload-calculation-days.png' })
+  // Проверяем отображение общей пары и фильтр на синтетическом ответе; серверный черновик не меняем.
+  await page.route('**/api/planning/workload-calculation/preview', async route => {
+    const response = await route.fetch()
+    const body = await response.json()
+    body.placed[0].participants.push({ groupId: 2, subgroup: 0 })
+    body.placed[1].participants = [{ groupId: 2, subgroup: 0 }]
+    await route.fulfill({ response, json: body })
+  })
+  await page.getByRole('button', { name: 'Рассчитать предварительно' }).click()
+  await page.getByLabel('Показать занятия группы').selectOption({ label: 'ИС-22' })
+  await expect(page.getByText('Показано занятий: 2 из 12.', { exact: false })).toBeVisible()
+  await expect(page.locator('.result-lesson').filter({ hasText: 'ИС-21, подгруппа 1; ИС-22' })).toHaveCount(1)
+  await page.getByLabel('Показать занятия группы').selectOption({ label: 'ИС-21' })
+  await expect(page.getByText('Показано занятий: 11 из 12.', { exact: false })).toBeVisible()
+  await page.getByLabel('Показать занятия группы').selectOption({ label: 'Все группы' })
+  await expect(page.getByText('Показано занятий: 12 из 12.', { exact: false })).toBeVisible()
+  await page.unroute('**/api/planning/workload-calculation/preview')
+  await page.getByRole('button', { name: 'Рассчитать предварительно' }).click()
+  await expect(page.getByText('Показано занятий: 12 из 12.', { exact: false })).toBeVisible()
+
   await page.getByRole('button', { name: 'Сохранить результат в черновик' }).click()
   await expect(page.getByText(/Результат сохранён в отдельный черновик/)).toBeVisible()
   await expect(page.getByText('Сохранено в рассчитанных черновиках: 12 из 12; осталось: 0.')).toBeVisible()

@@ -66,3 +66,5 @@ form input, form select { margin-bottom: .75rem; }select { max-width: 100%; }fie
 .result-lessons { list-style: none; margin: 0; padding: 0; }.result-lesson { display: grid; grid-template-columns: 110px 1fr; gap: 16px; padding: 14px 16px; border-top: 1px solid #edf0f5; }
 .result-lesson p { margin: 5px 0 0; color: #52627a; font-size: 14px; }.result-time { color: #354b91; font-weight: 700; white-space: nowrap; }.result-label { color: #34425b; font-weight: 600; }
 @media (max-width: 600px) { .result-lesson { grid-template-columns: 1fr; gap: 5px; }.result-day-heading { align-items: flex-start; flex-direction: column; gap: 4px; } }
+
+.result-filter { padding: 14px 16px; border: 1px solid #dfe6f2; border-radius: 10px; background: #fff; }.result-filter label { display: block; font-weight: 600; }.result-filter select { width: 100%; max-width: 360px; }.result-filter p { margin: 8px 0 0; color: #52627a; font-size: 13px; }
