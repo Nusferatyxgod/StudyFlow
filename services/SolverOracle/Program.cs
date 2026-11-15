@@ -77,6 +77,24 @@ for (var test = 0; test < 80; test++)
         throw new Exception($"Тест {test}: ответ содержит недопустимый вариант или пересечение.");
     comparisons++;
 }
+// Много аудиторий не должны расходовать лимит, когда преподаватель уже занят.
+var longSlots = Enumerable.Range(0, 600).Select(i => (monday.AddDays(i), new TimeOnly(9, 0), new TimeOnly(10, 30))).ToArray();
+var longCalendar = new CalendarInput("Проверка занятости", monday, monday.AddDays(599), [], []);
+var longData = data.ToDictionary(pair => pair.Key, pair => pair.Value);
+longData["rooms"] = Enumerable.Range(1, 65).Select(i => new CatalogItem(i, $"Аудитория {i}", 50, null, [], [])).ToArray();
+var longWork = new WorkloadItem(20, 1, new("Практика", 1, [new(1, 0)], [1], monday, monday.AddDays(599), 1, 90, []));
+var busy = longSlots.Select((slot, i) => new OccupiedLesson("Другой черновик", i + 1, slot.Item1.ToString("yyyy-MM-dd"), "09:00", "10:30", [new(["groups:id:2"], 0)], ["teachers:id:1"], ["rooms:id:1"])).ToArray();
+BoundedSearchResult CheckLong(OccupiedLesson[] external)
+{
+    var context = GroupGapEvaluation.Prepare(longSlots, external, longWork.Input.Participants, CancellationToken.None);
+    return BoundedScheduleSearch.Find([longWork], [], longSlots, longCalendar, longData, external.ToLookup(x => x.Date), [], [], [], [], context, false, false, false, CancellationToken.None);
+}
+var allBusy = CheckLong(busy);
+if (allBusy.Found || allBusy.LimitReached || allBusy.Diagnostics.Outcome != "no_candidates" || allBusy.Diagnostics.EarlyChecks != 600 || allBusy.Diagnostics.CandidatesChecked != 0)
+    throw new Exception("Занятый преподаватель должен отсекаться до перебора аудиторий.");
+var oneFree = CheckLong(busy[..^1]);
+if (!oneFree.Found || oneFree.LimitReached || oneFree.Lessons.Length != 1 || oneFree.Lessons[0].Date != monday.AddDays(599) || oneFree.Diagnostics.CandidatesChecked != 65)
+    throw new Exception("После отсева занятых интервалов оставшийся свободный вариант должен быть найден.");
 // При остановке первого прохода сохранить найденное и посчитать весь остаток.
 var limitInput = new WorkloadInput("Практика", 1, [new(1, 0)], [1], monday, tuesday, 3, 90, []);
 var limitWorkloads = new[] { new WorkloadItem(11, 1, limitInput), new WorkloadItem(12, 1, limitInput with { LessonCount = 2 }), new WorkloadItem(13, 1, limitInput with { LessonCount = 1 }) };

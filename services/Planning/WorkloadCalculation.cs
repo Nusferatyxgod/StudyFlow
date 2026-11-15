@@ -161,6 +161,14 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
                         comparisons += earlyBlocks.Length;
                         if (++earlyChecks > 300000 || comparisons > 5000000) { limitReached = true; goto PassFinished; }
                         if (UnavailabilityStore.Conflict(precheck, earlyBlocks, input.Participants) is {} unavailableEarly) { firstUnavailable ??= unavailableEarly; continue; }
+                        var dateKey = slot.Date.ToString("yyyy-MM-dd");
+                        var earlyCandidate = new OccupiedLesson("результат расчёта", placed.Count + 1, dateKey, slot.Start.ToString("HH:mm"), end.ToString("HH:mm"),
+                            input.Participants.Select(p => new OccupiedGroup([$"groups:id:{p.GroupId}"], p.Subgroup)).ToArray(), [$"teachers:id:{teacher.Id}"], []);
+                        var earlyNeighbours = byDate[dateKey].Concat(placedOccupancy.Where(p => p.Date == dateKey)).ToArray();
+                        comparisons += earlyNeighbours.Length;
+                        if (comparisons > 5000000) { limitReached = true; goto PassFinished; }
+                        var earlyResult = ScheduleOccupancy.Validate(earlyCandidate, null, earlyNeighbours);
+                        if (earlyResult.Error is {} earlyConflict) { firstConflict ??= earlyConflict; continue; }
                         foreach (var room in rooms)
                         {
                             ct.ThrowIfCancellationRequested();

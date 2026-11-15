@@ -43,6 +43,13 @@ static class BoundedScheduleSearch
                 earlyChecks++;
                 if (externalComparisons > 5000000) return Empty("comparison_limit", true);
                 if (UnavailabilityStore.Conflict(precheck, earlyBlocks, input.Participants) is not null) continue;
+                var dateKey = slot.Date.ToString("yyyy-MM-dd");
+                var earlyCandidate = new OccupiedLesson("предварительный расчёт", 0, dateKey, slot.Start.ToString("HH:mm"), end.ToString("HH:mm"),
+                    input.Participants.Select(p => new OccupiedGroup([$"groups:id:{p.GroupId}"], p.Subgroup)).ToArray(), [$"teachers:id:{teacher.Id}"], []);
+                var earlyNeighbours = occupied[dateKey].ToArray();
+                externalComparisons += earlyNeighbours.Length;
+                if (externalComparisons > 5000000) return Empty("comparison_limit", true);
+                if (ScheduleOccupancy.Validate(earlyCandidate, null, earlyNeighbours).Error is not null) continue;
                 foreach (var room in rooms)
                 {
                 ct.ThrowIfCancellationRequested();

@@ -1,5 +1,8 @@
 """Изолированная проверка перестановок CP-SAT на 36 синтетических нагрузках."""
 import json
+import datetime as dt
+import subprocess
+import uuid
 import os
 from pathlib import Path
 import time
@@ -104,3 +107,26 @@ assert 'не полностью' in limited['unplaced'][0]['reason'], limited
 call('POST', f"/api/planning/workload-calculation/{limited['calculationId']}/apply", token=token, expected=409)
 assert call('GET', '/api/public/version')['revision'] == version_before
 print('Лимит поиска: частичный результат сохранён в просмотре, применение и публикация не выполнены.', flush=True)
+
+# Подтверждённый внешний черновик занимает преподавателя во всех 600 интервалах.
+# Прямое создание фикстуры допустимо только на отдельном CI runner (проверка в начале файла).
+busy_group = entry('groups', 'Тест внешней занятости: другая группа', studentCount=20)
+_ = busy_group
+start_date = dt.date(2033, 1, 1)
+end_date = start_date + dt.timedelta(days=599)
+external_calendar = planning('calendars', {'name': 'Тест внешней занятости', 'from': str(start_date), 'to': str(end_date), 'slots': [{'weekday': day, 'startsAt': '09:00', 'endsAt': '10:30'} for day in range(1, 8)], 'excludedDates': [], 'weeks': []})
+external_work = planning('workload', {'kind': 'Практика', 'subjectId': subject, 'participants': [{'groupId': limit_group, 'subgroup': 0}], 'teacherIds': [blocked_teacher], 'from': str(start_date), 'to': str(end_date), 'lessonCount': 1, 'durationMinutes': 90, 'equipmentIds': [limit_equipment], 'weekLabels': []})
+external_id = str(uuid.uuid4())
+rows = [{'id': i + 1, 'date': str(start_date + dt.timedelta(days=i)), 'startsAt': '09:00', 'endsAt': '10:30', 'subjectLabel': 'Внешняя дисциплина', 'subject': 'Внешняя дисциплина', 'kind': 'Лекция', 'teacher': 'Тест предела: занятый преподаватель', 'room': 'Тест предела: аудитория 00', 'weekTypeId': 0, 'lessonNumber': 1, 'isReplacement': False, 'participants': [{'name': 'Тест внешней занятости: другая группа', 'subgroup': 0}], 'sourceIndices': [], 'sourceRowIds': []} for i in range(600)]
+external_document = {'metadata': {}, 'groups': [], 'lessons': rows, 'mappings': [], 'warnings': []}
+def db(sql):
+    subprocess.run(['docker', 'compose', '-p', 'studyflow-scale-ci', 'exec', '-T', 'planning-db', 'psql', '-U', 'studyflow', '-d', 'planning', '-v', 'ON_ERROR_STOP=1'], input=sql, text=True, check=True, capture_output=True)
+db("INSERT INTO imported_drafts(id,archive_sha256,archive,payload,name,state) VALUES ('" + external_id + "','" + external_id + "',decode('00','hex'),$fixture$" + json.dumps(external_document, ensure_ascii=False) + "$fixture$::jsonb,'Внешняя занятость CI','draft');")
+try:
+    external_result = call('POST', '/api/planning/workload-calculation/preview', {'calendarId': external_calendar['id'], 'workloadIds': [external_work['id']]}, token)
+    assert not external_result['placed'] and external_result['unplaced'][0]['count'] == 1, external_result
+    diagnostic = external_result['searchReport']['diagnostics']
+    assert not external_result['searchReport']['limitReached'] and diagnostic['outcome'] == 'no_candidates' and diagnostic['earlyChecks'] == 600 and diagnostic['candidatesChecked'] == 0, diagnostic
+finally:
+    db("DELETE FROM imported_drafts WHERE id='" + external_id + "';")
+print('Внешняя занятость: 600 интервалов отсечены до перебора 65 аудиторий без достижения лимита.', flush=True)
