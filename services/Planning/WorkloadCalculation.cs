@@ -10,6 +10,7 @@ record WorkloadVersion(int Id, int Version);
 record WorkloadCalculationSnapshot(int CalendarId, int CalendarVersion, WorkloadVersion[] WorkloadVersions,
     CalculatedLesson[] Placed, UnplacedWorkload[] Unplaced, string[] Warnings, Dictionary<int, int>? AssignedCounts = null);
 record GeneratedLessonChange(int Version, DateOnly Date, TimeOnly StartsAt, TimeOnly EndsAt, int TeacherId, int RoomId);
+record CalculationProgress(string Phase, int? Current = null, int? Total = null, int? Placed = null, int? Pass = null);
 
 sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog, OccupancyReader occupancy, PublishedClient published)
 {
@@ -59,11 +60,13 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
                 "Первый проход остановлен по пределу поиска; оставшиеся варианты проверены не полностью."))
             .ToList();
     }
-    public async Task<IResult> Preview(WorkloadCalculationInput request, HttpContext http, CancellationToken ct)
+    public async Task<IResult> Preview(WorkloadCalculationInput request, HttpContext http, CancellationToken ct, Action<CalculationProgress>? progress = null)
     {
         if (request.CalendarId <= 0 || request.WorkloadIds is null || request.WorkloadIds.Length is < 1 or > 50 || request.WorkloadIds.Any(x => x <= 0) || request.WorkloadIds.Distinct().Count() != request.WorkloadIds.Length)
             return Results.BadRequest(new { message = "Выберите календарь и от 1 до 50 разных записей нагрузки." });
+        progress?.Invoke(new("catalog"));
         var data = await catalog.ReadAsync(http, ct);
+        progress?.Invoke(new("waiting"));
         await using var connection = await source.OpenConnectionAsync(ct);
         await using var tx = await connection.BeginTransactionAsync(ct);
         await PlanningStore.Lock(connection, tx, ct);
@@ -98,6 +101,7 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
         }
         if (slots.Count > 5000) return Results.BadRequest(new { message = "В календаре более 5000 интервалов. Сократите период или число интервалов." });
         var dates = slots.Select(s => s.Date.ToString("yyyy-MM-dd")).Distinct().ToArray();
+        progress?.Invoke(new("occupancy"));
         var occupied = dates.Length == 0 ? [] : await occupancy.Read(connection, tx, data, dates, null, null, ct);
         var byDate = occupied.ToLookup(x => x.Date);
         var occupiedGroupDays = new HashSet<(int GroupId, DateOnly Date)>();
@@ -125,8 +129,10 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
         var warnings = new HashSet<string>();
         var retryUseful = false;
         var limitReached = false;
+        var processed = 0;
         foreach (var workload in workloads.OrderBy(MatchingSlotCount).ThenBy(w => w.Input.TeacherIds.Length).ThenByDescending(w => w.Input.Participants.Length).ThenBy(w => pass == 0 ? w.Id : -w.Id))
         {
+            progress?.Invoke(new("sequential", ++processed, workloads.Count, placed.Count, pass + 1));
             var input = workload.Input;
             var remaining = input.LessonCount - assigned.GetValueOrDefault(workload.Id);
             if (remaining == 0) continue;
@@ -246,7 +252,7 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
         if (finalUnplaced.Count > 0 || (request.SpreadAcrossDays || request.SpreadGroupDays || request.MinimizeGroupGaps) && finalPlaced.Count > 0)
         {
             searchAttempted = true;
-            var search = BoundedScheduleSearch.Find(workloads.ToArray(), assigned, slots.ToArray(), calendar.Input, data, byDate, blocks, weeks, assignedDays, occupiedGroupDays, gapContext, request.SpreadAcrossDays, request.SpreadGroupDays, request.MinimizeGroupGaps, ct);
+            var search = BoundedScheduleSearch.Find(workloads.ToArray(), assigned, slots.ToArray(), calendar.Input, data, byDate, blocks, weeks, assignedDays, occupiedGroupDays, gapContext, request.SpreadAcrossDays, request.SpreadGroupDays, request.MinimizeGroupGaps, ct, progress);
             searchLimitReached |= search.LimitReached;
             diagnostics = search.Diagnostics;
             if (search.Diagnostics.Outcome == "model_invalid") finalWarnings.Add("Дополнительный поиск не выполнен: модель решателя недействительна; показан последовательный результат.");
@@ -266,6 +272,7 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
             }
             else if (search.LimitReached) finalWarnings.Add("Ограниченный поиск остановлен по пределу; показан лучший последовательный результат.");
         }
+        progress?.Invoke(new("saving", Placed: finalPlaced.Count));
         var calculationId = Guid.NewGuid();
         var snapshot = new WorkloadCalculationSnapshot(calendar.Id, calendar.Version, workloads.Select(w => new WorkloadVersion(w.Id, w.Version)).ToArray(), finalPlaced.ToArray(), finalUnplaced.ToArray(), finalWarnings.ToArray(), workloads.ToDictionary(w => w.Id, w => assigned.GetValueOrDefault(w.Id)));
         await using (var cmd = new NpgsqlCommand("INSERT INTO workload_calculations(id,payload) VALUES ($1,$2)", connection, tx))

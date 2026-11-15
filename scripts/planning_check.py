@@ -294,6 +294,37 @@ request('POST','/api/planning/workload-calculation/preview',calculation,student,
 preview=request('POST','/api/planning/workload-calculation/preview',calculation,dispatcher)
 assert [x['date'] for x in preview['placed']]==['2026-10-05','2026-10-12'] and not preview['unplaced'],preview
 full_result=preview['calculationId']
+# Поток авторизован так же, как обычный расчёт; ошибки не выдаются за результат.
+stream_path='/api/planning/workload-calculation/preview-stream'
+request('POST',stream_path,calculation,student,403)
+def stream_request(payload):
+    return urllib.request.urlopen(urllib.request.Request(BASE+stream_path,json.dumps(payload).encode(),{'Content-Type':'application/json','Authorization':'Bearer '+dispatcher},method='POST'),timeout=30)
+with stream_request({'calendarId':created_calendar['id'],'workloadIds':[]}) as response:
+    events=[json.loads(line) for line in response]
+assert events[-1]['type']=='error' and events[-1]['status']==400 and not any(e['type']=='result' for e in events),events
+# Держим настоящую блокировку Planning: событие ожидания должно прийти до её освобождения.
+locker=subprocess.Popen(['docker','compose','exec','-T','planning-db','psql','-U','studyflow','-d','planning','-c','SELECT pg_advisory_lock(402001); SELECT pg_sleep(8);'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+try:
+    deadline=time.monotonic()+15
+    while time.monotonic()<deadline:
+        check=subprocess.run(['docker','compose','exec','-T','planning-db','psql','-U','studyflow','-d','planning','-Atc',"SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype='advisory' AND objid=402001 AND granted);"],capture_output=True,text=True,check=True)
+        if check.stdout.strip()=='t': break
+        time.sleep(.1)
+    else: raise AssertionError('Не удалось занять блокировку для проверки потока')
+    with stream_request(calculation) as response:
+        first=json.loads(response.readline()); second=json.loads(response.readline())
+        assert first['type']=='progress' and first['progress']['phase']=='catalog',first
+        assert second['type']=='progress' and second['progress']['phase']=='waiting' and locker.poll() is None,second
+        # Закрытие потока отменяет запрос; черновик и публикация при этом не меняются.
+    locker.wait(timeout=15)
+finally:
+    if locker.poll() is None: locker.terminate(); locker.wait(timeout=10)
+with stream_request(calculation) as response:
+    events=[json.loads(line) for line in response]
+phases=[e['progress']['phase'] for e in events if e['type']=='progress']
+assert phases[:2]==['catalog','waiting'] and 'occupancy' in phases and 'sequential' in phases and phases[-1]=='saving',phases
+assert events[-1]['type']=='result' and events[-1]['status']==200 and [x['date'] for x in events[-1]['data']['placed']]==['2026-10-05','2026-10-12'],events[-1]
+assert request('GET','/api/planning/lessons',token=dispatcher)==[]
 occupied=request('POST','/api/planning/lessons',{'groupId':groups[1],'teacherId':teachers[0],'subjectId':subject,'roomId':rooms[1],'date':'2026-10-05','startsAt':'09:00','endsAt':'10:30','equipmentIds':[equipment]},dispatcher)
 request('POST',f'/api/planning/workload-calculation/{full_result}/apply',token=dispatcher,expected=409)
 preview=request('POST','/api/planning/workload-calculation/preview',calculation,dispatcher)

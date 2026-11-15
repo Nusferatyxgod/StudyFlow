@@ -107,6 +107,9 @@ test('Ручное занятие, конфликт, публикация и п�
   await expect(page.getByRole('group', { name: 'Нагрузка для расчёта' }).getByRole('checkbox')).toBeChecked()
   await page.getByRole('button', { name: 'Рассчитать предварительно' }).click()
   await expect(page.getByRole('heading', { name: 'Предварительный результат' })).toBeVisible()
+  await expect(page.getByText('Предварительный расчёт завершён', { exact: true })).toBeVisible()
+  await expect(page.locator('.calculation-stage.is-current')).toHaveText(/Результат/)
+  await page.locator('.calculation-progress').screenshot({ path: '../output/playwright/calculation-progress.png' })
   await expect(page.getByText(/Размещено: 12; не размещено: 0/)).toBeVisible()
   await expect(page.getByText('Расписание не опубликовано', { exact: true })).toBeVisible()
   await expect(page.getByText(/тип недели: Верхняя/).first()).toBeVisible()
@@ -121,12 +124,13 @@ test('Ручное занятие, конфликт, публикация и п�
   await page.screenshot({ path: '../output/playwright/workload-calculation.png' })
   await page.locator('.result-day').first().screenshot({ path: '../output/playwright/workload-calculation-days.png' })
   // Проверяем отображение общей пары и фильтр на синтетическом ответе; серверный черновик не меняем.
-  await page.route('**/api/planning/workload-calculation/preview', async route => {
+  await page.route('**/api/planning/workload-calculation/preview-stream', async route => {
     const response = await route.fetch()
-    const body = await response.json()
-    body.placed[0].participants.push({ groupId: 2, subgroup: 0 })
-    body.placed[1].participants = [{ groupId: 2, subgroup: 0 }]
-    await route.fulfill({ response, json: body })
+    const events = (await response.text()).trim().split('\n').map(line => JSON.parse(line))
+    const result = events.find(event => event.type === 'result').data
+    result.placed[0].participants.push({ groupId: 2, subgroup: 0 })
+    result.placed[1].participants = [{ groupId: 2, subgroup: 0 }]
+    await route.fulfill({ response, body: events.map(event => JSON.stringify(event)).join('\n') + '\n' })
   })
   await page.getByRole('button', { name: 'Рассчитать предварительно' }).click()
   await page.getByLabel('Показать занятия группы').selectOption({ label: 'ИС-22' })
@@ -136,7 +140,16 @@ test('Ручное занятие, конфликт, публикация и п�
   await expect(page.getByText('Показано занятий: 11 из 12.', { exact: false })).toBeVisible()
   await page.getByLabel('Показать занятия группы').selectOption({ label: 'Все группы' })
   await expect(page.getByText('Показано занятий: 12 из 12.', { exact: false })).toBeVisible()
-  await page.unroute('**/api/planning/workload-calculation/preview')
+  await page.unroute('**/api/planning/workload-calculation/preview-stream')
+  // Задерживаем ответ, чтобы проверить настоящую отмену fetch в интерфейсе.
+  await page.route('**/api/planning/workload-calculation/preview-stream', async route => {
+    await new Promise(resolve => setTimeout(resolve, 1000))
+    await route.abort().catch(() => {})
+  })
+  await page.getByRole('button', { name: 'Рассчитать предварительно' }).click()
+  await page.getByRole('button', { name: 'Отменить расчёт' }).click()
+  await expect(page.getByText('Расчёт отменён. Черновик и публикация не изменены.')).toBeVisible()
+  await page.unroute('**/api/planning/workload-calculation/preview-stream')
   await page.getByRole('button', { name: 'Рассчитать предварительно' }).click()
   await expect(page.getByText('Показано занятий: 12 из 12.', { exact: false })).toBeVisible()
 

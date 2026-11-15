@@ -63,6 +63,7 @@ jobs:
           path: |
             output/playwright/workload-calculation.png
             output/playwright/workload-calculation-days.png
+            output/playwright/calculation-progress.png
             output/playwright/public-schedule.png
             output/playwright/planning-overview.png
             output/playwright/calendar-form.png

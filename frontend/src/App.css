@@ -68,3 +68,7 @@ form input, form select { margin-bottom: .75rem; }select { max-width: 100%; }fie
 @media (max-width: 600px) { .result-lesson { grid-template-columns: 1fr; gap: 5px; }.result-day-heading { align-items: flex-start; flex-direction: column; gap: 4px; } }
 
 .result-filter { padding: 14px 16px; border: 1px solid #dfe6f2; border-radius: 10px; background: #fff; }.result-filter label { display: block; font-weight: 600; }.result-filter select { width: 100%; max-width: 360px; }.result-filter p { margin: 8px 0 0; color: #52627a; font-size: 13px; }
+
+.calculation-progress { margin: 18px 0; padding: 16px 18px; border: 1px solid #cdd9f2; border-left: 4px solid #5469b4; border-radius: 10px; background: #f2f6ff; }.calculation-progress h3 { margin: 0 0 8px; font-size: 16px; }.calculation-progress p { margin: 5px 0; color: #405478; }.calculation-progress p + p { font-size: 13px; }.calculation-progress button { margin-top: 10px; }
+
+.calculation-stages { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; padding: 0; list-style: none; }.calculation-stage { display: flex; align-items: center; gap: 7px; padding: 8px 10px; border: 1px solid #d6deec; border-radius: 8px; background: #fff; color: #52627a; font-size: 13px; }.calculation-stage span { display: inline-grid; place-items: center; width: 21px; height: 21px; border-radius: 50%; background: #edf1f9; font-weight: 700; }.calculation-stage.is-current { border-color: #6275be; background: #e8edff; color: #283c82; }.calculation-stage.is-current span { background: #475da8; color: #fff; }

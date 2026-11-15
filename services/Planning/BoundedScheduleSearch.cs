@@ -11,14 +11,16 @@ static class BoundedScheduleSearch
     public static BoundedSearchResult Find(WorkloadItem[] workloads, Dictionary<int, int> assigned,
         (DateOnly Date, TimeOnly Start, TimeOnly End)[] slots, CalendarInput calendar, Dictionary<string, CatalogItem[]> data,
         ILookup<string, OccupiedLesson> occupied, IReadOnlyList<UnavailabilityItem> blocks,
-        Dictionary<(int WorkloadId, DateOnly Week), int> weeks, HashSet<(int WorkloadId, DateOnly Date)> assignedDays, HashSet<(int GroupId, DateOnly Date)> occupiedGroupDays, GroupGapContext gapContext, bool spreadAcrossDays, bool spreadGroupDays, bool minimizeGroupGaps, CancellationToken ct)
+        Dictionary<(int WorkloadId, DateOnly Week), int> weeks, HashSet<(int WorkloadId, DateOnly Date)> assignedDays, HashSet<(int GroupId, DateOnly Date)> occupiedGroupDays, GroupGapContext gapContext, bool spreadAcrossDays, bool spreadGroupDays, bool minimizeGroupGaps, CancellationToken ct, Action<CalculationProgress>? progress = null)
     {
         var options = new List<Options>();
         long candidatesChecked = 0, candidatesAccepted = 0, earlyChecks = 0, externalComparisons = 0;
         SearchDiagnostics Report(string outcome) => new(earlyChecks, candidatesChecked, candidatesAccepted, externalComparisons, outcome);
         BoundedSearchResult Empty(string outcome, bool limit = false) => new(false, limit, [], [], Report(outcome));
+        var processed = 0;
         foreach (var workload in workloads)
         {
+            progress?.Invoke(new("solver_prepare", ++processed, workloads.Length));
             var input = workload.Input;
             var remaining = input.LessonCount - assigned.GetValueOrDefault(workload.Id);
             if (remaining <= 0) continue;
@@ -203,6 +205,7 @@ static class BoundedScheduleSearch
             ? placed * weight + LinearExpr.Sum(occupiedDays) - LinearExpr.Sum(gapTerms) : placed);
         var solver = new CpSolver { StringParameters = "max_time_in_seconds:5 num_search_workers:1" };
         using var cancellation = ct.Register(solver.StopSearch);
+        progress?.Invoke(new("solver_solve"));
         var status = solver.Solve(model);
         ct.ThrowIfCancellationRequested();
         if (status is not (CpSolverStatus.Optimal or CpSolverStatus.Feasible))
