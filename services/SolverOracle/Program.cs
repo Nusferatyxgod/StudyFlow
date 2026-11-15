@@ -71,6 +71,13 @@ for (var test = 0; test < 80; test++)
         throw new Exception($"Тест {test}: ответ содержит недопустимый вариант или пересечение.");
     comparisons++;
 }
+// При остановке первого прохода сохранить найденное и посчитать весь остаток.
+var limitInput = new WorkloadInput("Практика", 1, [new(1, 0)], [1], monday, tuesday, 3, 90, []);
+var limitWorkloads = new[] { new WorkloadItem(11, 1, limitInput), new WorkloadItem(12, 1, limitInput with { LessonCount = 2 }), new WorkloadItem(13, 1, limitInput with { LessonCount = 1 }) };
+var limitLesson = new CalculatedLesson(11, 1, 1, "Практика", [new(1, 0)], 1, 1, monday, new(9, 0), new(10, 30), []);
+var leftovers = WorkloadCalculation.UnplacedAfterLimit(limitWorkloads, new() { [11] = 1, [13] = 1 }, [limitLesson], [new(12, 2, "Известная причина")]);
+if (leftovers.Count != 2 || leftovers[0].WorkloadId != 11 || leftovers[0].Count != 1 || !leftovers[0].Reason.Contains("не полностью") || leftovers[1] != new UnplacedWorkload(12, 2, "Известная причина"))
+    throw new Exception("При остановке поиска неверно рассчитан остаток нагрузки или потеряна известная причина.");
 Console.WriteLine($"CP-SAT и независимый полный перебор совпали: {comparisons} синтетических задач.");
 
 static int CountGaps(IEnumerable<Choice> choices, (DateOnly Date, TimeOnly Start, TimeOnly End)[] slots, IEnumerable<OccupiedLesson> external, IEnumerable<WorkloadItem> workloads)

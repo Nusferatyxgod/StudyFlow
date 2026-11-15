@@ -48,6 +48,17 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
         while (await reader.ReadAsync(ct)) days.Add((reader.GetInt32(0), DateOnly.ParseExact(reader.GetString(1), "yyyy-MM-dd")));
         return days;
     }
+    internal static List<UnplacedWorkload> UnplacedAfterLimit(IEnumerable<WorkloadItem> workloads, Dictionary<int, int> assigned,
+        IEnumerable<CalculatedLesson> placed, IEnumerable<UnplacedWorkload> known)
+    {
+        var counts = placed.GroupBy(x => x.WorkloadId).ToDictionary(g => g.Key, g => g.Count());
+        var reasons = known.ToDictionary(x => x.WorkloadId, x => x.Reason);
+        return workloads.Select(w => new { w.Id, Remaining = w.Input.LessonCount - assigned.GetValueOrDefault(w.Id) - counts.GetValueOrDefault(w.Id) })
+            .Where(x => x.Remaining > 0)
+            .Select(x => new UnplacedWorkload(x.Id, x.Remaining, reasons.GetValueOrDefault(x.Id) ??
+                "Первый проход остановлен по пределу поиска; оставшиеся варианты проверены не полностью."))
+            .ToList();
+    }
     public async Task<IResult> Preview(WorkloadCalculationInput request, HttpContext http, CancellationToken ct)
     {
         if (request.CalendarId <= 0 || request.WorkloadIds is null || request.WorkloadIds.Length is < 1 or > 50 || request.WorkloadIds.Any(x => x <= 0) || request.WorkloadIds.Distinct().Count() != request.WorkloadIds.Length)
@@ -96,6 +107,7 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
                     foreach (var key in lesson.Groups.SelectMany(g => g.Keys))
                         if (key.StartsWith("groups:id:", StringComparison.Ordinal) && int.TryParse(key.AsSpan("groups:id:".Length), out var groupId))
                             occupiedGroupDays.Add((groupId, date));
+        var initialLimitReached = false;
         var gapContext = request.MinimizeGroupGaps ? GroupGapEvaluation.Prepare(slots.ToArray(), occupied, workloads.SelectMany(w => w.Input.Participants), ct) : new GroupGapContext([], []);
         var blocks = await UnavailabilityStore.Read(connection, tx, ct);
         List<CalculatedLesson>? bestPlaced = null;
@@ -144,13 +156,11 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
                             ct.ThrowIfCancellationRequested();
                             if (++attempts > 300000)
                             {
-                                if (pass == 0) return Results.BadRequest(new { message = "Превышен предел поиска. Сократите период, набор нагрузки или число вариантов ресурсов." });
                                 limitReached = true; goto PassFinished;
                             }
                             comparisons += blocks.Count;
                             if (comparisons > 5000000)
                             {
-                                if (pass == 0) return Results.BadRequest(new { message = "Превышен предел проверки занятости. Сократите период или набор нагрузки." });
                                 limitReached = true; goto PassFinished;
                             }
                             var end = slot.Start.AddMinutes(input.DurationMinutes);
@@ -162,7 +172,6 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
                             comparisons += neighbours.Length;
                             if (comparisons > 5000000)
                             {
-                                if (pass == 0) return Results.BadRequest(new { message = "Превышен предел проверки занятости. Сократите период или набор нагрузки." });
                                 limitReached = true; goto PassFinished;
                             }
                             var result = ScheduleOccupancy.Validate(candidate, null, neighbours);
@@ -186,7 +195,19 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
             }
         }
         PassFinished:
-        if (limitReached) { bestWarnings!.Add("Повторная попытка остановлена по пределу поиска; показан результат первой попытки."); break; }
+        if (limitReached)
+        {
+            initialLimitReached = true;
+            if (bestPlaced is null)
+            {
+                bestPlaced = placed;
+                bestUnplaced = UnplacedAfterLimit(workloads, assigned, placed, unplaced);
+                bestWarnings = warnings;
+                bestWarnings.Add("Первый проход достиг предела поиска; непроверенные варианты не считаются невозможными.");
+            }
+            else bestWarnings!.Add("Повторная попытка остановлена по пределу поиска; показан результат первой попытки.");
+            break;
+        }
         if (bestPlaced is null || placed.Count > bestPlaced.Count) { bestPlaced = placed; bestUnplaced = unplaced; bestWarnings = warnings; }
         if (unplaced.Count == 0 || !retryUseful || workloads.Count < 2) break;
         }
@@ -196,7 +217,7 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
         var searchMethod = "sequential";
         var initialPlaced = finalPlaced.Count;
         var searchAttempted = false;
-        var searchLimitReached = false;
+        var searchLimitReached = initialLimitReached;
         int SpreadScore(IEnumerable<CalculatedLesson> lessons) => lessons.Select(x => (x.WorkloadId, x.Date)).Distinct().Count(x => !assignedDays.Contains(x));
         int GroupDays(IEnumerable<CalculatedLesson> lessons) => lessons.SelectMany(x => x.Participants.Select(p => (p.GroupId, x.Date))).Distinct().Count(x => !occupiedGroupDays.Contains(x));
         int GapScore(IEnumerable<CalculatedLesson> lessons) => GroupGapEvaluation.Count(slots.ToArray(), gapContext, lessons);
@@ -208,7 +229,7 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
         {
             searchAttempted = true;
             var search = BoundedScheduleSearch.Find(workloads.ToArray(), assigned, slots.ToArray(), calendar.Input, data, byDate, blocks, weeks, assignedDays, occupiedGroupDays, gapContext, request.SpreadAcrossDays, request.SpreadGroupDays, request.MinimizeGroupGaps, ct);
-            searchLimitReached = search.LimitReached;
+            searchLimitReached |= search.LimitReached;
             if (search.Found && (search.Lessons.Length > finalPlaced.Count || (request.SpreadAcrossDays || request.SpreadGroupDays || request.MinimizeGroupGaps) && search.Lessons.Length == finalPlaced.Count && PreferenceScore(search.Lessons) > PreferenceScore(finalPlaced)))
             {
                 var previousReasons = finalUnplaced.ToDictionary(x => x.WorkloadId, x => x.Reason);

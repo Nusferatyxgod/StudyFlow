@@ -68,3 +68,27 @@ report = json.loads(report_path.read_text(encoding='utf-8'))
 report['cp_sat_rearrangements'] = {'synthetic': True, 'groups': 12, 'workloads': len(workload_ids), 'initialPlaced': result['searchReport']['initialPlaced'], 'placed': len(result['placed']), 'previewSeconds': seconds, 'independentCheck': 'passed', 'automaticPublication': 'none'}
 report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
 print(json.dumps(report['cp_sat_rearrangements'], ensure_ascii=False), flush=True)
+
+# При достижении лимита первый найденный вариант должен остаться в просмотре.
+limit_start, limit_end = '2032-01-01', '2032-08-31'
+limit_group = entry('groups', 'Тест предела: группа', studentCount=20)
+limit_teacher = entry('teachers', 'Тест предела: свободный преподаватель', subjectIds=[subject])
+blocked_teacher = entry('teachers', 'Тест предела: занятый преподаватель', subjectIds=[subject])
+for i in range(65):
+    entry('rooms', f'Тест предела: аудитория {i:02}', capacity=30, roomType='Лекционная', equipmentIds=[], equipmentKnown=True)
+limit_slots = [{'weekday': day, 'startsAt': f'{hour:02}:{minute:02}', 'endsAt': f'{(hour * 60 + minute + 30) // 60:02}:{(minute + 30) % 60:02}'}
+               for day in range(1, 8) for hour in range(8, 18) for minute in (0, 30)]
+limit_calendar = planning('calendars', {'name': 'Тест предела поиска', 'from': limit_start, 'to': limit_end, 'slots': limit_slots, 'excludedDates': [], 'weeks': []})
+planning('unavailability', {'kind': 'teachers', 'resourceId': blocked_teacher, 'date': limit_start, 'until': limit_end, 'weekdays': list(range(1, 8)), 'startsAt': '08:00', 'endsAt': '18:00', 'reason': 'Тестовый запрет'})
+def limit_workload(teacher, last_date):
+    return planning('workload', {'kind': 'Практика', 'subjectId': subject, 'participants': [{'groupId': limit_group, 'subgroup': 0}], 'teacherIds': [teacher], 'from': limit_start, 'to': last_date, 'lessonCount': 1, 'durationMinutes': 30, 'equipmentIds': [], 'weekLabels': []})['id']
+first_id = limit_workload(limit_teacher, limit_start)
+blocked_id = limit_workload(blocked_teacher, limit_end)
+version_before = call('GET', '/api/public/version')['revision']
+limited = call('POST', '/api/planning/workload-calculation/preview', {'calendarId': limit_calendar['id'], 'workloadIds': [first_id, blocked_id]}, token)
+assert limited['searchReport']['limitReached'] and [x['workloadId'] for x in limited['placed']] == [first_id], limited
+assert len(limited['unplaced']) == 1 and limited['unplaced'][0]['workloadId'] == blocked_id and limited['unplaced'][0]['count'] == 1, limited
+assert 'не полностью' in limited['unplaced'][0]['reason'], limited
+call('POST', f"/api/planning/workload-calculation/{limited['calculationId']}/apply", token=token, expected=409)
+assert call('GET', '/api/public/version')['revision'] == version_before
+print('Лимит поиска: частичный результат сохранён в просмотре, применение и публикация не выполнены.', flush=True)
