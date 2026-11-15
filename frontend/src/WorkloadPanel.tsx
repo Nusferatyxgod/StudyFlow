@@ -2,9 +2,11 @@ import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, errorMessage } from './api'
 import type { Data, Session } from './CatalogPanel'
+import StudyPlanPreview from './StudyPlanPreview'
+import type { WorkloadOrigin } from './StudyPlanPreview'
 
 type Participant = { groupId: number; subgroup: number }
-type Input = { kind: string; subjectId: number; participants: Participant[]; teacherIds: number[]; from: string; to: string; lessonCount: number; durationMinutes: number; equipmentIds: number[]; maxPerWeek: number | null; weekLabels: string[] | null }
+type Input = { kind: string; subjectId: number; participants: Participant[]; teacherIds: number[]; from: string; to: string; lessonCount: number; durationMinutes: number; equipmentIds: number[]; maxPerWeek: number | null; weekLabels: string[] | null; origin?: WorkloadOrigin | null }
 type Item = { id: number; version: number; input: Input; assignedCount: number }
 const blank = (): Input => ({ kind: '', subjectId: 0, participants: [], teacherIds: [], from: '', to: '', lessonCount: 0, durationMinutes: 0, equipmentIds: [], maxPerWeek: null, weekLabels: [] })
 
@@ -61,6 +63,7 @@ export default function WorkloadPanel({ session, data, loadingCatalog, draftRevi
   }
   return <details className="card planning-option"><summary><span className="option-icon" aria-hidden="true">01</span><span className="option-copy"><strong>Учебная нагрузка</strong><small>Укажите дисциплины, группы и количество занятий.</small></span></summary>
     <p>Здесь задаются потребности в занятиях для расчёта. Сохранение нагрузки не создаёт и не публикует расписание. Длительность указывается в астрономических минутах.</p>
+    {canEdit && <StudyPlanPreview onPrepare={(kind, origin) => { reset(); setInput({ ...blank(), kind, lessonCount: origin.suggestedPairs, origin }); setError(''); setMessage('Новая форма подготовлена. Выберите дисциплину, группу, период и длительность; проверьте профиль и преподавателей.') }} />}
     {error && <p role="alert" className="error">{error}</p>}<p role="status">{loading ? 'Загружаем нагрузку…' : message}</p>
     <button disabled={busy || loading} onClick={reload}>Обновить нагрузку</button>
     {!loading && <><p>Записей нагрузки: {items.length}</p><label htmlFor="workload-search">Поиск нагрузки</label><input id="workload-search" value={search} onChange={e => { setSearch(e.target.value); setPage(1) }} /><p>Найдено: {filtered.length}; страница {visiblePage} из {pages}.</p><ul className="catalog-list">{filtered.slice((visiblePage - 1) * 25, visiblePage * 25).map(item => <li className="card" key={item.id}>
@@ -73,10 +76,13 @@ export default function WorkloadPanel({ session, data, loadingCatalog, draftRevi
       <p>Участники: {item.input.participants.map(p => `${name('groups', p.groupId)}${p.subgroup ? `, подгруппа ${p.subgroup}` : ', вся группа'}`).join('; ')}</p>
       <p>Допустимые преподаватели: {item.input.teacherIds.map(id => name('teachers', id)).join(', ') || 'не указаны'}</p>
       <p>Необходимое оборудование: {item.input.equipmentIds.map(id => name('equipment', id)).join(', ') || 'не задано'}</p>
+      {item.input.origin && <p>Основание: {item.input.origin.sourceUrl} · строка {item.input.origin.sourceRowId} · исходно {item.input.origin.sourceHours} ч., предложено {item.input.origin.suggestedPairs} пар. Значения нагрузки могли быть изменены вручную.</p>}
+      {item.input.origin && <details><summary>Исходные поля выбранной строки</summary><p>SHA-256 страницы по отчёту: {item.input.origin.sourceSha256}</p><pre className="study-plan-source">{item.input.origin.sourceValuesJson}</pre><details><summary>Исходные ячейки и ссылки</summary><pre className="study-plan-source">{item.input.origin.sourceCellsJson}</pre></details></details>}
       {canEdit && <div className="actions"><button disabled={busy} onClick={() => { setEditing(item); setDeleting(null); setInput(item.input); setWeekLabels((item.input.weekLabels ?? []).join(', ')); setError(''); setMessage('') }}>Изменить нагрузку №{item.id}</button><button disabled={busy} onClick={() => setDeleting(item)}>Удалить нагрузку №{item.id}</button></div>}
     </li>)}</ul>{!items.length && <p>Записей пока нет.</p>}{!!items.length && !filtered.length && <p>По запросу нагрузка не найдена.</p>}{pages > 1 && <div className="actions"><button disabled={busy || visiblePage <= 1} onClick={() => setPage(visiblePage - 1)}>Предыдущая страница нагрузки</button><button disabled={busy || visiblePage >= pages} onClick={() => setPage(visiblePage + 1)}>Следующая страница нагрузки</button></div>}</>}
     {deleting && <div className="card"><p>Удалить нагрузку №{deleting.id}?</p><button disabled={busy} onClick={() => void remove()}>Подтвердить удаление нагрузки</button> <button disabled={busy} onClick={() => setDeleting(null)}>Отмена</button></div>}
     {canEdit && <form className="card calendar-form workload-form" onSubmit={save}><div className="calendar-form-heading"><div><p className="section-kicker">НАСТРОЙКА НАГРУЗКИ</p><h3>{editing ? `Изменение нагрузки №${editing.id}` : 'Новая нагрузка'}</h3><p>Опишите занятие, выберите участников и подходящих преподавателей.</p></div><span className="calendar-badge">Черновик формы</span></div><fieldset disabled={busy || loading || loadingCatalog}>
+      {input.origin && <p role="note">Источник: {input.origin.sourceUrl} · строка {input.origin.sourceRowId} · {input.origin.sourceHours} ч. → {input.origin.suggestedPairs} пар. Текущие значения можно изменить; исходные сведения сохранятся вместе с нагрузкой.</p>}
       <section className="calendar-section" aria-labelledby="workload-basic-title"><div className="calendar-section-heading"><span>01</span><div><h4 id="workload-basic-title">Основные сведения</h4><p>Все поля в этом блоке обязательны.</p></div></div><div className="workload-grid">
       <div><label htmlFor="workload-subject">Дисциплина нагрузки</label><select id="workload-subject" required value={input.subjectId || ''} onChange={e => { setTeacherSearch(''); setTeacherPage(1); setInput({ ...input, subjectId: Number(e.target.value), teacherIds: [] }) }}><option value="">Выберите дисциплину</option>{data.subjects.map(x => <option value={x.id} key={x.id}>{x.name}</option>)}</select></div>
       <div><label htmlFor="workload-kind">Вид занятия</label><input id="workload-kind" required maxLength={100} value={input.kind} onChange={e => setInput({ ...input, kind: e.target.value })} placeholder="Например, лекция" /></div>

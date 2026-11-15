@@ -60,6 +60,14 @@ work={'kind':'Практика','subjectId':subject,'participants':[{'groupId':g
 request('POST','/api/planning/workload',{'version':0,'input':work},student,403)
 request('POST','/api/planning/workload',{'version':0,'input':{**work,'lessonCount':0}},dispatcher,400)
 request('POST','/api/planning/workload',{'version':0,'input':{**work,'subjectId':999999}},dispatcher,409)
+origin={'sourceUrl':'https://edu.donstu.ru/Plans/Plan.aspx?id=1','sourceSha256':'a'*64,'sourceRowId':'row-1',
+        'sourceValuesJson':'{"discipline":"Тест"}','sourceCellsJson':'[{"text":"Тест"}]',
+        'hourField':'practice_hours','sourceHours':'24','suggestedPairs':12}
+request('POST','/api/planning/workload',{'version':0,'input':{**work,'origin':{**origin,'sourceSha256':'wrong'}}},dispatcher,400)
+origin_work=request('POST','/api/planning/workload',{'version':0,'input':{**work,'origin':origin}},dispatcher)
+assert origin_work['input']['origin']==origin
+assert next(x for x in request('GET','/api/planning/workload',token=dispatcher) if x['id']==origin_work['id'])['input']['origin']==origin
+request('DELETE',f"/api/planning/workload/{origin_work['id']}?version=1",token=dispatcher,expected=204)
 created_work=request('POST','/api/planning/workload',{'version':0,'input':work},dispatcher)
 assert created_work['version']==1 and created_work['input']['participants']==work['participants']
 assert any(x['id']==created_work['id'] for x in request('GET','/api/planning/workload',token=student))

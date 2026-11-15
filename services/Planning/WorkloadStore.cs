@@ -3,8 +3,11 @@ using Npgsql;
 using NpgsqlTypes;
 
 record WorkloadParticipant(int GroupId, int Subgroup);
+record WorkloadOrigin(string SourceUrl, string SourceSha256, string SourceRowId, string SourceValuesJson, string SourceCellsJson,
+    string HourField, string SourceHours, int SuggestedPairs);
 record WorkloadInput(string Kind, int SubjectId, WorkloadParticipant[] Participants, int[] TeacherIds,
-    DateOnly From, DateOnly To, int LessonCount, int DurationMinutes, int[] EquipmentIds, int? MaxPerWeek = null, string[]? WeekLabels = null);
+    DateOnly From, DateOnly To, int LessonCount, int DurationMinutes, int[] EquipmentIds, int? MaxPerWeek = null, string[]? WeekLabels = null,
+    WorkloadOrigin? Origin = null);
 record WorkloadChange(int Version, WorkloadInput Input);
 record WorkloadItem(int Id, int Version, WorkloadInput Input);
 
@@ -38,6 +41,13 @@ sealed class WorkloadStore(NpgsqlDataSource source, CatalogClient catalog)
             input.Participants.Select(p => (p.GroupId, p.Subgroup)).Distinct().Count() != input.Participants.Length ||
             input.TeacherIds is null || input.TeacherIds.Length > 100 || input.TeacherIds.Any(x => x <= 0) || input.TeacherIds.Distinct().Count() != input.TeacherIds.Length ||
             input.EquipmentIds is null || input.EquipmentIds.Length > 100 || input.EquipmentIds.Any(x => x <= 0) || input.EquipmentIds.Distinct().Count() != input.EquipmentIds.Length ||
+            input.Origin is {} origin && (string.IsNullOrWhiteSpace(origin.SourceUrl) || origin.SourceUrl.Length > 1000 ||
+                origin.SourceSha256 is null || origin.SourceSha256.Length != 64 || origin.SourceSha256.Any(c => !Uri.IsHexDigit(c)) ||
+                string.IsNullOrWhiteSpace(origin.SourceRowId) || origin.SourceRowId.Length > 200 ||
+                string.IsNullOrWhiteSpace(origin.SourceValuesJson) || origin.SourceValuesJson.Length > 20000 ||
+                string.IsNullOrWhiteSpace(origin.SourceCellsJson) || origin.SourceCellsJson.Length > 30000 ||
+                origin.HourField is not ("lecture_hours" or "lesson_hours" or "practice_hours" or "lab_hours") ||
+                string.IsNullOrWhiteSpace(origin.SourceHours) || origin.SourceHours.Length > 32 || origin.SuggestedPairs is < 1 or > 1000) ||
             input.Participants.GroupBy(p => p.GroupId).Any(g => g.Count() > 1 && g.Any(p => p.Subgroup == 0)))
             return Results.BadRequest(new { message = "Проверьте вид занятия, период, объём, длительность, участников и выбранные ресурсы." });
         var data = await catalog.ReadAsync(http, ct);
