@@ -67,6 +67,8 @@ for (var test = 0; test < 80; test++)
     Search(0);
     var result = BoundedScheduleSearch.Find(workloads.ToArray(), [], slots, calendar, data, external.ToLookup(e => e.Date), blocks, [], priorDays, priorGroupDays, fixedGroupSlots, spread, groupSpread, minimizeGaps, CancellationToken.None);
     if (result.LimitReached) throw new Exception($"Тест {test}: решатель достиг предела на маленькой задаче.");
+    if (result.Found && (result.Diagnostics.Outcome != "optimal" || result.Diagnostics.CandidatesChecked < result.Diagnostics.CandidatesAccepted || result.Diagnostics.CandidatesAccepted < result.Lessons.Length))
+        throw new Exception($"Тест {test}: неверная диагностика поиска.");
     var actual = result.Lessons.Select(l => new Choice(l.WorkloadId, l.Date, l.StartsAt, l.EndsAt, l.TeacherId, l.RoomId, l.Participants)).ToArray();
     var scoreActual = actual.Length * 1000000 + (spread ? actual.Select(c => (c.WorkloadId, c.Date)).Distinct().Count(key => !priorDays.Contains(key)) : 0) + (groupSpread ? actual.SelectMany(c => c.Participants.Select(p => (p.GroupId, c.Date))).Distinct().Count(key => !priorGroupDays.Contains(key)) : 0) - (minimizeGaps ? CountGaps(actual, slots, external, workloads) : 0);
     if (scoreActual != best) throw new Exception($"Тест {test}: оценка CP-SAT {scoreActual}, полный перебор {best}.");

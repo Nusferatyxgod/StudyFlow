@@ -50,6 +50,7 @@ result = call('POST', '/api/planning/workload-calculation/preview', {'calendarId
 seconds = round(time.perf_counter() - started, 3)
 assert result['searchMethod'] == 'cp-sat' and len(result['placed']) == len(workload_ids) and not result['unplaced'], result
 assert result['searchReport']['initialPlaced'] < len(workload_ids), result['searchReport']
+assert result['searchReport']['diagnostics']['outcome'] in ('optimal', 'feasible') and result['searchReport']['diagnostics']['candidatesAccepted'] >= len(workload_ids), result['searchReport']
 assert {x['workloadId'] for x in result['placed']} == set(expected)
 for lesson in result['placed']:
     group, teacher, expected_date = expected[lesson['workloadId']]
@@ -97,6 +98,7 @@ room_blocked_id = limit_workload(room_teacher, limit_end)
 version_before = call('GET', '/api/public/version')['revision']
 limited = call('POST', '/api/planning/workload-calculation/preview', {'calendarId': limit_calendar['id'], 'workloadIds': [first_id, room_blocked_id]}, token)
 assert limited['searchReport']['limitReached'] and [x['workloadId'] for x in limited['placed']] == [first_id], limited
+assert limited['searchReport']['diagnostics']['outcome'] in ('candidate_limit', 'comparison_limit', 'early_limit'), limited['searchReport']
 assert len(limited['unplaced']) == 1 and limited['unplaced'][0]['workloadId'] == room_blocked_id and limited['unplaced'][0]['count'] == 1, limited
 assert 'не полностью' in limited['unplaced'][0]['reason'], limited
 call('POST', f"/api/planning/workload-calculation/{limited['calculationId']}/apply", token=token, expected=409)

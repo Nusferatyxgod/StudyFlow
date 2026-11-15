@@ -95,6 +95,8 @@ test('Первое расписание: пустые справочники →
   await page.getByRole('button', { name: 'Рассчитать предварительно' }).click()
   await expect(page.getByText('Размещено: 1; не размещено: 0.')).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Как получен результат' })).toBeVisible()
+  await expect(page.getByText('Подготовка дополнительного поиска:')).toBeVisible()
+  await expect(page.getByText(/проверено сочетаний с аудиториями/)).toBeVisible()
   await expect(page.getByText(/Новых дней для выбранных нагрузок:/)).toBeVisible()
   await expect(page.getByText(/Новых дней занятий для выбранных групп:/)).toBeVisible()
   await expect(page.getByText(/Свободных учебных интервалов между занятиями выбранных групп и известных подгрупп:/)).toBeVisible()

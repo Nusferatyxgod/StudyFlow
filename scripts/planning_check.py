@@ -85,7 +85,8 @@ base=request('POST','/api/planning/workload-calculation/preview',{'calendarId':s
 assert len(base['placed'])==2 and len({x['date'] for x in base['placed']})==1,base
 spread=request('POST','/api/planning/workload-calculation/preview',{'calendarId':spread_calendar['id'],'workloadIds':[spread_work['id']],'spreadAcrossDays':True},dispatcher)
 assert spread['searchMethod']=='cp-sat' and len(spread['placed'])==2 and len({x['date'] for x in spread['placed']})==2,spread
-assert spread['searchReport']=={'attempted':True,'limitReached':False,'initialPlaced':2,'resultPlaced':2,'initialNewDays':1,'resultNewDays':2,'initialGroupDays':None,'resultGroupDays':None,'initialGaps':None,'resultGaps':None},spread['searchReport']
+assert {k:v for k,v in spread['searchReport'].items() if k!='diagnostics'}=={'attempted':True,'limitReached':False,'initialPlaced':2,'resultPlaced':2,'initialNewDays':1,'resultNewDays':2,'initialGroupDays':None,'resultGroupDays':None,'initialGaps':None,'resultGaps':None},spread['searchReport']
+assert spread['searchReport']['diagnostics']['outcome']=='optimal' and spread['searchReport']['diagnostics']['candidatesChecked'] >= spread['searchReport']['diagnostics']['candidatesAccepted'] >= 2,spread['searchReport']
 # Разные нагрузки одной группы: без предпочтения два занятия попадают на один день.
 second_group_work=request('POST','/api/planning/workload',{'version':0,'input':{**spread_input,'lessonCount':1}},dispatcher)
 first_group_work=request('POST','/api/planning/workload',{'version':0,'input':{**spread_input,'lessonCount':1}},dispatcher)

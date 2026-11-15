@@ -227,6 +227,7 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
         var initialPlaced = finalPlaced.Count;
         var searchAttempted = false;
         var searchLimitReached = initialLimitReached;
+        SearchDiagnostics? diagnostics = null;
         int SpreadScore(IEnumerable<CalculatedLesson> lessons) => lessons.Select(x => (x.WorkloadId, x.Date)).Distinct().Count(x => !assignedDays.Contains(x));
         int GroupDays(IEnumerable<CalculatedLesson> lessons) => lessons.SelectMany(x => x.Participants.Select(p => (p.GroupId, x.Date))).Distinct().Count(x => !occupiedGroupDays.Contains(x));
         int GapScore(IEnumerable<CalculatedLesson> lessons) => GroupGapEvaluation.Count(slots.ToArray(), gapContext, lessons);
@@ -239,6 +240,8 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
             searchAttempted = true;
             var search = BoundedScheduleSearch.Find(workloads.ToArray(), assigned, slots.ToArray(), calendar.Input, data, byDate, blocks, weeks, assignedDays, occupiedGroupDays, gapContext, request.SpreadAcrossDays, request.SpreadGroupDays, request.MinimizeGroupGaps, ct);
             searchLimitReached |= search.LimitReached;
+            diagnostics = search.Diagnostics;
+            if (search.Diagnostics.Outcome == "model_invalid") finalWarnings.Add("Дополнительный поиск не выполнен: модель решателя недействительна; показан последовательный результат.");
             if (search.Found && (search.Lessons.Length > finalPlaced.Count || (request.SpreadAcrossDays || request.SpreadGroupDays || request.MinimizeGroupGaps) && search.Lessons.Length == finalPlaced.Count && PreferenceScore(search.Lessons) > PreferenceScore(finalPlaced)))
             {
                 var previousReasons = finalUnplaced.ToDictionary(x => x.WorkloadId, x => x.Reason);
@@ -246,7 +249,9 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
                 finalPlaced = search.Lessons.ToList();
                 finalUnplaced = workloads.Select(w => new { w.Id, Remaining = w.Input.LessonCount - assigned.GetValueOrDefault(w.Id) - counts.GetValueOrDefault(w.Id) })
                     .Where(w => w.Remaining > 0)
-                    .Select(w => new UnplacedWorkload(w.Id, w.Remaining, previousReasons.GetValueOrDefault(w.Id) ?? "Не все занятия удалось разместить с учётом ограничений; поиск не доказывает отсутствие решения."))
+                    .Select(w => new UnplacedWorkload(w.Id, w.Remaining, previousReasons.TryGetValue(w.Id, out var firstReason)
+                        ? $"На первом проходе: {firstReason} После перестановок причина может отличаться."
+                        : "Не все занятия удалось разместить с учётом ограничений; поиск не доказывает отсутствие решения."))
                     .ToList();
                 finalWarnings = search.Warnings.ToHashSet(); searchMethod = "cp-sat";
                 if (search.LimitReached) finalWarnings.Add("Решатель остановлен по времени; показан лучший найденный вариант без гарантии оптимума.");
@@ -262,7 +267,7 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
         }
         await tx.CommitAsync(ct);
         return Results.Ok(new { calculationId, searchMethod, spreadAcrossDays = request.SpreadAcrossDays, spreadGroupDays = request.SpreadGroupDays, minimizeGroupGaps = request.MinimizeGroupGaps,
-            searchReport = new { attempted = searchAttempted, limitReached = searchLimitReached, initialPlaced, resultPlaced = finalPlaced.Count,
+            searchReport = new { attempted = searchAttempted, limitReached = searchLimitReached, diagnostics, initialPlaced, resultPlaced = finalPlaced.Count,
                 initialNewDays, resultNewDays = request.SpreadAcrossDays ? SpreadScore(finalPlaced) : (int?)null,
                 initialGroupDays, resultGroupDays = request.SpreadGroupDays ? GroupDays(finalPlaced) : (int?)null,
                 initialGaps, resultGaps = request.MinimizeGroupGaps ? GapScore(finalPlaced) : (int?)null }, calendarId = calendar.Id, calendarVersion = calendar.Version, workloadVersions = snapshot.WorkloadVersions, placed = finalPlaced, unplaced = finalUnplaced, warnings = finalWarnings,

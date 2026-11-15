@@ -1,7 +1,8 @@
 using StudyFlow.Shared;
 using Google.OrTools.Sat;
 
-record BoundedSearchResult(bool Found, bool LimitReached, CalculatedLesson[] Lessons, string[] Warnings);
+record SearchDiagnostics(long EarlyChecks, long CandidatesChecked, long CandidatesAccepted, long ExternalComparisons, string Outcome);
+record BoundedSearchResult(bool Found, bool LimitReached, CalculatedLesson[] Lessons, string[] Warnings, SearchDiagnostics Diagnostics);
 static class BoundedScheduleSearch
 {
     private record Candidate(CalculatedLesson Lesson, string[] Warnings);
@@ -12,9 +13,10 @@ static class BoundedScheduleSearch
         ILookup<string, OccupiedLesson> occupied, IReadOnlyList<UnavailabilityItem> blocks,
         Dictionary<(int WorkloadId, DateOnly Week), int> weeks, HashSet<(int WorkloadId, DateOnly Date)> assignedDays, HashSet<(int GroupId, DateOnly Date)> occupiedGroupDays, GroupGapContext gapContext, bool spreadAcrossDays, bool spreadGroupDays, bool minimizeGroupGaps, CancellationToken ct)
     {
-        BoundedSearchResult Empty(bool limit = false) => new(false, limit, [], []);
         var options = new List<Options>();
-        long candidatesChecked = 0, earlyChecks = 0, externalComparisons = 0;
+        long candidatesChecked = 0, candidatesAccepted = 0, earlyChecks = 0, externalComparisons = 0;
+        SearchDiagnostics Report(string outcome) => new(earlyChecks, candidatesChecked, candidatesAccepted, externalComparisons, outcome);
+        BoundedSearchResult Empty(string outcome, bool limit = false) => new(false, limit, [], [], Report(outcome));
         foreach (var workload in workloads)
         {
             var input = workload.Input;
@@ -37,28 +39,31 @@ static class BoundedScheduleSearch
                 var end = slot.Start.AddMinutes(input.DurationMinutes);
                 var precheck = new LessonInput(input.Participants[0].GroupId, teacher.Id, input.SubjectId, 0, slot.Date, slot.Start, end, input.EquipmentIds);
                 externalComparisons += earlyBlocks.Length;
-                if (++earlyChecks > 30000 || externalComparisons > 5000000) return Empty(true);
+                if (earlyChecks >= 30000) return Empty("early_limit", true);
+                earlyChecks++;
+                if (externalComparisons > 5000000) return Empty("comparison_limit", true);
                 if (UnavailabilityStore.Conflict(precheck, earlyBlocks, input.Participants) is not null) continue;
                 foreach (var room in rooms)
                 {
                 ct.ThrowIfCancellationRequested();
-                if (++candidatesChecked > 30000) return Empty(true);
+                if (candidatesChecked >= 30000) return Empty("candidate_limit", true);
+                candidatesChecked++;
                 externalComparisons += roomBlocks.Length;
-                if (externalComparisons > 5000000) return Empty(true);
+                if (externalComparisons > 5000000) return Empty("comparison_limit", true);
                 var manual = precheck with { RoomId = room.Id };
                 if (UnavailabilityStore.Conflict(manual, roomBlocks, input.Participants) is not null) continue;
                 var lesson = new CalculatedLesson(workload.Id, 0, input.SubjectId, input.Kind, input.Participants, teacher.Id, room.Id, slot.Date, slot.Start, end, input.EquipmentIds, CalendarStore.WeekLabel(calendar, slot.Date));
                 var candidate = WorkloadCalculation.ToOccupancy("предварительный расчёт", 0, lesson);
                 var neighbours = occupied[candidate.Date].ToArray();
                 externalComparisons += neighbours.Length;
-                if (externalComparisons > 5000000) return Empty(true);
+                if (externalComparisons > 5000000) return Empty("comparison_limit", true);
                 var checkedCandidate = ScheduleOccupancy.Validate(candidate, null, neighbours);
-                if (checkedCandidate.Error is null) candidates.Add(new(lesson, checkedCandidate.Warnings));
+                if (checkedCandidate.Error is null) { candidates.Add(new(lesson, checkedCandidate.Warnings)); candidatesAccepted++; }
                 }
             }
             if (candidates.Count > 0) options.Add(new(workload, candidates.ToArray()));
         }
-        if (options.Count == 0) return Empty();
+        if (options.Count == 0) return Empty("no_candidates");
         var model = new CpModel();
         var variables = options.Select((o, i) => o.Candidates.Select((_, j) => model.NewBoolVar($"w{i}_c{j}")).ToArray()).ToArray();
         var teachersById = new Dictionary<int, List<IntervalVar>>();
@@ -156,7 +161,7 @@ static class BoundedScheduleSearch
             {
                 ct.ThrowIfCancellationRequested();
                 var daySlots = slotsByDay[date].OrderBy(s => s.Start).ToArray();
-                if (gapTerms.Count + Math.Max(0, daySlots.Length - 2) > 50000) return Empty(true);
+                if (gapTerms.Count + Math.Max(0, daySlots.Length - 2) > 50000) return Empty("gap_limit", true);
                 var busySlots = new List<BoolVar>();
                 foreach (var slot in daySlots)
                 {
@@ -193,7 +198,13 @@ static class BoundedScheduleSearch
         using var cancellation = ct.Register(solver.StopSearch);
         var status = solver.Solve(model);
         ct.ThrowIfCancellationRequested();
-        if (status is not (CpSolverStatus.Optimal or CpSolverStatus.Feasible)) return Empty(status == CpSolverStatus.Unknown);
+        if (status is not (CpSolverStatus.Optimal or CpSolverStatus.Feasible))
+            return status switch
+            {
+                CpSolverStatus.Unknown => Empty("solver_limit", true),
+                CpSolverStatus.ModelInvalid => Empty("model_invalid"),
+                _ => Empty("no_solution")
+            };
         var chosen = new List<Candidate>();
         for (var i = 0; i < options.Count; i++)
         {
@@ -202,6 +213,6 @@ static class BoundedScheduleSearch
                 if (solver.BooleanValue(variables[i][j]))
                     chosen.Add(options[i].Candidates[j] with { Lesson = options[i].Candidates[j].Lesson with { Number = ++number } });
         }
-        return new(true, status == CpSolverStatus.Feasible, chosen.Select(c => c.Lesson).ToArray(), chosen.SelectMany(c => c.Warnings).Distinct().ToArray());
+        return new(true, status == CpSolverStatus.Feasible, chosen.Select(c => c.Lesson).ToArray(), chosen.SelectMany(c => c.Warnings).Distinct().ToArray(), Report(status == CpSolverStatus.Optimal ? "optimal" : "feasible"));
     }
 }
