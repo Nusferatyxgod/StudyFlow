@@ -71,6 +71,7 @@ jobs:
             output/playwright/workload-form.png
             output/playwright/study-plan-preview.png
             output/playwright/observed-hours-preview.png
+            output/playwright/workload-duplicate-warning.png
           if-no-files-found: error
   first-run:
     # Отдельный runner и отдельный проект Compose: очистка только демоданных тестового стенда.
