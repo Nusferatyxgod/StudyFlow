@@ -60,6 +60,30 @@ work={'kind':'Практика','subjectId':subject,'participants':[{'groupId':g
 request('POST','/api/planning/workload',{'version':0,'input':work},student,403)
 request('POST','/api/planning/workload',{'version':0,'input':{**work,'lessonCount':0}},dispatcher,400)
 request('POST','/api/planning/workload',{'version':0,'input':{**work,'subjectId':999999}},dispatcher,409)
+# Неизвестная вместимость допустима только в несохраняемом предварительном результате.
+unknown_group=entry('groups','Численность неизвестна',studentCount=None)
+preview_equipment=entry('equipment','Оборудование непроверенного просмотра')
+small_room=entry('rooms','Тесная аудитория просмотра',capacity=10,roomType='Лекционная',equipmentIds=[preview_equipment])
+unknown_room=entry('rooms','Вместимость неизвестна',capacity=None,roomType='Лекционная',equipmentIds=[preview_equipment])
+unknown_work=request('POST','/api/planning/workload',{'version':0,'input':{**work,'participants':[{'groupId':groups[0],'subgroup':0},{'groupId':unknown_group,'subgroup':0}],'teacherIds':[teachers[0]],'from':'2026-10-05','to':'2026-10-05','lessonCount':1,'equipmentIds':[preview_equipment]}},dispatcher)
+unknown_request={'calendarId':created_calendar['id'],'workloadIds':[unknown_work['id']]}
+strict_unknown=request('POST','/api/planning/workload-calculation/preview',unknown_request,dispatcher)
+assert not strict_unknown['placed'] and strict_unknown['unplaced'],strict_unknown
+preview_unknown=request('POST','/api/planning/workload-calculation/preview',{**unknown_request,'allowUnverifiedCapacity':True},dispatcher)
+assert len(preview_unknown['placed'])==1 and preview_unknown['placed'][0]['capacityUnchecked'] and preview_unknown['placed'][0]['roomId']==unknown_room,preview_unknown
+assert any('непроверенную вместимость' in warning for warning in preview_unknown['warnings']),preview_unknown
+request('POST',f"/api/planning/workload-calculation/{preview_unknown['calculationId']}/apply",token=dispatcher,expected=409)
+request('PUT',f'/api/catalog/groups/{unknown_group}',{'name':'Численность неизвестна','studentCount':20},dispatcher)
+request('PUT',f'/api/catalog/rooms/{unknown_room}',{'name':'Вместимость неизвестна','capacity':50,'roomType':'Лекционная','equipmentIds':[preview_equipment]},dispatcher)
+request('POST',f"/api/planning/workload-calculation/{preview_unknown['calculationId']}/apply",token=dispatcher,expected=409)
+checked_preview=request('POST','/api/planning/workload-calculation/preview',unknown_request,dispatcher)
+assert len(checked_preview['placed'])==1 and not checked_preview['placed'][0]['capacityUnchecked'] and checked_preview['placed'][0]['roomId']==unknown_room,checked_preview
+checked_draft=request('POST',f"/api/planning/workload-calculation/{checked_preview['calculationId']}/apply",token=dispatcher)
+request('DELETE',f"/api/planning/generated-drafts/{checked_draft['id']}",token=dispatcher,expected=204)
+request('DELETE',f"/api/planning/workload/{unknown_work['id']}?version=1",token=dispatcher,expected=204)
+for kind,ident in [('rooms',unknown_room),('rooms',small_room),('equipment',preview_equipment),('groups',unknown_group)]:
+    request('DELETE',f'/api/catalog/{kind}/{ident}',token=dispatcher,expected=204)
+    created.remove((kind,ident))
 origin={'sourceUrl':'https://edu.donstu.ru/Plans/Plan.aspx?id=1','sourceSha256':'a'*64,'sourceRowId':'row-1',
         'sourceValuesJson':'{"discipline":"Тест"}','sourceCellsJson':'[{"text":"Тест"}]',
         'hourField':'practice_hours','sourceHours':'24','suggestedPairs':12,'sourceGroupName':'ИС-21','sourceGroupId':'72674','sourceAcademicYear':'2026-2027','sourceKind':None}

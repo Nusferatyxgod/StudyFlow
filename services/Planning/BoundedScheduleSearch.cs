@@ -11,12 +11,14 @@ static class BoundedScheduleSearch
     public static BoundedSearchResult Find(WorkloadItem[] workloads, Dictionary<int, int> assigned,
         (DateOnly Date, TimeOnly Start, TimeOnly End)[] slots, CalendarInput calendar, Dictionary<string, CatalogItem[]> data,
         ILookup<string, OccupiedLesson> occupied, IReadOnlyList<UnavailabilityItem> blocks,
-        Dictionary<(int WorkloadId, DateOnly Week), int> weeks, HashSet<(int WorkloadId, DateOnly Date)> assignedDays, HashSet<(int GroupId, DateOnly Date)> occupiedGroupDays, GroupGapContext gapContext, bool spreadAcrossDays, bool spreadGroupDays, bool minimizeGroupGaps, CancellationToken ct, Action<CalculationProgress>? progress = null, bool preferEarlier = false)
+        Dictionary<(int WorkloadId, DateOnly Week), int> weeks, HashSet<(int WorkloadId, DateOnly Date)> assignedDays, HashSet<(int GroupId, DateOnly Date)> occupiedGroupDays, GroupGapContext gapContext, bool spreadAcrossDays, bool spreadGroupDays, bool minimizeGroupGaps, CancellationToken ct, Action<CalculationProgress>? progress = null, bool preferEarlier = false, bool allowUnverifiedCapacity = false)
     {
         var options = new List<Options>();
         long candidatesChecked = 0, candidatesAccepted = 0, earlyChecks = 0, externalComparisons = 0;
         SearchDiagnostics Report(string outcome) => new(earlyChecks, candidatesChecked, candidatesAccepted, externalComparisons, outcome);
         BoundedSearchResult Empty(string outcome, bool limit = false) => new(false, limit, [], [], Report(outcome));
+        var remainingTotal = workloads.Sum(w => (long)Math.Max(0, w.Input.LessonCount - assigned.GetValueOrDefault(w.Id)));
+        if (remainingTotal > 200) return Empty("candidate_limit", true);
         var processed = 0;
         foreach (var workload in workloads)
         {
@@ -26,10 +28,9 @@ static class BoundedScheduleSearch
             if (remaining <= 0) continue;
             var groups = input.Participants.Select(p => data["groups"].FirstOrDefault(g => g.Id == p.GroupId)).ToArray();
             var teachers = data["teachers"].Where(t => input.TeacherIds.Contains(t.Id) && t.SubjectIds.Contains(input.SubjectId)).OrderBy(t => t.Name).ThenBy(t => t.Id).ToArray();
-            if (!data["subjects"].Any(s => s.Id == input.SubjectId) || groups.Any(g => g?.StudentCount is null) || input.TeacherIds.Length == 0 || teachers.Length != input.TeacherIds.Length ||
+            if (!data["subjects"].Any(s => s.Id == input.SubjectId) || groups.Any(g => g is null) || input.TeacherIds.Length == 0 || teachers.Length != input.TeacherIds.Length ||
                 input.EquipmentIds.Any(id => !data["equipment"].Any(e => e.Id == id))) continue;
-            var capacity = groups.DistinctBy(g => g!.Id).Sum(g => g!.StudentCount!.Value);
-            var rooms = data["rooms"].Where(r => r.Capacity >= capacity && (input.EquipmentIds.Length == 0 || r.EquipmentKnown && input.EquipmentIds.All(r.EquipmentIds.Contains))).OrderBy(r => r.Name).ThenBy(r => r.Id).ToArray();
+            var rooms = data["rooms"].Where(r => CapacityPolicy.Allows(groups, r, allowUnverifiedCapacity, out _) && (input.EquipmentIds.Length == 0 || r.EquipmentKnown && input.EquipmentIds.All(r.EquipmentIds.Contains))).OrderBy(r => { CapacityPolicy.Allows(groups, r, allowUnverifiedCapacity, out var uncheckedCapacity); return uncheckedCapacity; }).ThenBy(r => r.Name).ThenBy(r => r.Id).ToArray();
             var candidates = new List<Candidate>();
             var earlyBlocks = blocks.Where(b => b.Input.Kind == "groups" && input.Participants.Any(p => p.GroupId == b.Input.ResourceId) ||
                 b.Input.Kind == "teachers" && input.TeacherIds.Contains(b.Input.ResourceId)).ToArray();
@@ -61,13 +62,14 @@ static class BoundedScheduleSearch
                 if (externalComparisons > 5000000) return Empty("comparison_limit", true);
                 var manual = precheck with { RoomId = room.Id };
                 if (UnavailabilityStore.Conflict(manual, roomBlocks, input.Participants) is not null) continue;
-                var lesson = new CalculatedLesson(workload.Id, 0, input.SubjectId, input.Kind, input.Participants, teacher.Id, room.Id, slot.Date, slot.Start, end, input.EquipmentIds, CalendarStore.WeekLabel(calendar, slot.Date));
+                CapacityPolicy.Allows(groups, room, allowUnverifiedCapacity, out var uncheckedCapacity);
+                var lesson = new CalculatedLesson(workload.Id, 0, input.SubjectId, input.Kind, input.Participants, teacher.Id, room.Id, slot.Date, slot.Start, end, input.EquipmentIds, CalendarStore.WeekLabel(calendar, slot.Date), uncheckedCapacity);
                 var candidate = WorkloadCalculation.ToOccupancy("предварительный расчёт", 0, lesson);
                 var neighbours = occupied[candidate.Date].ToArray();
                 externalComparisons += neighbours.Length;
                 if (externalComparisons > 5000000) return Empty("comparison_limit", true);
                 var checkedCandidate = ScheduleOccupancy.Validate(candidate, null, neighbours);
-                if (checkedCandidate.Error is null) { candidates.Add(new(lesson, checkedCandidate.Warnings)); candidatesAccepted++; }
+                if (checkedCandidate.Error is null) { candidates.Add(new(lesson, uncheckedCapacity ? checkedCandidate.Warnings.Append("Некоторые пары имеют непроверенную вместимость: уточните численность групп и вместимость аудиторий и повторите расчёт. Сохранение недоступно.").ToArray() : checkedCandidate.Warnings)); candidatesAccepted++; }
                 }
             }
             if (candidates.Count > 0) options.Add(new(workload, candidates.ToArray()));
@@ -79,6 +81,7 @@ static class BoundedScheduleSearch
         var roomsById = new Dictionary<int, List<IntervalVar>>();
         var groupsById = new Dictionary<int, Dictionary<int, List<IntervalVar>>>();
         var occupiedDays = new List<BoolVar>();
+        var uncheckedChoices = new List<BoolVar>();
         var groupDayCandidates = new Dictionary<(int Group, DateOnly Date), List<BoolVar>>();
         var gapCandidates = new Dictionary<(int Group, int Subgroup, DateOnly Date, TimeOnly Start), List<BoolVar>>();
         static void Append(Dictionary<int, List<IntervalVar>> target, int id, IntervalVar interval)
@@ -94,6 +97,7 @@ static class BoundedScheduleSearch
             {
                 ct.ThrowIfCancellationRequested();
                 var lesson = option.Candidates[j].Lesson;
+                if (lesson.CapacityUnchecked) uncheckedChoices.Add(variables[i][j]);
                 long start = (long)lesson.Date.DayNumber * 1440 + lesson.StartsAt.Hour * 60 + lesson.StartsAt.Minute;
                 var interval = model.NewOptionalFixedSizeIntervalVar(start, option.Workload.Input.DurationMinutes, variables[i][j], $"i{i}_{j}");
                 Append(teachersById, lesson.TeacherId, interval);
@@ -200,12 +204,13 @@ static class BoundedScheduleSearch
         }
         var placed = LinearExpr.Sum(variables.SelectMany(x => x));
         // Пары важнее прежних пожеланий; раннее начало служит только разрешением равенства.
-        var timeBound = workloads.Sum(w => (long)Math.Max(0, w.Input.LessonCount - assigned.GetValueOrDefault(w.Id))) * 1439L;
+        var timeBound = remainingTotal * 1439L;
         var preferenceWeight = preferEarlier ? timeBound + 1 : 1;
-        var weight = (20201L + gapTerms.Count) * preferenceWeight + (preferEarlier ? timeBound : 0);
+        var uncertaintyWeight = (20201L + gapTerms.Count) * preferenceWeight + (preferEarlier ? timeBound : 0);
+        var weight = allowUnverifiedCapacity ? (remainingTotal + 1) * uncertaintyWeight : uncertaintyWeight;
         var startCost = preferEarlier ? LinearExpr.Sum(options.SelectMany((option, i) => option.Candidates.Select((candidate, j) =>
             LinearExpr.Term(variables[i][j], candidate.Lesson.StartsAt.Hour * 60 + candidate.Lesson.StartsAt.Minute)))) : LinearExpr.Constant(0);
-        model.Maximize(placed * weight + (LinearExpr.Sum(occupiedDays) - LinearExpr.Sum(gapTerms)) * preferenceWeight -
+        model.Maximize(placed * weight - LinearExpr.Sum(uncheckedChoices) * uncertaintyWeight + (LinearExpr.Sum(occupiedDays) - LinearExpr.Sum(gapTerms)) * preferenceWeight -
             startCost);
         var solver = new CpSolver { StringParameters = "max_time_in_seconds:5 num_search_workers:1" };
         using var cancellation = ct.Register(solver.StopSearch);

@@ -186,6 +186,21 @@ test('Ручное занятие, конфликт, публикация и п�
   await page.screenshot({ path: '../output/playwright/workload-calculation.png' })
   await page.locator('.result-day').first().screenshot({ path: '../output/playwright/workload-calculation-days.png' })
   await page.getByLabel('При прочих равных предпочитать более раннее начало занятий').uncheck()
+  // Отображение непроверенной пары проверяем на изменённом ответе; серверные правила проверяются в API-тесте.
+  await page.route('**/api/planning/workload-calculation/preview-stream', async route => {
+    const response = await route.fetch()
+    const events = (await response.text()).trim().split('\n').map(line => JSON.parse(line))
+    events.find(event => event.type === 'result').data.placed[0].capacityUnchecked = true
+    await route.fulfill({ response, body: events.map(event => JSON.stringify(event)).join('\n') + '\n' })
+  }, { times: 1 })
+  await page.getByLabel('Показать предварительные варианты с непроверенной вместимостью').check()
+  await page.getByRole('button', { name: 'Рассчитать предварительно' }).click()
+  await expect(page.getByRole('note', { name: 'Пары с непроверенной вместимостью' })).toBeVisible()
+  await expect(page.locator('.result-lesson').filter({ hasText: 'Вместимость не проверена' })).toHaveCount(1)
+  await expect(page.getByRole('button', { name: 'Сохранить результат в черновик' })).toHaveCount(0)
+  await page.getByRole('note', { name: 'Пары с непроверенной вместимостью' }).scrollIntoViewIfNeeded()
+  await page.screenshot({ path: '../output/playwright/unverified-capacity.png' })
+  await page.getByLabel('Показать предварительные варианты с непроверенной вместимостью').uncheck()
   // Проверяем отображение общей пары и фильтр на синтетическом ответе; серверный черновик не меняем.
   await page.route('**/api/planning/workload-calculation/preview-stream', async route => {
     const response = await route.fetch()

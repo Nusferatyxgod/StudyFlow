@@ -78,6 +78,32 @@ for (var test = 0; test < 80; test++)
         throw new Exception($"Тест {test}: ответ содержит недопустимый вариант или пересечение.");
     comparisons++;
 }
+// Неизвестная вместимость допускается только в предварительном режиме; известная недостаточность исключается.
+var oneSlot = new[] { slots[0] };
+var provisionalData = data.ToDictionary(pair => pair.Key, pair => pair.Value);
+provisionalData["rooms"] = [new(10, "Проверенная", 50, null, [], []), new(11, "Неизвестная", null, null, [], [])];
+var provisionalA = new WorkloadItem(201, 1, new("Практика", 1, [new(1, 0)], [1], monday, monday, 1, 90, []));
+var provisionalB = new WorkloadItem(202, 1, new("Практика", 1, [new(2, 0)], [2], monday, monday, 1, 90, []));
+BoundedSearchResult CheckCapacity(WorkloadItem[] ws, Dictionary<string, CatalogItem[]> catalogue, bool allow)
+    => BoundedScheduleSearch.Find(ws, [], oneSlot, calendar, catalogue, Array.Empty<OccupiedLesson>().ToLookup(x => x.Date), [], [], [], [], new([], []), false, false, false, CancellationToken.None, allowUnverifiedCapacity: allow);
+var verifiedPreferred = CheckCapacity([provisionalA], provisionalData, true);
+if (!verifiedPreferred.Found || verifiedPreferred.Lessons.Single().RoomId != 10 || verifiedPreferred.Lessons.Single().CapacityUnchecked)
+    throw new Exception("При равном числе пар решатель должен предпочесть проверенную вместимость.");
+var competingSlots = new[] { slots[0], slots[2] };
+var roomBlocks = new[] { new UnavailabilityItem(91, 1, new("rooms", 10, monday, new(9, 0), new(10, 30), "Тест")), new UnavailabilityItem(92, 1, new("rooms", 11, monday, new(13, 0), new(14, 30), "Тест")) };
+var checkedBeforeEarly = BoundedScheduleSearch.Find([provisionalA], [], competingSlots, calendar, provisionalData, Array.Empty<OccupiedLesson>().ToLookup(x => x.Date), roomBlocks, [], [], [], new([], []), false, false, false, CancellationToken.None, preferEarlier: true, allowUnverifiedCapacity: true);
+if (!checkedBeforeEarly.Found || checkedBeforeEarly.Lessons.Single().RoomId != 10 || checkedBeforeEarly.Lessons.Single().StartsAt != new TimeOnly(13, 0))
+    throw new Exception("Проверенная вместимость должна иметь приоритет над более ранней непроверенной парой.");
+var twoWithUnknown = CheckCapacity([provisionalA, provisionalB], provisionalData, true);
+if (!twoWithUnknown.Found || twoWithUnknown.Lessons.Length != 2 || twoWithUnknown.Lessons.Count(x => x.CapacityUnchecked) != 1 || twoWithUnknown.Warnings.Length == 0)
+    throw new Exception("Дополнительная предварительная пара важнее числа непроверенных, но должна быть явно отмечена.");
+provisionalData["groups"] = [data["groups"][0], new(2, "Размер неизвестен", null, null, [], [])];
+provisionalData["rooms"] = [new(10, "Тесная", 10, null, [], []), new(11, "Неизвестная", null, null, [], [])];
+var mixedGroup = provisionalA with { Input = provisionalA.Input with { Participants = [new(1, 0), new(2, 0)] } };
+if (CheckCapacity([mixedGroup], provisionalData, false).Found) throw new Exception("Строгий режим не должен размещать группу неизвестной численности.");
+var unknownSize = CheckCapacity([mixedGroup], provisionalData, true);
+if (!unknownSize.Found || unknownSize.Lessons.Single().RoomId != 11 || !unknownSize.Lessons.Single().CapacityUnchecked)
+    throw new Exception("Известная часть группы не помещается в тесной аудитории; неопределённая вместимость должна быть отмечена.");
 // Много аудиторий не должны расходовать лимит, когда преподаватель уже занят.
 var longSlots = Enumerable.Range(0, 600).Select(i => (monday.AddDays(i), new TimeOnly(9, 0), new TimeOnly(10, 30))).ToArray();
 var longCalendar = new CalendarInput("Проверка занятости", monday, monday.AddDays(599), [], []);
