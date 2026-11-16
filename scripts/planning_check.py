@@ -95,6 +95,19 @@ too_long=request('POST','/api/planning/workload',{'version':0,'input':{**flexibl
 no_slot=request('POST','/api/planning/workload-calculation/preview',{'calendarId':created_calendar['id'],'workloadIds':[too_long['id']]},dispatcher)
 assert not no_slot['placed'] and 'длительности' in no_slot['unplaced'][0]['reason'],no_slot
 for row in (flexible,constrained,too_long): request('DELETE',f"/api/planning/workload/{row['id']}?version=1",token=dispatcher,expected=204)
+# Раннее начало — только третий приоритет: без перестановки вторая пара уходит на 16:00.
+early_calendar=request('POST','/api/planning/calendars',{'version':0,'input':{'name':'Ранние пары','from':'2028-03-06','to':'2028-03-06','slots':[{'weekday':1,'startsAt':'09:00','endsAt':'10:30'},{'weekday':1,'startsAt':'10:45','endsAt':'12:15'},{'weekday':1,'startsAt':'16:00','endsAt':'17:30'}],'excludedDates':[]}},dispatcher)
+early_blocks=[request('POST','/api/planning/unavailability',{'version':0,'input':{'kind':'teachers','resourceId':teacher,'date':'2028-03-06','startsAt':start,'endsAt':end,'reason':'Тест'}},dispatcher) for teacher,start,end in [(teachers[0],'16:00','17:30'),(teachers[1],'10:45','12:15')]]
+early_input={**flexible_input,'from':'2028-03-06','to':'2028-03-06','lessonCount':1}
+early_work=[request('POST','/api/planning/workload',{'version':0,'input':{**early_input,'teacherIds':[teacher]}},dispatcher) for teacher in teachers]
+early_ids=[x['id'] for x in early_work]
+early_result=request('POST','/api/planning/workload-calculation/preview',{'calendarId':early_calendar['id'],'workloadIds':early_ids,'preferEarlier':True,'spreadGroupDays':True},dispatcher)
+assert not early_result['unplaced'] and early_result['preferEarlier'] and early_result['searchMethod']=='cp-sat',early_result
+assert early_result['searchReport']['initialStartMinutes']==1500 and early_result['searchReport']['resultStartMinutes']==1185,early_result
+assert {x['startsAt'][:5] for x in early_result['placed']}=={'09:00','10:45'},early_result
+for row in early_work: request('DELETE',f"/api/planning/workload/{row['id']}?version=1",token=dispatcher,expected=204)
+for row in early_blocks: request('DELETE',f"/api/planning/unavailability/{row['id']}?version=1",token=dispatcher,expected=204)
+request('DELETE',f"/api/planning/calendars/{early_calendar['id']}?version=1",token=dispatcher,expected=204)
 # Пожелание распределить пары по дням учитывается только после числа размещённых занятий.
 spread_calendar=request('POST','/api/planning/calendars',{'version':0,'input':{'name':'Распределение по дням','from':'2028-03-06','to':'2028-03-07','slots':[{'weekday':1,'startsAt':'09:00','endsAt':'10:30'},{'weekday':1,'startsAt':'10:45','endsAt':'12:15'},{'weekday':2,'startsAt':'09:00','endsAt':'10:30'}],'excludedDates':[]}},dispatcher)
 spread_input={**flexible_input,'from':'2028-03-06','to':'2028-03-07','lessonCount':2}
@@ -103,7 +116,7 @@ base=request('POST','/api/planning/workload-calculation/preview',{'calendarId':s
 assert len(base['placed'])==2 and len({x['date'] for x in base['placed']})==1,base
 spread=request('POST','/api/planning/workload-calculation/preview',{'calendarId':spread_calendar['id'],'workloadIds':[spread_work['id']],'spreadAcrossDays':True},dispatcher)
 assert spread['searchMethod']=='cp-sat' and len(spread['placed'])==2 and len({x['date'] for x in spread['placed']})==2,spread
-assert {k:v for k,v in spread['searchReport'].items() if k!='diagnostics'}=={'attempted':True,'limitReached':False,'initialPlaced':2,'resultPlaced':2,'initialNewDays':1,'resultNewDays':2,'initialGroupDays':None,'resultGroupDays':None,'initialGaps':None,'resultGaps':None},spread['searchReport']
+assert {k:v for k,v in spread['searchReport'].items() if k!='diagnostics'}=={'attempted':True,'limitReached':False,'initialPlaced':2,'resultPlaced':2,'initialNewDays':1,'resultNewDays':2,'initialGroupDays':None,'resultGroupDays':None,'initialGaps':None,'resultGaps':None,'initialStartMinutes':None,'resultStartMinutes':None},spread['searchReport']
 assert spread['searchReport']['diagnostics']['outcome']=='optimal' and spread['searchReport']['diagnostics']['candidatesChecked'] >= spread['searchReport']['diagnostics']['candidatesAccepted'] >= 2,spread['searchReport']
 # Разные нагрузки одной группы: без предпочтения два занятия попадают на один день.
 second_group_work=request('POST','/api/planning/workload',{'version':0,'input':{**spread_input,'lessonCount':1}},dispatcher)

@@ -11,7 +11,7 @@ static class BoundedScheduleSearch
     public static BoundedSearchResult Find(WorkloadItem[] workloads, Dictionary<int, int> assigned,
         (DateOnly Date, TimeOnly Start, TimeOnly End)[] slots, CalendarInput calendar, Dictionary<string, CatalogItem[]> data,
         ILookup<string, OccupiedLesson> occupied, IReadOnlyList<UnavailabilityItem> blocks,
-        Dictionary<(int WorkloadId, DateOnly Week), int> weeks, HashSet<(int WorkloadId, DateOnly Date)> assignedDays, HashSet<(int GroupId, DateOnly Date)> occupiedGroupDays, GroupGapContext gapContext, bool spreadAcrossDays, bool spreadGroupDays, bool minimizeGroupGaps, CancellationToken ct, Action<CalculationProgress>? progress = null)
+        Dictionary<(int WorkloadId, DateOnly Week), int> weeks, HashSet<(int WorkloadId, DateOnly Date)> assignedDays, HashSet<(int GroupId, DateOnly Date)> occupiedGroupDays, GroupGapContext gapContext, bool spreadAcrossDays, bool spreadGroupDays, bool minimizeGroupGaps, CancellationToken ct, Action<CalculationProgress>? progress = null, bool preferEarlier = false)
     {
         var options = new List<Options>();
         long candidatesChecked = 0, candidatesAccepted = 0, earlyChecks = 0, externalComparisons = 0;
@@ -199,10 +199,14 @@ static class BoundedScheduleSearch
             }
         }
         var placed = LinearExpr.Sum(variables.SelectMany(x => x));
-        // До 20 200 показателей дней и gapTerms.Count окон: одна пара важнее пожеланий.
-        var weight = 20201L + gapTerms.Count;
-        model.Maximize(spreadAcrossDays || spreadGroupDays || minimizeGroupGaps
-            ? placed * weight + LinearExpr.Sum(occupiedDays) - LinearExpr.Sum(gapTerms) : placed);
+        // Пары важнее прежних пожеланий; раннее начало служит только разрешением равенства.
+        var timeBound = workloads.Sum(w => (long)Math.Max(0, w.Input.LessonCount - assigned.GetValueOrDefault(w.Id))) * 1439L;
+        var preferenceWeight = preferEarlier ? timeBound + 1 : 1;
+        var weight = (20201L + gapTerms.Count) * preferenceWeight + (preferEarlier ? timeBound : 0);
+        var startCost = preferEarlier ? LinearExpr.Sum(options.SelectMany((option, i) => option.Candidates.Select((candidate, j) =>
+            LinearExpr.Term(variables[i][j], candidate.Lesson.StartsAt.Hour * 60 + candidate.Lesson.StartsAt.Minute)))) : LinearExpr.Constant(0);
+        model.Maximize(placed * weight + (LinearExpr.Sum(occupiedDays) - LinearExpr.Sum(gapTerms)) * preferenceWeight -
+            startCost);
         var solver = new CpSolver { StringParameters = "max_time_in_seconds:5 num_search_workers:1" };
         using var cancellation = ct.Register(solver.StopSearch);
         progress?.Invoke(new("solver_solve"));

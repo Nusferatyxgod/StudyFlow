@@ -161,6 +161,7 @@ test('Ручное занятие, конфликт, публикация и п�
   await expect(page.getByText(/Выбрано записей: 1;/)).toBeVisible()
   await page.getByLabel('Поиск нагрузки для расчёта').clear()
   await expect(page.getByRole('group', { name: 'Нагрузка для расчёта' }).getByRole('checkbox')).toBeChecked()
+  await page.getByLabel('При прочих равных предпочитать более раннее начало занятий').check()
   await page.getByRole('button', { name: 'Рассчитать предварительно' }).click()
   await expect(page.getByRole('heading', { name: 'Предварительный результат' })).toBeVisible()
   await expect(page.getByText('Предварительный расчёт завершён', { exact: true })).toBeVisible()
@@ -171,6 +172,7 @@ test('Ручное занятие, конфликт, публикация и п�
   await page.locator('.calculation-trace').screenshot({ path: '../output/playwright/calculation-trace.png' })
   await page.locator('.calculation-progress').screenshot({ path: '../output/playwright/calculation-progress.png' })
   await expect(page.getByText(/Размещено: 12; не размещено: 0/)).toBeVisible()
+  await expect(page.getByText(/Среднее время начала предложенных занятий:/)).toBeVisible()
   await expect(page.getByText('Расписание не опубликовано', { exact: true })).toBeVisible()
   await expect(page.getByText(/тип недели: Верхняя/).first()).toBeVisible()
   await expect(page.getByText('Занятия сгруппированы по дням', { exact: false })).toBeVisible()
@@ -183,6 +185,7 @@ test('Ручное занятие, конфликт, публикация и п�
   await page.getByRole('heading', { name: 'Предварительный результат' }).scrollIntoViewIfNeeded()
   await page.screenshot({ path: '../output/playwright/workload-calculation.png' })
   await page.locator('.result-day').first().screenshot({ path: '../output/playwright/workload-calculation-days.png' })
+  await page.getByLabel('При прочих равных предпочитать более раннее начало занятий').uncheck()
   // Проверяем отображение общей пары и фильтр на синтетическом ответе; серверный черновик не меняем.
   await page.route('**/api/planning/workload-calculation/preview-stream', async route => {
     const response = await route.fetch()

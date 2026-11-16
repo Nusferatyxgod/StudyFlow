@@ -41,17 +41,18 @@ for (var test = 0; test < 80; test++)
     var spread = test % 2 == 0;
     var groupSpread = test % 4 >= 2;
     var minimizeGaps = test % 3 == 0;
+    var preferEarlier = test % 5 < 3;
     var fixedGroupSlots = GroupGapEvaluation.Prepare(slots, external, workloads.SelectMany(w => w.Input.Participants), CancellationToken.None);
     var options = workloads.Select(w => slots.SelectMany(slot => w.Input.TeacherIds.SelectMany(teacher => new[] { 1, 2 }.Select(room => new Choice(w.Id, slot.Item1, slot.Item2, slot.Item3, teacher, room, w.Input.Participants))))
         .Where(c => !external.Any(e => ExternalConflict(c, e)) && !blocks.Any(b => Blocked(c, b.Input))).ToArray()).ToArray();
     var demands = workloads.SelectMany((w, i) => Enumerable.Repeat(options[i], w.Input.LessonCount)).ToArray();
-    var best = -1;
+    long best = long.MinValue;
     var selected = new List<Choice>();
     void Search(int index)
     {
         if (index == demands.Length)
         {
-            var score = selected.Count * 1000000 + (spread ? selected.Select(c => (c.WorkloadId, c.Date)).Distinct().Count(key => !priorDays.Contains(key)) : 0) + (groupSpread ? selected.SelectMany(c => c.Participants.Select(p => (p.GroupId, c.Date))).Distinct().Count(key => !priorGroupDays.Contains(key)) : 0) - (minimizeGaps ? CountGaps(selected, slots, external, workloads) : 0);
+            var score = (selected.Count * 1000000L + (spread ? selected.Select(c => (c.WorkloadId, c.Date)).Distinct().Count(key => !priorDays.Contains(key)) : 0) + (groupSpread ? selected.SelectMany(c => c.Participants.Select(p => (p.GroupId, c.Date))).Distinct().Count(key => !priorGroupDays.Contains(key)) : 0) - (minimizeGaps ? CountGaps(selected, slots, external, workloads) : 0)) * 10000 - (preferEarlier ? selected.Sum(c => c.Start.Hour * 60 + c.Start.Minute) : 0);
             best = Math.Max(best, score);
             return;
         }
@@ -65,12 +66,12 @@ for (var test = 0; test < 80; test++)
         }
     }
     Search(0);
-    var result = BoundedScheduleSearch.Find(workloads.ToArray(), [], slots, calendar, data, external.ToLookup(e => e.Date), blocks, [], priorDays, priorGroupDays, fixedGroupSlots, spread, groupSpread, minimizeGaps, CancellationToken.None);
+    var result = BoundedScheduleSearch.Find(workloads.ToArray(), [], slots, calendar, data, external.ToLookup(e => e.Date), blocks, [], priorDays, priorGroupDays, fixedGroupSlots, spread, groupSpread, minimizeGaps, CancellationToken.None, preferEarlier: preferEarlier);
     if (result.LimitReached) throw new Exception($"Тест {test}: решатель достиг предела на маленькой задаче.");
     if (result.Found && (result.Diagnostics.Outcome != "optimal" || result.Diagnostics.CandidatesChecked < result.Diagnostics.CandidatesAccepted || result.Diagnostics.CandidatesAccepted < result.Lessons.Length))
         throw new Exception($"Тест {test}: неверная диагностика поиска.");
     var actual = result.Lessons.Select(l => new Choice(l.WorkloadId, l.Date, l.StartsAt, l.EndsAt, l.TeacherId, l.RoomId, l.Participants)).ToArray();
-    var scoreActual = actual.Length * 1000000 + (spread ? actual.Select(c => (c.WorkloadId, c.Date)).Distinct().Count(key => !priorDays.Contains(key)) : 0) + (groupSpread ? actual.SelectMany(c => c.Participants.Select(p => (p.GroupId, c.Date))).Distinct().Count(key => !priorGroupDays.Contains(key)) : 0) - (minimizeGaps ? CountGaps(actual, slots, external, workloads) : 0);
+    var scoreActual = (actual.Length * 1000000L + (spread ? actual.Select(c => (c.WorkloadId, c.Date)).Distinct().Count(key => !priorDays.Contains(key)) : 0) + (groupSpread ? actual.SelectMany(c => c.Participants.Select(p => (p.GroupId, c.Date))).Distinct().Count(key => !priorGroupDays.Contains(key)) : 0) - (minimizeGaps ? CountGaps(actual, slots, external, workloads) : 0)) * 10000 - (preferEarlier ? actual.Sum(c => c.Start.Hour * 60 + c.Start.Minute) : 0);
     if (scoreActual != best) throw new Exception($"Тест {test}: оценка CP-SAT {scoreActual}, полный перебор {best}.");
     if (actual.GroupBy(c => c.WorkloadId).Any(g => g.Count() > workloads[g.Key - 1].Input.LessonCount || g.Count() > workloads[g.Key - 1].Input.MaxPerWeek) || actual.Any(c => !options[c.WorkloadId - 1].Contains(c)) ||
         actual.SelectMany((one, i) => actual.Skip(i + 1).Select(two => (one, two))).Any(p => Conflict(p.one, p.two)))
