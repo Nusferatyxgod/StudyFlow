@@ -58,10 +58,10 @@ test('Ручное занятие, конфликт, публикация и п�
   await page.getByText('Подготовить нагрузку из учебного плана ДГТУ').click()
   const plan = { schema: 'studyflow-dgtu-plan-observation-0.1', source: { url: 'https://edu.donstu.ru/Plans/Plan.aspx?id=1', sha256: 'a'.repeat(64) }, groups: [{ name: 'ИС-21', source_group_id: '72674', academic_year: '2026-2027' }], rows: [{ source_row_id: 'строка-1', source_values: { discipline: 'Базы данных', course: '2', semester: '3', profile: 'Тестовый профиль', practice_hours: '24', lab_hours: '15' }, source_cells: [{ text: 'Базы данных' }] }, { source_row_id: 'строка-2', source_values: { discipline: 'Другой профиль', profile: 'Другой профиль', practice_hours: '20' }, source_cells: [] }] }
   await page.getByLabel('Файл отчёта учебного плана').setInputFiles({ name: 'plan.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(plan)) })
-  await expect(page.getByLabel('Соответствующая группа в StudyFlow')).toBeDisabled()
+  await expect(page.getByLabel('Соответствующая группа в StudyFlow', { exact: true })).toBeDisabled()
   await page.getByLabel('Группа в исходном плане').selectOption({ label: 'ИС-21 · 2026-2027 · ID 72674' })
-  const groupOption = page.getByLabel('Соответствующая группа в StudyFlow').locator('option').filter({ hasText: 'ИС-21 · №' })
-  await page.getByLabel('Соответствующая группа в StudyFlow').selectOption((await groupOption.getAttribute('value'))!)
+  const groupOption = page.getByLabel('Соответствующая группа в StudyFlow', { exact: true }).locator('option').filter({ hasText: 'ИС-21 · №' })
+  await page.getByLabel('Соответствующая группа в StudyFlow', { exact: true }).selectOption((await groupOption.getAttribute('value'))!)
   await page.getByLabel('Показать профиль').selectOption({ label: 'Тестовый профиль' })
   await expect(page.getByText('Найдено строк: 1 · страница 1 из 1.')).toBeVisible()
   await expect(page.getByText('Профиль: Тестовый профиль')).toBeVisible()
