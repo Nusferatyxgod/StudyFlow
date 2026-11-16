@@ -4,7 +4,8 @@ using NpgsqlTypes;
 
 record WorkloadParticipant(int GroupId, int Subgroup);
 record WorkloadOrigin(string SourceUrl, string SourceSha256, string SourceRowId, string SourceValuesJson, string SourceCellsJson,
-    string HourField, string SourceHours, int SuggestedPairs, string? SourceGroupName = null, string? SourceGroupId = null, string? SourceAcademicYear = null);
+    string HourField, string SourceHours, int SuggestedPairs, string? SourceGroupName = null, string? SourceGroupId = null, string? SourceAcademicYear = null,
+    string? SourceKind = null);
 record WorkloadInput(string Kind, int SubjectId, WorkloadParticipant[] Participants, int[] TeacherIds,
     DateOnly From, DateOnly To, int LessonCount, int DurationMinutes, int[] EquipmentIds, int? MaxPerWeek = null, string[]? WeekLabels = null,
     WorkloadOrigin? Origin = null);
@@ -45,8 +46,9 @@ sealed class WorkloadStore(NpgsqlDataSource source, CatalogClient catalog)
                 origin.SourceSha256 is null || origin.SourceSha256.Length != 64 || origin.SourceSha256.Any(c => !Uri.IsHexDigit(c)) ||
                 string.IsNullOrWhiteSpace(origin.SourceRowId) || origin.SourceRowId.Length > 200 ||
                 string.IsNullOrWhiteSpace(origin.SourceValuesJson) || origin.SourceValuesJson.Length > 20000 ||
-                string.IsNullOrWhiteSpace(origin.SourceCellsJson) || origin.SourceCellsJson.Length > 30000 ||
-                origin.HourField is not ("lecture_hours" or "lesson_hours" or "practice_hours" or "lab_hours") ||
+                string.IsNullOrWhiteSpace(origin.SourceCellsJson) || origin.SourceCellsJson.Length > (origin.SourceKind == "observed_schedule" ? 500000 : 30000) ||
+                (origin.SourceKind is null && origin.HourField is not ("lecture_hours" or "lesson_hours" or "practice_hours" or "lab_hours")) ||
+                (origin.SourceKind is not null && (origin.SourceKind != "observed_schedule" || origin.HourField != "observed_pairs")) ||
                 string.IsNullOrWhiteSpace(origin.SourceHours) || origin.SourceHours.Length > 32 || origin.SuggestedPairs is < 1 or > 1000 ||
                 origin.SourceGroupName is { Length: > 200 } || origin.SourceGroupId is { Length: > 100 } || origin.SourceAcademicYear is { Length: > 100 }) ||
             input.Participants.GroupBy(p => p.GroupId).Any(g => g.Count() > 1 && g.Any(p => p.Subgroup == 0)))

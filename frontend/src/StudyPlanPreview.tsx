@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import type { ChangeEvent } from 'react'
 
-export type WorkloadOrigin = { sourceUrl: string; sourceSha256: string; sourceRowId: string; sourceValuesJson: string; sourceCellsJson: string; hourField: string; sourceHours: string; suggestedPairs: number; sourceGroupName?: string | null; sourceGroupId?: string | null; sourceAcademicYear?: string | null }
+export type WorkloadOrigin = { sourceUrl: string; sourceSha256: string; sourceRowId: string; sourceValuesJson: string; sourceCellsJson: string; hourField: string; sourceHours: string; suggestedPairs: number; sourceGroupName?: string | null; sourceGroupId?: string | null; sourceAcademicYear?: string | null; sourceKind?: 'observed_schedule' | null }
 type Row = { source_row_id: string; source_values: Record<string, unknown>; source_cells: unknown[] }
 type SourceGroup = { name: string; id: string; year: string }
 type Plan = { source: { url: string; sha256: string }; rows: Row[]; groups: SourceGroup[] }

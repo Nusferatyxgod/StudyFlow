@@ -70,6 +70,7 @@ jobs:
             output/playwright/calendar-form.png
             output/playwright/workload-form.png
             output/playwright/study-plan-preview.png
+            output/playwright/observed-hours-preview.png
           if-no-files-found: error
   first-run:
     # Отдельный runner и отдельный проект Compose: очистка только демоданных тестового стенда.

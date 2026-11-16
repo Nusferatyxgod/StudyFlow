@@ -62,14 +62,19 @@ request('POST','/api/planning/workload',{'version':0,'input':{**work,'lessonCoun
 request('POST','/api/planning/workload',{'version':0,'input':{**work,'subjectId':999999}},dispatcher,409)
 origin={'sourceUrl':'https://edu.donstu.ru/Plans/Plan.aspx?id=1','sourceSha256':'a'*64,'sourceRowId':'row-1',
         'sourceValuesJson':'{"discipline":"Тест"}','sourceCellsJson':'[{"text":"Тест"}]',
-        'hourField':'practice_hours','sourceHours':'24','suggestedPairs':12,'sourceGroupName':'ИС-21','sourceGroupId':'72674','sourceAcademicYear':'2026-2027'}
+        'hourField':'practice_hours','sourceHours':'24','suggestedPairs':12,'sourceGroupName':'ИС-21','sourceGroupId':'72674','sourceAcademicYear':'2026-2027','sourceKind':None}
 request('POST','/api/planning/workload',{'version':0,'input':{**work,'origin':{**origin,'sourceSha256':'wrong'}}},dispatcher,400)
 request('POST','/api/planning/workload',{'version':0,'input':{**work,'origin':{**origin,'sourceGroupName':'x'*201}}},dispatcher,400)
 origin_work=request('POST','/api/planning/workload',{'version':0,'input':{**work,'origin':origin}},dispatcher)
 assert origin_work['input']['origin']==origin
 assert next(x for x in request('GET','/api/planning/workload',token=dispatcher) if x['id']==origin_work['id'])['input']['origin']==origin
 request('DELETE',f"/api/planning/workload/{origin_work['id']}?version=1",token=dispatcher,expected=204)
-legacy_origin={key:value for key,value in origin.items() if key not in ('sourceGroupName','sourceGroupId','sourceAcademicYear')}
+estimate_origin={**origin,'sourceKind':'observed_schedule','hourField':'observed_pairs','sourceCellsJson':'[{"source_index":0,"source":{"замена":true}}]'}
+request('POST','/api/planning/workload',{'version':0,'input':{**work,'origin':{**estimate_origin,'hourField':'practice_hours'}}},dispatcher,400)
+estimate_work=request('POST','/api/planning/workload',{'version':0,'input':{**work,'origin':estimate_origin}},dispatcher)
+assert next(x for x in request('GET','/api/planning/workload',token=dispatcher) if x['id']==estimate_work['id'])['input']['origin']==estimate_origin
+request('DELETE',f"/api/planning/workload/{estimate_work['id']}?version=1",token=dispatcher,expected=204)
+legacy_origin={key:value for key,value in origin.items() if key not in ('sourceGroupName','sourceGroupId','sourceAcademicYear','sourceKind')}
 legacy_work=request('POST','/api/planning/workload',{'version':0,'input':{**work,'origin':legacy_origin}},dispatcher)
 assert legacy_work['input']['origin']['sourceGroupName'] is None
 request('DELETE',f"/api/planning/workload/{legacy_work['id']}?version=1",token=dispatcher,expected=204)
