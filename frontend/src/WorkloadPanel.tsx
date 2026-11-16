@@ -14,6 +14,7 @@ const blank = (): Input => ({ kind: '', subjectId: 0, participants: [], teacherI
 export default function WorkloadPanel({ session, data, loadingCatalog, draftRevision }: { session: Session; data: Data; loadingCatalog: boolean; draftRevision: number }) {
   const [items, setItems] = useState<Item[]>([])
   const [input, setInput] = useState<Input>(blank)
+  const [academicHours, setAcademicHours] = useState('')
   const [weekLabels, setWeekLabels] = useState('')
   const [editing, setEditing] = useState<Item | null>(null)
   const [deleting, setDeleting] = useState<Item | null>(null)
@@ -36,10 +37,23 @@ export default function WorkloadPanel({ session, data, loadingCatalog, draftRevi
       .catch(e => { if (!controller.signal.aborted) { setError(errorMessage(e)); setLoading(false) } })
     return () => controller.abort()
   }, [session.token, refresh, draftRevision])
-  function reset() { setEditing(null); setDeleting(null); setInput(blank()); setWeekLabels(''); setGroupSearch(''); setGroupPage(1); setTeacherSearch(''); setTeacherPage(1) }
+  function reset() { setEditing(null); setDeleting(null); setInput(blank()); setAcademicHours(''); setWeekLabels(''); setGroupSearch(''); setGroupPage(1); setTeacherSearch(''); setTeacherPage(1) }
   function reload() { setLoading(true); setRefresh(x => x + 1) }
+  const parsedHours = /^\d+$/.test(academicHours) ? Number(academicHours) : NaN
+  const invalidHours = academicHours !== '' && (!Number.isSafeInteger(parsedHours) || parsedHours < 2 || parsedHours > 2000 || parsedHours % 2 !== 0)
+  function changeHours(value: string) {
+    setAcademicHours(value)
+    const hours = /^\d+$/.test(value) ? Number(value) : NaN
+    setInput(current => ({ ...current, lessonCount: Number.isSafeInteger(hours) && hours >= 2 && hours <= 2000 && hours % 2 === 0 ? hours / 2 : 0 }))
+  }
+  function changeCount(value: string) {
+    const count = Number(value)
+    setInput(current => ({ ...current, lessonCount: count }))
+    setAcademicHours(Number.isSafeInteger(count) && count >= 1 && count <= 1000 ? String(count * 2) : '')
+  }
   async function save(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); setError(''); setMessage(''); setBusy(true)
+    event.preventDefault(); if (invalidHours) return
+    setError(''); setMessage(''); setBusy(true)
     try {
       await api(`/api/planning/workload${editing ? `/${editing.id}` : ''}`, { method: editing ? 'PUT' : 'POST', body: JSON.stringify({ version: editing?.version ?? 0, input: { ...input, weekLabels: weekLabels.split(',').map(x => x.trim()).filter(Boolean) } }) }, session.token)
       reset(); setMessage('Нагрузка сохранена. Занятия ещё не созданы.'); reload()
@@ -70,13 +84,13 @@ export default function WorkloadPanel({ session, data, loadingCatalog, draftRevi
   }
   return <details className="card planning-option"><summary><span className="option-icon" aria-hidden="true">01</span><span className="option-copy"><strong>Учебная нагрузка</strong><small>Укажите дисциплины, группы и количество занятий.</small></span></summary>
     <p>Здесь задаются потребности в занятиях для расчёта. Сохранение нагрузки не создаёт и не публикует расписание. Длительность указывается в астрономических минутах.</p>
-    {canEdit && <StudyPlanPreview groups={data.groups} onPrepare={(kind, origin, groupId) => { reset(); setInput({ ...blank(), kind, lessonCount: origin.suggestedPairs, participants: groupId ? [{ groupId, subgroup: 0 }] : [], origin }); setError(''); setMessage('Новая форма подготовлена. Проверьте группу, подгруппу и профиль; выберите дисциплину, период, длительность и преподавателей.') }} />}
-    {canEdit && <ObservedHoursPreview groups={data.groups} onPrepare={(origin, groupId) => { reset(); setInput({ ...blank(), lessonCount: origin.suggestedPairs, participants: groupId ? [{ groupId, subgroup: 0 }] : [], origin }); setError(''); setMessage('Подготовлена приблизительная оценка. Проверьте исходные данные, группу и подгруппу; задайте дисциплину, вид занятия, период и длительность.') }} />}
+    {canEdit && <StudyPlanPreview groups={data.groups} onPrepare={(kind, origin, groupId) => { reset(); setInput({ ...blank(), kind, lessonCount: origin.suggestedPairs, participants: groupId ? [{ groupId, subgroup: 0 }] : [], origin }); setAcademicHours(String(origin.suggestedPairs * 2)); setError(''); setMessage('Новая форма подготовлена. Проверьте группу, подгруппу и профиль; выберите дисциплину, период, длительность и преподавателей.') }} />}
+    {canEdit && <ObservedHoursPreview groups={data.groups} onPrepare={(origin, groupId) => { reset(); setInput({ ...blank(), lessonCount: origin.suggestedPairs, participants: groupId ? [{ groupId, subgroup: 0 }] : [], origin }); setAcademicHours(String(origin.suggestedPairs * 2)); setError(''); setMessage('Подготовлена приблизительная оценка. Проверьте исходные данные, группу и подгруппу; задайте дисциплину, вид занятия, период и длительность.') }} />}
     {error && <p role="alert" className="error">{error}</p>}<p role="status">{loading ? 'Загружаем нагрузку…' : message}</p>
     <button disabled={busy || loading} onClick={reload}>Обновить нагрузку</button>
     {!loading && <><p>Записей нагрузки: {items.length}</p><label htmlFor="workload-search">Поиск нагрузки</label><input id="workload-search" value={search} onChange={e => { setSearch(e.target.value); setPage(1) }} /><p>Найдено: {filtered.length}; страница {visiblePage} из {pages}.</p><ul className="catalog-list">{filtered.slice((visiblePage - 1) * 25, visiblePage * 25).map(item => <li className="card" key={item.id}>
       <h3>{name('subjects', item.input.subjectId)} · {item.input.kind}</h3>
-      <p>{item.input.from} – {item.input.to} · {item.input.lessonCount} занятий по {item.input.durationMinutes} мин.</p>
+      <p>{item.input.from} – {item.input.to} · {item.input.lessonCount} занятий по {item.input.durationMinutes} мин. · по правилу 2 ч./занятие: {item.input.lessonCount * 2} учебных ч.</p>
       <p>Сохранено в рассчитанных черновиках: {item.assignedCount} из {item.input.lessonCount}; осталось: {Math.max(0, item.input.lessonCount - item.assignedCount)}.</p>
       {item.assignedCount > item.input.lessonCount && <p role="alert">В черновиках больше занятий, чем указано в нагрузке. Исправьте нагрузку или черновики.</p>}
       <p>Максимум в неделю: {item.input.maxPerWeek ?? 'не задан'}</p>
@@ -87,7 +101,7 @@ export default function WorkloadPanel({ session, data, loadingCatalog, draftRevi
       {item.input.origin && <p>{item.input.origin.sourceKind === 'observed_schedule' ? 'Приблизительная оценка по расписанию' : 'Основание'}: {item.input.origin.sourceUrl} · строка {item.input.origin.sourceRowId} · исходно {item.input.origin.sourceHours} ч., предложено {item.input.origin.suggestedPairs} пар. Значения нагрузки могли быть изменены вручную.</p>}
       {item.input.origin?.sourceGroupName && <p>При подготовке выбрана группа источника: {item.input.origin.sourceGroupName}{item.input.origin.sourceGroupId ? ` · ID ${item.input.origin.sourceGroupId}` : ''}{item.input.origin.sourceAcademicYear ? ` · ${item.input.origin.sourceAcademicYear}` : ''}. Участники нагрузки могли измениться.</p>}
       {item.input.origin && <details><summary>Исходные поля выбранной строки</summary><p>SHA-256 источника по отчёту: {item.input.origin.sourceSha256}</p><pre className="study-plan-source">{item.input.origin.sourceValuesJson}</pre><details><summary>{item.input.origin.sourceKind === 'observed_schedule' ? 'Исходные наблюдения' : 'Исходные ячейки и ссылки'}</summary><pre className="study-plan-source">{item.input.origin.sourceCellsJson}</pre></details></details>}
-      {canEdit && <div className="actions"><button disabled={busy} onClick={() => { setEditing(item); setDeleting(null); setInput(item.input); setWeekLabels((item.input.weekLabels ?? []).join(', ')); setError(''); setMessage('') }}>Изменить нагрузку №{item.id}</button><button disabled={busy} onClick={() => setDeleting(item)}>Удалить нагрузку №{item.id}</button></div>}
+      {canEdit && <div className="actions"><button disabled={busy} onClick={() => { setEditing(item); setDeleting(null); setInput(item.input); setAcademicHours(String(item.input.lessonCount * 2)); setWeekLabels((item.input.weekLabels ?? []).join(', ')); setError(''); setMessage('') }}>Изменить нагрузку №{item.id}</button><button disabled={busy} onClick={() => setDeleting(item)}>Удалить нагрузку №{item.id}</button></div>}
     </li>)}</ul>{!items.length && <p>Записей пока нет.</p>}{!!items.length && !filtered.length && <p>По запросу нагрузка не найдена.</p>}{pages > 1 && <div className="actions"><button disabled={busy || visiblePage <= 1} onClick={() => setPage(visiblePage - 1)}>Предыдущая страница нагрузки</button><button disabled={busy || visiblePage >= pages} onClick={() => setPage(visiblePage + 1)}>Следующая страница нагрузки</button></div>}</>}
     {deleting && <div className="card"><p>Удалить нагрузку №{deleting.id}?</p><button disabled={busy} onClick={() => void remove()}>Подтвердить удаление нагрузки</button> <button disabled={busy} onClick={() => setDeleting(null)}>Отмена</button></div>}
     {canEdit && <form className="card calendar-form workload-form" onSubmit={save}><div className="calendar-form-heading"><div><p className="section-kicker">НАСТРОЙКА НАГРУЗКИ</p><h3>{editing ? `Изменение нагрузки №${editing.id}` : 'Новая нагрузка'}</h3><p>Опишите занятие, выберите участников и подходящих преподавателей.</p></div><span className="calendar-badge">Черновик формы</span></div><fieldset disabled={busy || loading || loadingCatalog}>
@@ -100,7 +114,8 @@ export default function WorkloadPanel({ session, data, loadingCatalog, draftRevi
       <div><label htmlFor="workload-kind">Вид занятия</label><input id="workload-kind" required maxLength={100} value={input.kind} onChange={e => setInput({ ...input, kind: e.target.value })} placeholder="Например, лекция" /></div>
       <div><label htmlFor="workload-from">Начало периода</label><input id="workload-from" type="date" min="2000-01-01" max="2100-12-31" required value={input.from} onChange={e => setInput({ ...input, from: e.target.value })} /></div>
       <div><label htmlFor="workload-to">Конец периода</label><input id="workload-to" type="date" min="2000-01-01" max="2100-12-31" required value={input.to} onChange={e => setInput({ ...input, to: e.target.value })} /></div>
-      <div><label htmlFor="workload-count">Количество занятий</label><input id="workload-count" type="number" min={1} max={1000} required value={input.lessonCount || ''} onChange={e => setInput({ ...input, lessonCount: Number(e.target.value) })} /></div>
+      <div><label htmlFor="workload-hours">Учебные часы этого вида занятий</label><input id="workload-hours" type="text" inputMode="numeric" value={academicHours} aria-invalid={invalidHours} aria-describedby="workload-hours-help" onChange={e => changeHours(e.target.value)} /><p id="workload-hours-help">Одна пара — два учебных часа. Указывайте часы именно лекций, практик или лабораторных, а не общие часы дисциплины. Длительность пары в минутах задаётся отдельно.</p>{invalidHours && <p role="alert">Введите чётное число учебных часов от 2 до 2000. Нечётные часы не округляются.</p>}</div>
+      <div><label htmlFor="workload-count">Количество занятий</label><input id="workload-count" type="number" min={1} max={1000} required value={input.lessonCount || ''} onChange={e => changeCount(e.target.value)} /></div>
       <div><label htmlFor="workload-duration">Длительность занятия, минут</label><input id="workload-duration" type="number" min={1} max={720} required value={input.durationMinutes || ''} onChange={e => setInput({ ...input, durationMinutes: Number(e.target.value) })} /></div></div></section>
       <fieldset className="calendar-section"><legend>Дополнительные ограничения <span className="calendar-optional">необязательно</span></legend>
       <label htmlFor="workload-weekly">Максимум занятий в неделю (пусто — без ограничения)</label><input id="workload-weekly" type="number" min={1} max={50} value={input.maxPerWeek ?? ''} onChange={e => setInput({ ...input, maxPerWeek: e.target.value === '' ? null : Number(e.target.value) })} /><p>Неделя считается с понедельника по воскресенье. Верхняя и нижняя недели не определяются автоматически.</p>
@@ -122,7 +137,7 @@ export default function WorkloadPanel({ session, data, loadingCatalog, draftRevi
       {input.participants.filter(p => !data.groups.some(g => g.id === p.groupId)).map(p => <p key={p.groupId} role="alert">Группа №{p.groupId} удалена. <button type="button" onClick={() => setInput({ ...input, participants: input.participants.filter(x => x.groupId !== p.groupId) })}>Убрать группу №{p.groupId}</button></p>)}
       {input.teacherIds.filter(id => !teachers.some(t => t.id === id)).map(id => <p key={id} role="alert">Преподаватель {name('teachers', id)} удалён или не закреплён за дисциплиной. <button type="button" onClick={() => toggle('teacherIds', id)}>Убрать преподавателя №{id}</button></p>)}
       {input.equipmentIds.filter(id => !data.equipment.some(x => x.id === id)).map(id => <p key={id} role="alert">Оборудование №{id} удалено. <button type="button" onClick={() => toggle('equipmentIds', id)}>Убрать оборудование №{id}</button></p>)}
-      <div className="calendar-save"><p>{input.participants.length ? 'Сохранение нагрузки не публикует расписание.' : 'Для сохранения выберите хотя бы одну группу.'}</p><div className="actions"><button type="submit" disabled={!input.participants.length}>Сохранить нагрузку</button>{editing && <button type="button" onClick={reset}>Отменить изменение нагрузки</button>}</div></div>
+      <div className="calendar-save"><p>{input.participants.length ? 'Сохранение нагрузки не публикует расписание.' : 'Для сохранения выберите хотя бы одну группу.'}</p><div className="actions"><button type="submit" disabled={!input.participants.length || invalidHours}>Сохранить нагрузку</button>{editing && <button type="button" onClick={reset}>Отменить изменение нагрузки</button>}</div></div>
     </fieldset></form>}
   </details>
 }
