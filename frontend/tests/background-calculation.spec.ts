@@ -46,7 +46,7 @@ test('Фоновый результат доступен после закрыт
   const row = panel.locator(`[data-job-id="${id}"]`)
   await expect(row.getByText('Завершён', { exact: true })).toBeVisible({ timeout: 15_000 })
   await row.getByRole('button', { name: 'Посмотреть сохранённый вариант' }).click()
-  await expect(panel.getByText('Сохранённый вариант · 1 занятий')).toBeVisible()
+  await expect(panel.getByText('Сохранённый вариант · занятий: 1')).toBeVisible()
   await row.getByRole('button', { name: 'Открыть итог ниже' }).click()
   await expect(page.getByRole('button', { name: 'Сохранить результат в черновик' })).toBeVisible()
   await panel.scrollIntoViewIfNeeded()

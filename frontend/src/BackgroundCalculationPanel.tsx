@@ -63,7 +63,7 @@ export default function BackgroundCalculationPanel({ token, canEdit, disabled, r
         onResult(result)
       })}>Открыть итог ниже</button>}
     </li>)}</ul>
-    {checkpoint && <details open><summary>Сохранённый вариант · {checkpoint.lessons.length} занятий</summary>
+    {checkpoint && <details open><summary>Сохранённый вариант · занятий: {checkpoint.lessons.length}</summary>
       <p>Это контрольная точка. Для сохранения в черновик откройте итог завершённой задачи.</p>
       {checkpoint.warnings.map((warning, i) => <p key={i}>{warning}</p>)}
       <ul>{checkpoint.lessons.map(lesson => <li key={`${lesson.workloadId}-${lesson.number}`}>Нагрузка №{lesson.workloadId} · {lesson.date} · {lesson.startsAt.slice(0, 5)}–{lesson.endsAt.slice(0, 5)} · {name('subjects', lesson.subjectId)} · {name('teachers', lesson.teacherId)} · {name('rooms', lesson.roomId)}{lesson.capacityUnchecked ? ' · вместимость не проверена' : ''}</li>)}</ul>

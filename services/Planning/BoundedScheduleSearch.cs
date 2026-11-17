@@ -278,8 +278,14 @@ static class BoundedScheduleSearch
             }
             return new(chosenLessons.ToArray(), chosenWarnings.ToArray());
         }
-        var solver = new CpSolver { StringParameters = $"max_time_in_seconds:{Math.Clamp(solverSeconds, 1, 1800)} num_search_workers:1" };
+        using var solver = new CpSolver { StringParameters = $"max_time_in_seconds:{Math.Clamp(solverSeconds, 1, 1800)} num_search_workers:1" };
         using var cancellation = ct.Register(solver.StopSearch);
+        // OR-Tools создаёт native wrapper внутри Solve: единичный StopSearch до
+        // его создания ничего не делает. Повторяем отмену, закрывая гонку старта.
+        using var stopTimer = ct.CanBeCanceled ? new Timer(_ =>
+        {
+            if (ct.IsCancellationRequested) solver.StopSearch();
+        }, null, TimeSpan.FromMilliseconds(100), TimeSpan.FromMilliseconds(100)) : null;
         progress?.Invoke(new("solver_solve"));
         ct.ThrowIfCancellationRequested();
         using var callback = new IncumbentCallback(solution =>
