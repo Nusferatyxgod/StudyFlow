@@ -5,13 +5,18 @@ record SearchDiagnostics(long EarlyChecks, long CandidatesChecked, long Candidat
 record BoundedSearchResult(bool Found, bool LimitReached, CalculatedLesson[] Lessons, string[] Warnings, SearchDiagnostics Diagnostics);
 static class BoundedScheduleSearch
 {
-    private record Candidate(CalculatedLesson Lesson, string[] Warnings);
+    private record TeacherChoice(int Id, string[] Warnings);
+    private record RoomChoice(int Id, bool CapacityUnchecked, string[] Warnings);
+    // Для заданных нагрузки и времени допустимость преподавателя и аудитории независима.
+    // Храним T + R альтернатив вместо T * R сочетаний, не отбрасывая ни одного.
+    private record Candidate(CalculatedLesson Lesson, TeacherChoice[] Teachers, RoomChoice[] Rooms);
+    private record ResourceVariables(BoolVar[] Teachers, BoolVar[] Rooms);
     private record Options(WorkloadItem Workload, Candidate[] Candidates);
 
     public static BoundedSearchResult Find(WorkloadItem[] workloads, Dictionary<int, int> assigned,
         (DateOnly Date, TimeOnly Start, TimeOnly End)[] slots, CalendarInput calendar, Dictionary<string, CatalogItem[]> data,
         ILookup<string, OccupiedLesson> occupied, IReadOnlyList<UnavailabilityItem> blocks,
-        Dictionary<(int WorkloadId, DateOnly Week), int> weeks, HashSet<(int WorkloadId, DateOnly Date)> assignedDays, HashSet<(int GroupId, DateOnly Date)> occupiedGroupDays, GroupGapContext gapContext, bool spreadAcrossDays, bool spreadGroupDays, bool minimizeGroupGaps, CancellationToken ct, Action<CalculationProgress>? progress = null, bool preferEarlier = false, bool allowUnverifiedCapacity = false)
+        Dictionary<(int WorkloadId, DateOnly Week), int> weeks, HashSet<(int WorkloadId, DateOnly Date)> assignedDays, HashSet<(int GroupId, DateOnly Date)> occupiedGroupDays, GroupGapContext gapContext, bool spreadAcrossDays, bool spreadGroupDays, bool minimizeGroupGaps, CancellationToken ct, Action<CalculationProgress>? progress = null, bool preferEarlier = false, bool allowUnverifiedCapacity = false, IReadOnlyList<CalculatedLesson>? seed = null)
     {
         var options = new List<Options>();
         long candidatesChecked = 0, candidatesAccepted = 0, earlyChecks = 0, externalComparisons = 0;
@@ -36,47 +41,60 @@ static class BoundedScheduleSearch
                 b.Input.Kind == "teachers" && input.TeacherIds.Contains(b.Input.ResourceId)).ToArray();
             var roomBlocks = blocks.Where(b => b.Input.Kind == "rooms" && rooms.Any(r => r.Id == b.Input.ResourceId)).ToArray();
             foreach (var slot in slots.Where(s => s.Date >= input.From && s.Date <= input.To && CalendarStore.AllowsWeek(calendar, input, s.Date) && (s.End - s.Start).TotalMinutes >= input.DurationMinutes))
-            foreach (var teacher in teachers)
             {
                 ct.ThrowIfCancellationRequested();
+                if (input.MaxPerWeek is {} maximum && weeks.GetValueOrDefault((workload.Id, WorkloadCalculation.WeekStart(slot.Date))) >= maximum) continue;
                 var end = slot.Start.AddMinutes(input.DurationMinutes);
-                var precheck = new LessonInput(input.Participants[0].GroupId, teacher.Id, input.SubjectId, 0, slot.Date, slot.Start, end, input.EquipmentIds);
-                externalComparisons += earlyBlocks.Length;
-                if (earlyChecks >= 30000) return Empty("early_limit", true);
-                earlyChecks++;
-                if (externalComparisons > 5000000) return Empty("comparison_limit", true);
-                if (UnavailabilityStore.Conflict(precheck, earlyBlocks, input.Participants) is not null) continue;
                 var dateKey = slot.Date.ToString("yyyy-MM-dd");
-                var earlyCandidate = new OccupiedLesson("предварительный расчёт", 0, dateKey, slot.Start.ToString("HH:mm"), end.ToString("HH:mm"),
-                    input.Participants.Select(p => new OccupiedGroup([$"groups:id:{p.GroupId}"], p.Subgroup)).ToArray(), [$"teachers:id:{teacher.Id}"], []);
-                var earlyNeighbours = occupied[dateKey].ToArray();
-                externalComparisons += earlyNeighbours.Length;
-                if (externalComparisons > 5000000) return Empty("comparison_limit", true);
-                if (ScheduleOccupancy.Validate(earlyCandidate, null, earlyNeighbours).Error is not null) continue;
+                var neighbours = occupied[dateKey].ToArray();
+                var availableTeachers = new List<TeacherChoice>();
+                foreach (var teacher in teachers)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (earlyChecks >= 30000) return Empty("early_limit", true);
+                    earlyChecks++;
+                    externalComparisons += earlyBlocks.Length;
+                    if (externalComparisons > 5000000) return Empty("comparison_limit", true);
+                    var precheck = new LessonInput(input.Participants[0].GroupId, teacher.Id, input.SubjectId, 0, slot.Date, slot.Start, end, input.EquipmentIds);
+                    if (UnavailabilityStore.Conflict(precheck, earlyBlocks, input.Participants) is not null) continue;
+                    var earlyCandidate = new OccupiedLesson("предварительный расчёт", 0, dateKey, slot.Start.ToString("HH:mm"), end.ToString("HH:mm"),
+                        input.Participants.Select(p => new OccupiedGroup([$"groups:id:{p.GroupId}"], p.Subgroup)).ToArray(), [$"teachers:id:{teacher.Id}"], []);
+                    externalComparisons += neighbours.Length;
+                    if (externalComparisons > 5000000) return Empty("comparison_limit", true);
+                    var checkedTeacher = ScheduleOccupancy.Validate(earlyCandidate, null, neighbours);
+                    if (checkedTeacher.Error is null) availableTeachers.Add(new(teacher.Id, checkedTeacher.Warnings));
+                }
+                if (availableTeachers.Count == 0) continue;
+                var availableRooms = new List<RoomChoice>();
                 foreach (var room in rooms)
                 {
-                ct.ThrowIfCancellationRequested();
-                if (candidatesChecked >= 30000) return Empty("candidate_limit", true);
-                candidatesChecked++;
-                externalComparisons += roomBlocks.Length;
-                if (externalComparisons > 5000000) return Empty("comparison_limit", true);
-                var manual = precheck with { RoomId = room.Id };
-                if (UnavailabilityStore.Conflict(manual, roomBlocks, input.Participants) is not null) continue;
-                CapacityPolicy.Allows(groups, room, allowUnverifiedCapacity, out var uncheckedCapacity);
-                var lesson = new CalculatedLesson(workload.Id, 0, input.SubjectId, input.Kind, input.Participants, teacher.Id, room.Id, slot.Date, slot.Start, end, input.EquipmentIds, CalendarStore.WeekLabel(calendar, slot.Date), uncheckedCapacity);
-                var candidate = WorkloadCalculation.ToOccupancy("предварительный расчёт", 0, lesson);
-                var neighbours = occupied[candidate.Date].ToArray();
-                externalComparisons += neighbours.Length;
-                if (externalComparisons > 5000000) return Empty("comparison_limit", true);
-                var checkedCandidate = ScheduleOccupancy.Validate(candidate, null, neighbours);
-                if (checkedCandidate.Error is null) { candidates.Add(new(lesson, uncheckedCapacity ? checkedCandidate.Warnings.Append("Некоторые пары имеют непроверенную вместимость: уточните численность групп и вместимость аудиторий и повторите расчёт. Сохранение недоступно.").ToArray() : checkedCandidate.Warnings)); candidatesAccepted++; }
+                    ct.ThrowIfCancellationRequested();
+                    if (candidatesChecked >= 30000) return Empty("candidate_limit", true);
+                    candidatesChecked++;
+                    externalComparisons += roomBlocks.Length;
+                    if (externalComparisons > 5000000) return Empty("comparison_limit", true);
+                    var manual = new LessonInput(input.Participants[0].GroupId, 0, input.SubjectId, room.Id, slot.Date, slot.Start, end, input.EquipmentIds);
+                    if (UnavailabilityStore.Conflict(manual, roomBlocks, input.Participants) is not null) continue;
+                    var roomCandidate = new OccupiedLesson("предварительный расчёт", 0, dateKey, slot.Start.ToString("HH:mm"), end.ToString("HH:mm"),
+                        [], [], [$"rooms:id:{room.Id}"]);
+                    externalComparisons += neighbours.Length;
+                    if (externalComparisons > 5000000) return Empty("comparison_limit", true);
+                    var checkedRoom = ScheduleOccupancy.Validate(roomCandidate, null, neighbours);
+                    if (checkedRoom.Error is not null) continue;
+                    CapacityPolicy.Allows(groups, room, allowUnverifiedCapacity, out var uncheckedCapacity);
+                    availableRooms.Add(new(room.Id, uncheckedCapacity, checkedRoom.Warnings));
+                    candidatesAccepted++;
                 }
+                if (availableRooms.Count == 0) continue;
+                var lesson = new CalculatedLesson(workload.Id, 0, input.SubjectId, input.Kind, input.Participants, 0, 0, slot.Date, slot.Start, end, input.EquipmentIds, CalendarStore.WeekLabel(calendar, slot.Date));
+                candidates.Add(new(lesson, availableTeachers.ToArray(), availableRooms.ToArray()));
             }
             if (candidates.Count > 0) options.Add(new(workload, candidates.ToArray()));
         }
         if (options.Count == 0) return Empty("no_candidates");
         var model = new CpModel();
         var variables = options.Select((o, i) => o.Candidates.Select((_, j) => model.NewBoolVar($"w{i}_c{j}")).ToArray()).ToArray();
+        var resources = options.Select(o => new ResourceVariables[o.Candidates.Length]).ToArray();
         var teachersById = new Dictionary<int, List<IntervalVar>>();
         var roomsById = new Dictionary<int, List<IntervalVar>>();
         var groupsById = new Dictionary<int, Dictionary<int, List<IntervalVar>>>();
@@ -96,12 +114,38 @@ static class BoundedScheduleSearch
             for (var j = 0; j < option.Candidates.Length; j++)
             {
                 ct.ThrowIfCancellationRequested();
-                var lesson = option.Candidates[j].Lesson;
-                if (lesson.CapacityUnchecked) uncheckedChoices.Add(variables[i][j]);
+                var candidate = option.Candidates[j];
+                var lesson = candidate.Lesson;
+                var chosen = variables[i][j];
+                var teacherChoices = candidate.Teachers.Select((_, k) => model.NewBoolVar($"t{i}_{j}_{k}")).ToArray();
+                var roomChoices = candidate.Rooms.Select((_, k) => model.NewBoolVar($"r{i}_{j}_{k}")).ToArray();
+                resources[i][j] = new(teacherChoices, roomChoices);
+                // Выбранный интервал получает ровно одного преподавателя и одну аудиторию.
+                // У невыбранного интервала обе суммы равны нулю.
+                model.Add(LinearExpr.Sum(teacherChoices) == chosen);
+                model.Add(LinearExpr.Sum(roomChoices) == chosen);
                 long start = (long)lesson.Date.DayNumber * 1440 + lesson.StartsAt.Hour * 60 + lesson.StartsAt.Minute;
-                var interval = model.NewOptionalFixedSizeIntervalVar(start, option.Workload.Input.DurationMinutes, variables[i][j], $"i{i}_{j}");
-                Append(teachersById, lesson.TeacherId, interval);
-                Append(roomsById, lesson.RoomId, interval);
+                var duration = option.Workload.Input.DurationMinutes;
+                var interval = model.NewOptionalFixedSizeIntervalVar(start, duration, chosen, $"i{i}_{j}");
+                for (var k = 0; k < teacherChoices.Length; k++)
+                    Append(teachersById, candidate.Teachers[k].Id,
+                        model.NewOptionalFixedSizeIntervalVar(start, duration, teacherChoices[k], $"ti{i}_{j}_{k}"));
+                for (var k = 0; k < roomChoices.Length; k++)
+                {
+                    Append(roomsById, candidate.Rooms[k].Id,
+                        model.NewOptionalFixedSizeIntervalVar(start, duration, roomChoices[k], $"ri{i}_{j}_{k}"));
+                    if (candidate.Rooms[k].CapacityUnchecked) uncheckedChoices.Add(roomChoices[k]);
+                }
+                if (seed is not null)
+                {
+                    var previous = seed.FirstOrDefault(l => l.WorkloadId == lesson.WorkloadId && l.Date == lesson.Date &&
+                        l.StartsAt == lesson.StartsAt && l.EndsAt == lesson.EndsAt &&
+                        candidate.Teachers.Any(t => t.Id == l.TeacherId) && candidate.Rooms.Any(r => r.Id == l.RoomId));
+                    // Это подсказка, а не фиксация: решатель может переставить любую новую пару.
+                    model.AddHint(chosen, previous is not null);
+                    for (var k = 0; k < teacherChoices.Length; k++) model.AddHint(teacherChoices[k], previous?.TeacherId == candidate.Teachers[k].Id);
+                    for (var k = 0; k < roomChoices.Length; k++) model.AddHint(roomChoices[k], previous?.RoomId == candidate.Rooms[k].Id);
+                }
                 if (spreadGroupDays)
                     foreach (var group in lesson.Participants.Select(p => p.GroupId).Distinct().Where(group => !occupiedGroupDays.Contains((group, lesson.Date))))
                     {
@@ -224,14 +268,24 @@ static class BoundedScheduleSearch
                 CpSolverStatus.ModelInvalid => Empty("model_invalid"),
                 _ => Empty("no_solution")
             };
-        var chosen = new List<Candidate>();
+        var chosenLessons = new List<CalculatedLesson>();
+        var chosenWarnings = new HashSet<string>();
         for (var i = 0; i < options.Count; i++)
         {
             var number = 0;
             for (var j = 0; j < variables[i].Length; j++)
                 if (solver.BooleanValue(variables[i][j]))
-                    chosen.Add(options[i].Candidates[j] with { Lesson = options[i].Candidates[j].Lesson with { Number = ++number } });
+                {
+                    var candidate = options[i].Candidates[j];
+                    var selected = resources[i][j];
+                    var teacher = candidate.Teachers[Array.FindIndex(selected.Teachers, v => solver.BooleanValue(v))];
+                    var room = candidate.Rooms[Array.FindIndex(selected.Rooms, v => solver.BooleanValue(v))];
+                    chosenLessons.Add(candidate.Lesson with { Number = ++number, TeacherId = teacher.Id, RoomId = room.Id, CapacityUnchecked = room.CapacityUnchecked });
+                    chosenWarnings.UnionWith(teacher.Warnings);
+                    chosenWarnings.UnionWith(room.Warnings);
+                    if (room.CapacityUnchecked) chosenWarnings.Add("Некоторые пары имеют непроверенную вместимость: уточните численность групп и вместимость аудиторий и повторите расчёт. Сохранение недоступно.");
+                }
         }
-        return new(true, status == CpSolverStatus.Feasible, chosen.Select(c => c.Lesson).ToArray(), chosen.SelectMany(c => c.Warnings).Distinct().ToArray(), Report(status == CpSolverStatus.Optimal ? "optimal" : "feasible"));
+        return new(true, status == CpSolverStatus.Feasible, chosenLessons.ToArray(), chosenWarnings.ToArray(), Report(status == CpSolverStatus.Optimal ? "optimal" : "feasible"));
     }
 }
