@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 
 test('Фоновый результат доступен после закрытия страницы и повторного входа', async ({ page, request }) => {
+  test.skip(process.env.RUN_BACKGROUND_JOB_TEST !== '1', 'Отдельный стенд фоновых задач')
   test.setTimeout(60_000)
   const login = await request.post('/api/auth/login', { data: { login: 'dispatcher', password: process.env.DISPATCHER_PASSWORD } })
   expect(login.ok()).toBeTruthy()
