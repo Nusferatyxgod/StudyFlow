@@ -170,7 +170,7 @@ test('Ручное занятие, конфликт, публикация и п�
   await expect(page.locator('.calculation-trace li')).toHaveCount(4)
   await expect(page.locator('.calculation-trace').getByText('ИС-21, подгруппа 1').first()).toBeVisible()
   await page.locator('.calculation-trace').screenshot({ path: '../output/playwright/calculation-trace.png' })
-  await page.locator('.calculation-progress').screenshot({ path: '../output/playwright/calculation-progress.png' })
+  await page.getByRole('region', { name: 'Ход расчёта', exact: true }).screenshot({ path: '../output/playwright/calculation-progress.png' })
   await expect(page.getByText(/Размещено: 12; не размещено: 0/)).toBeVisible()
   await expect(page.getByText(/Среднее время начала предложенных занятий:/)).toBeVisible()
   await expect(page.getByText('Расписание не опубликовано', { exact: true })).toBeVisible()
