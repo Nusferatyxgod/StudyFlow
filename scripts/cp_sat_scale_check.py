@@ -178,8 +178,9 @@ assert set(counts) == set(semester_ids) and all(count == 16 for count in counts.
 assert len(weekly) == 128 and all(count == 1 for count in weekly.values()), weekly
 semester_draft = call('POST', f"/api/planning/workload-calculation/{semester['calculationId']}/apply", token=token)
 assert semester_draft['lessons'] == 128, semester_draft
-again = call('POST', f"/api/planning/workload-calculation/{semester['calculationId']}/apply", token=token)
-assert again['id'] == semester_draft['id'], again
+call('POST', f"/api/planning/workload-calculation/{semester['calculationId']}/apply", token=token, expected=409)
+saved_drafts = call('GET', '/api/planning/generated-drafts', token=token)
+assert sum(draft['id'] == semester_draft['id'] for draft in saved_drafts) == 1, saved_drafts
 remainder = call('POST', '/api/planning/workload-calculation/preview',
                  {'calendarId': semester_calendar['id'], 'workloadIds': semester_ids}, token)
 assert not remainder['placed'] and not remainder['unplaced'], remainder
