@@ -1,3 +1,9 @@
+if (args.Contains("--job-store"))
+{
+    await CalculationJobChecks.Store(Environment.GetEnvironmentVariable("JOB_TEST_DATABASE") ?? throw new Exception("JOB_TEST_DATABASE is required"));
+    return;
+}
+CalculationJobChecks.Pure();
 // Независимый полный перебор маленьких синтетических задач для проверки CP-SAT.
 var random = new Random(17041);
 var monday = new DateOnly(2028, 3, 6);

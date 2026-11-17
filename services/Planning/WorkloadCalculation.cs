@@ -62,8 +62,22 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
     }
     public async Task<IResult> Preview(WorkloadCalculationInput request, HttpContext http, CancellationToken ct, Action<CalculationProgress>? progress = null)
     {
+        var (input, error) = await Capture(request, http, ct, progress);
+        if (error is not null) return error;
+        var id = Guid.NewGuid();
+        var computed = Calculate(input!, id, ct, progress);
+        await using var connection = await source.OpenConnectionAsync(ct);
+        await using var cmd = new NpgsqlCommand("INSERT INTO workload_calculations(id,payload) VALUES ($1,$2)", connection);
+        cmd.Parameters.AddWithValue(id);
+        cmd.Parameters.AddWithValue(NpgsqlDbType.Jsonb, JsonSerializer.Serialize(computed.Snapshot, Json));
+        await cmd.ExecuteNonQueryAsync(ct);
+        return Results.Ok(computed.Response);
+    }
+
+    public async Task<(PreparedCalculation? Input, IResult? Error)> Capture(WorkloadCalculationInput request, HttpContext http, CancellationToken ct, Action<CalculationProgress>? progress = null)
+    {
         if (request.CalendarId <= 0 || request.WorkloadIds is null || request.WorkloadIds.Length is < 1 or > 50 || request.WorkloadIds.Any(x => x <= 0) || request.WorkloadIds.Distinct().Count() != request.WorkloadIds.Length)
-            return Results.BadRequest(new { message = "Выберите календарь и от 1 до 50 разных записей нагрузки." });
+            return (null, Results.BadRequest(new { message = "Выберите календарь и от 1 до 50 разных записей нагрузки." }));
         progress?.Invoke(new("catalog"));
         var data = await catalog.ReadAsync(http, ct);
         progress?.Invoke(new("waiting"));
@@ -75,7 +89,7 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
         {
             cmd.Parameters.AddWithValue(request.CalendarId);
             await using var reader = await cmd.ExecuteReaderAsync(ct);
-            if (!await reader.ReadAsync(ct)) return Results.BadRequest(new { message = "Календарь не найден. Обновите список." });
+            if (!await reader.ReadAsync(ct)) return (null, Results.BadRequest(new { message = "Календарь не найден. Обновите список." }));
             calendar = new(request.CalendarId, reader.GetInt32(0), JsonSerializer.Deserialize<CalendarInput>(reader.GetString(1), Json)!);
         }
         var workloads = new List<WorkloadItem>();
@@ -85,13 +99,13 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
             await using var reader = await cmd.ExecuteReaderAsync(ct);
             while (await reader.ReadAsync(ct)) workloads.Add(new(reader.GetInt32(0), reader.GetInt32(1), JsonSerializer.Deserialize<WorkloadInput>(reader.GetString(2), Json)!));
         }
-        if (workloads.Count != request.WorkloadIds.Length) return Results.BadRequest(new { message = "Одна из записей нагрузки удалена. Обновите список." });
+        if (workloads.Count != request.WorkloadIds.Length) return (null, Results.BadRequest(new { message = "Одна из записей нагрузки удалена. Обновите список." }));
         var assigned = await AssignedCounts(connection, tx, request.WorkloadIds, ct);
         var assignedDays = request.SpreadAcrossDays ? await AssignedDays(connection, tx, request.WorkloadIds, ct) : [];
         var weeks = await AssignedWeeks(connection, tx, workloads.Where(w => w.Input.MaxPerWeek is not null).Select(w => w.Id).ToArray(), ct);
         if (workloads.Any(w => assigned.GetValueOrDefault(w.Id) > w.Input.LessonCount))
-            return Results.Conflict(new { message = "В черновиках уже больше занятий, чем указано в изменённой нагрузке. Сначала исправьте нагрузку или черновики." });
-        if (workloads.Sum(w => w.Input.LessonCount - assigned.GetValueOrDefault(w.Id)) > 200) return Results.BadRequest(new { message = "В одном расчёте допустимо не более 200 ещё не размещённых занятий." });
+            return (null, Results.Conflict(new { message = "В черновиках уже больше занятий, чем указано в изменённой нагрузке. Сначала исправьте нагрузку или черновики." }));
+        if (workloads.Sum(w => w.Input.LessonCount - assigned.GetValueOrDefault(w.Id)) > 200) return (null, Results.BadRequest(new { message = "В одном расчёте допустимо не более 200 ещё не размещённых занятий." }));
         var slots = new List<(DateOnly Date, TimeOnly Start, TimeOnly End)>();
         for (var day = calendar.Input.From; day <= calendar.Input.To; day = day.AddDays(1))
         {
@@ -99,10 +113,32 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
             var weekday = day.DayOfWeek == DayOfWeek.Sunday ? 7 : (int)day.DayOfWeek;
             slots.AddRange(calendar.Input.Slots.Where(s => s.Weekday == weekday).Select(s => (day, s.StartsAt, s.EndsAt)));
         }
-        if (slots.Count > 5000) return Results.BadRequest(new { message = "В календаре более 5000 интервалов. Сократите период или число интервалов." });
+        if (slots.Count > 5000) return (null, Results.BadRequest(new { message = "В календаре более 5000 интервалов. Сократите период или число интервалов." }));
         var dates = slots.Select(s => s.Date.ToString("yyyy-MM-dd")).Distinct().ToArray();
         progress?.Invoke(new("occupancy"));
         var occupied = dates.Length == 0 ? [] : await occupancy.Read(connection, tx, data, dates, null, null, ct);
+        var blocks = await UnavailabilityStore.Read(connection, tx, ct);
+        await tx.CommitAsync(ct);
+        return (new(request, calendar, workloads.ToArray(), data, assigned,
+            assignedDays.Select(x => new AssignedDay(x.WorkloadId, x.Date)).ToArray(),
+            weeks.Select(x => new AssignedWeek(x.Key.WorkloadId, x.Key.Week, x.Value)).ToArray(),
+            slots.Select(x => new CalculationSlot(x.Date, x.Start, x.End)).ToArray(), occupied.ToArray(), blocks.ToArray()), null);
+    }
+
+    internal static ComputedCalculation Calculate(PreparedCalculation prepared, Guid calculationId, CancellationToken ct,
+        Action<CalculationProgress>? progress = null, int solverSeconds = 5,
+        CalculationCheckpoint? resume = null, Action<CalculationCheckpoint>? checkpoint = null)
+    {
+        var request = prepared.Request;
+        var calendar = prepared.Calendar;
+        var workloads = prepared.Workloads.ToList();
+        var data = prepared.Data;
+        var assigned = prepared.Assigned;
+        var assignedDays = prepared.AssignedDays.Select(x => (x.WorkloadId, x.Date)).ToHashSet();
+        var weeks = prepared.Weeks.ToDictionary(x => (x.WorkloadId, x.Week), x => x.Count);
+        var slots = prepared.Slots.Select(x => (x.Date, x.Start, x.End)).ToList();
+        var occupied = prepared.Occupied;
+        var blocks = prepared.Blocks;
         var byDate = occupied.ToLookup(x => x.Date);
         var occupiedGroupDays = new HashSet<(int GroupId, DateOnly Date)>();
         if (request.SpreadGroupDays)
@@ -113,7 +149,6 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
                             occupiedGroupDays.Add((groupId, date));
         var initialLimitReached = false;
         var gapContext = request.MinimizeGroupGaps ? GroupGapEvaluation.Prepare(slots.ToArray(), occupied, workloads.SelectMany(w => w.Input.Participants), ct) : new GroupGapContext([], []);
-        var blocks = await UnavailabilityStore.Read(connection, tx, ct);
         List<CalculatedLesson>? bestPlaced = null;
         List<UnplacedWorkload>? bestUnplaced = null;
         HashSet<string>? bestWarnings = null;
@@ -250,20 +285,38 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
         int PreferenceScore(IEnumerable<CalculatedLesson> lessons) => (request.SpreadAcrossDays ? SpreadScore(lessons) : 0) + (request.SpreadGroupDays ? GroupDays(lessons) : 0) - (request.MinimizeGroupGaps ? GapScore(lessons) : 0);
         int StartMinutes(IEnumerable<CalculatedLesson> lessons) => lessons.Sum(x => x.StartsAt.Hour * 60 + x.StartsAt.Minute);
         int UncheckedCount(IEnumerable<CalculatedLesson> lessons) => lessons.Count(x => x.CapacityUnchecked);
+        bool Better(IReadOnlyCollection<CalculatedLesson> candidate, IReadOnlyCollection<CalculatedLesson> current) =>
+            candidate.Count > current.Count || candidate.Count == current.Count &&
+            (UncheckedCount(candidate) < UncheckedCount(current) || UncheckedCount(candidate) == UncheckedCount(current) &&
+            (PreferenceScore(candidate) > PreferenceScore(current) || request.PreferEarlier && PreferenceScore(candidate) == PreferenceScore(current) && StartMinutes(candidate) < StartMinutes(current)));
         var initialNewDays = request.SpreadAcrossDays ? SpreadScore(finalPlaced) : (int?)null;
         var initialGroupDays = request.SpreadGroupDays ? GroupDays(finalPlaced) : (int?)null;
         var initialGaps = request.MinimizeGroupGaps ? GapScore(finalPlaced) : (int?)null;
         var initialStartMinutes = request.PreferEarlier ? StartMinutes(finalPlaced) : (int?)null;
+        var incumbent = new CalculationCheckpoint(finalPlaced.ToArray(), finalWarnings.ToArray());
+        if (resume is not null && Better(resume.Lessons, incumbent.Lessons)) incumbent = resume;
+        void SaveCheckpoint(CalculationCheckpoint next)
+        {
+            if (!Better(next.Lessons, incumbent.Lessons)) return;
+            incumbent = next;
+            checkpoint?.Invoke(next);
+        }
+        checkpoint?.Invoke(incumbent);
+        if (resume is not null && Better(resume.Lessons, finalPlaced))
+        {
+            finalPlaced = resume.Lessons.ToList();
+            finalWarnings = resume.Warnings.ToHashSet();
+            finalUnplaced = UnplacedAfterLimit(workloads, assigned, finalPlaced, []);
+            searchMethod = "checkpoint";
+        }
         if (finalUnplaced.Count > 0 || (request.SpreadAcrossDays || request.SpreadGroupDays || request.MinimizeGroupGaps || request.PreferEarlier || request.AllowUnverifiedCapacity && UncheckedCount(finalPlaced) > 0) && finalPlaced.Count > 0)
         {
             searchAttempted = true;
-            var search = BoundedScheduleSearch.Find(workloads.ToArray(), assigned, slots.ToArray(), calendar.Input, data, byDate, blocks, weeks, assignedDays, occupiedGroupDays, gapContext, request.SpreadAcrossDays, request.SpreadGroupDays, request.MinimizeGroupGaps, ct, progress, request.PreferEarlier, request.AllowUnverifiedCapacity, finalPlaced);
+            var search = BoundedScheduleSearch.Find(workloads.ToArray(), assigned, slots.ToArray(), calendar.Input, data, byDate, blocks, weeks, assignedDays, occupiedGroupDays, gapContext, request.SpreadAcrossDays, request.SpreadGroupDays, request.MinimizeGroupGaps, ct, progress, request.PreferEarlier, request.AllowUnverifiedCapacity, finalPlaced, solverSeconds, SaveCheckpoint);
             searchLimitReached |= search.LimitReached;
             diagnostics = search.Diagnostics;
             if (search.Diagnostics.Outcome == "model_invalid") finalWarnings.Add("Дополнительный поиск не выполнен: модель решателя недействительна; показан последовательный результат.");
-            if (search.Found && (search.Lessons.Length > finalPlaced.Count || search.Lessons.Length == finalPlaced.Count &&
-                (UncheckedCount(search.Lessons) < UncheckedCount(finalPlaced) || UncheckedCount(search.Lessons) == UncheckedCount(finalPlaced) &&
-                (PreferenceScore(search.Lessons) > PreferenceScore(finalPlaced) || request.PreferEarlier && PreferenceScore(search.Lessons) == PreferenceScore(finalPlaced) && StartMinutes(search.Lessons) < StartMinutes(finalPlaced)))))
+            if (search.Found && Better(search.Lessons, finalPlaced))
             {
                 var previousReasons = finalUnplaced.ToDictionary(x => x.WorkloadId, x => x.Reason);
                 var counts = search.Lessons.GroupBy(x => x.WorkloadId).ToDictionary(x => x.Key, x => x.Count());
@@ -277,18 +330,12 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
                 finalWarnings = search.Warnings.ToHashSet(); searchMethod = "cp-sat";
                 if (search.LimitReached) finalWarnings.Add("Решатель остановлен по времени; показан лучший найденный вариант без гарантии оптимума.");
             }
-            else if (search.LimitReached) finalWarnings.Add("Ограниченный поиск остановлен по пределу; показан лучший последовательный результат.");
+            else if (search.LimitReached) finalWarnings.Add("Ограниченный поиск остановлен по пределу; показан лучший сохранённый вариант.");
         }
+        ct.ThrowIfCancellationRequested();
         progress?.Invoke(new("saving", Placed: finalPlaced.Count));
-        var calculationId = Guid.NewGuid();
         var snapshot = new WorkloadCalculationSnapshot(calendar.Id, calendar.Version, workloads.Select(w => new WorkloadVersion(w.Id, w.Version)).ToArray(), finalPlaced.ToArray(), finalUnplaced.ToArray(), finalWarnings.ToArray(), workloads.ToDictionary(w => w.Id, w => assigned.GetValueOrDefault(w.Id)));
-        await using (var cmd = new NpgsqlCommand("INSERT INTO workload_calculations(id,payload) VALUES ($1,$2)", connection, tx))
-        {
-            cmd.Parameters.AddWithValue(calculationId); cmd.Parameters.AddWithValue(NpgsqlDbType.Jsonb, JsonSerializer.Serialize(snapshot, Json));
-            await cmd.ExecuteNonQueryAsync(ct);
-        }
-        await tx.CommitAsync(ct);
-        return Results.Ok(new { calculationId, searchMethod, spreadAcrossDays = request.SpreadAcrossDays, spreadGroupDays = request.SpreadGroupDays, minimizeGroupGaps = request.MinimizeGroupGaps, preferEarlier = request.PreferEarlier, allowUnverifiedCapacity = request.AllowUnverifiedCapacity,
+        return new(snapshot, new { calculationId, searchMethod, spreadAcrossDays = request.SpreadAcrossDays, spreadGroupDays = request.SpreadGroupDays, minimizeGroupGaps = request.MinimizeGroupGaps, preferEarlier = request.PreferEarlier, allowUnverifiedCapacity = request.AllowUnverifiedCapacity,
             searchReport = new { attempted = searchAttempted, limitReached = searchLimitReached, diagnostics, initialPlaced, resultPlaced = finalPlaced.Count,
                 initialNewDays, resultNewDays = request.SpreadAcrossDays ? SpreadScore(finalPlaced) : (int?)null,
                 initialGroupDays, resultGroupDays = request.SpreadGroupDays ? GroupDays(finalPlaced) : (int?)null,

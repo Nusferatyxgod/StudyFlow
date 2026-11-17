@@ -16,7 +16,7 @@ static class BoundedScheduleSearch
     public static BoundedSearchResult Find(WorkloadItem[] workloads, Dictionary<int, int> assigned,
         (DateOnly Date, TimeOnly Start, TimeOnly End)[] slots, CalendarInput calendar, Dictionary<string, CatalogItem[]> data,
         ILookup<string, OccupiedLesson> occupied, IReadOnlyList<UnavailabilityItem> blocks,
-        Dictionary<(int WorkloadId, DateOnly Week), int> weeks, HashSet<(int WorkloadId, DateOnly Date)> assignedDays, HashSet<(int GroupId, DateOnly Date)> occupiedGroupDays, GroupGapContext gapContext, bool spreadAcrossDays, bool spreadGroupDays, bool minimizeGroupGaps, CancellationToken ct, Action<CalculationProgress>? progress = null, bool preferEarlier = false, bool allowUnverifiedCapacity = false, IReadOnlyList<CalculatedLesson>? seed = null)
+        Dictionary<(int WorkloadId, DateOnly Week), int> weeks, HashSet<(int WorkloadId, DateOnly Date)> assignedDays, HashSet<(int GroupId, DateOnly Date)> occupiedGroupDays, GroupGapContext gapContext, bool spreadAcrossDays, bool spreadGroupDays, bool minimizeGroupGaps, CancellationToken ct, Action<CalculationProgress>? progress = null, bool preferEarlier = false, bool allowUnverifiedCapacity = false, IReadOnlyList<CalculatedLesson>? seed = null, int solverSeconds = 5, Action<CalculationCheckpoint>? checkpoint = null)
     {
         var options = new List<Options>();
         long candidatesChecked = 0, candidatesAccepted = 0, earlyChecks = 0, externalComparisons = 0;
@@ -256,10 +256,38 @@ static class BoundedScheduleSearch
             LinearExpr.Term(variables[i][j], candidate.Lesson.StartsAt.Hour * 60 + candidate.Lesson.StartsAt.Minute)))) : LinearExpr.Constant(0);
         model.Maximize(placed * weight - LinearExpr.Sum(uncheckedChoices) * uncertaintyWeight + (LinearExpr.Sum(occupiedDays) - LinearExpr.Sum(gapTerms)) * preferenceWeight -
             startCost);
-        var solver = new CpSolver { StringParameters = "max_time_in_seconds:5 num_search_workers:1" };
+        CalculationCheckpoint Collect(Func<ILiteral, bool> value)
+        {
+            var chosenLessons = new List<CalculatedLesson>();
+            var chosenWarnings = new HashSet<string>();
+            for (var i = 0; i < options.Count; i++)
+            {
+                var number = 0;
+                for (var j = 0; j < variables[i].Length; j++)
+                    if (value(variables[i][j]))
+                    {
+                        var candidate = options[i].Candidates[j];
+                        var selected = resources[i][j];
+                        var teacher = candidate.Teachers[Array.FindIndex(selected.Teachers, v => value(v))];
+                        var room = candidate.Rooms[Array.FindIndex(selected.Rooms, v => value(v))];
+                        chosenLessons.Add(candidate.Lesson with { Number = ++number, TeacherId = teacher.Id, RoomId = room.Id, CapacityUnchecked = room.CapacityUnchecked });
+                        chosenWarnings.UnionWith(teacher.Warnings);
+                        chosenWarnings.UnionWith(room.Warnings);
+                        if (room.CapacityUnchecked) chosenWarnings.Add("Некоторые пары имеют непроверенную вместимость: уточните численность групп и вместимость аудиторий и повторите расчёт. Сохранение недоступно.");
+                    }
+            }
+            return new(chosenLessons.ToArray(), chosenWarnings.ToArray());
+        }
+        var solver = new CpSolver { StringParameters = $"max_time_in_seconds:{Math.Clamp(solverSeconds, 1, 1800)} num_search_workers:1" };
         using var cancellation = ct.Register(solver.StopSearch);
         progress?.Invoke(new("solver_solve"));
-        var status = solver.Solve(model);
+        ct.ThrowIfCancellationRequested();
+        using var callback = new IncumbentCallback(solution =>
+        {
+            if (ct.IsCancellationRequested) { solution.StopSearch(); return; }
+            checkpoint?.Invoke(Collect(solution.BooleanValue));
+        });
+        var status = solver.Solve(model, callback);
         ct.ThrowIfCancellationRequested();
         if (status is not (CpSolverStatus.Optimal or CpSolverStatus.Feasible))
             return status switch
@@ -268,24 +296,12 @@ static class BoundedScheduleSearch
                 CpSolverStatus.ModelInvalid => Empty("model_invalid"),
                 _ => Empty("no_solution")
             };
-        var chosenLessons = new List<CalculatedLesson>();
-        var chosenWarnings = new HashSet<string>();
-        for (var i = 0; i < options.Count; i++)
-        {
-            var number = 0;
-            for (var j = 0; j < variables[i].Length; j++)
-                if (solver.BooleanValue(variables[i][j]))
-                {
-                    var candidate = options[i].Candidates[j];
-                    var selected = resources[i][j];
-                    var teacher = candidate.Teachers[Array.FindIndex(selected.Teachers, v => solver.BooleanValue(v))];
-                    var room = candidate.Rooms[Array.FindIndex(selected.Rooms, v => solver.BooleanValue(v))];
-                    chosenLessons.Add(candidate.Lesson with { Number = ++number, TeacherId = teacher.Id, RoomId = room.Id, CapacityUnchecked = room.CapacityUnchecked });
-                    chosenWarnings.UnionWith(teacher.Warnings);
-                    chosenWarnings.UnionWith(room.Warnings);
-                    if (room.CapacityUnchecked) chosenWarnings.Add("Некоторые пары имеют непроверенную вместимость: уточните численность групп и вместимость аудиторий и повторите расчёт. Сохранение недоступно.");
-                }
-        }
-        return new(true, status == CpSolverStatus.Feasible, chosenLessons.ToArray(), chosenWarnings.ToArray(), Report(status == CpSolverStatus.Optimal ? "optimal" : "feasible"));
+        var collected = Collect(solver.BooleanValue);
+        return new(true, status == CpSolverStatus.Feasible, collected.Lessons, collected.Warnings, Report(status == CpSolverStatus.Optimal ? "optimal" : "feasible"));
     }
+    private sealed class IncumbentCallback(Action<IncumbentCallback> onSolution) : CpSolverSolutionCallback
+    {
+        public override void OnSolutionCallback() => onSolution(this);
+    }
+
 }

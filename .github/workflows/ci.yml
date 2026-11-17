@@ -76,7 +76,40 @@ jobs:
             output/playwright/workload-duplicate-warning.png
             output/playwright/academic-hours-validation.png
             output/playwright/unverified-capacity.png
+            output/playwright/background-calculation.png
           if-no-files-found: error
+  background-jobs:
+    runs-on: ubuntu-latest
+    services:
+      job-test-db:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: job_test_only
+          POSTGRES_DB: jobs
+        ports: ['15432:5432']
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Проверить конкуренцию и контрольные точки PostgreSQL
+        env:
+          JOB_TEST_DATABASE: Host=localhost;Port=15432;Database=jobs;Username=postgres;Password=job_test_only
+        run: dotnet run --project services/SolverOracle --configuration Release -- --job-store
+      - run: docker compose -p studyflow-jobs-ci --env-file .env.example up --build -d
+      - name: Проверить восстановление после завершения процесса
+        run: |
+          set -a
+          source .env.example
+          set +a
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://localhost:5102/health/ready && curl -fsS http://localhost:5104/health/ready && curl -fsS http://localhost:5101/health/ready && curl -fsS http://localhost:5103/health/ready; then break; fi
+            sleep 2
+          done
+          python3 scripts/background_jobs_check.py --project studyflow-jobs-ci
+      - if: always()
+        run: docker compose -p studyflow-jobs-ci --env-file .env.example logs && docker compose -p studyflow-jobs-ci --env-file .env.example down
   first-run:
     # Отдельный runner и отдельный проект Compose: очистка только демоданных тестового стенда.
     runs-on: ubuntu-latest

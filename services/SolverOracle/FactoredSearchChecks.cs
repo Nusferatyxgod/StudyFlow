@@ -18,10 +18,13 @@ static class FactoredSearchChecks
         var fixedWork = new WorkloadItem(2, 1, flexible.Input with { TeacherIds = [1], To = day });
         var seed = new CalculatedLesson(1, 1, 1, "Практика", [new(1, 0)], 1, 1, day, new(9, 0), new(10, 30), []);
         var noOccupancy = Array.Empty<OccupiedLesson>().ToLookup(x => x.Date);
+        var checkpoints = new List<CalculationCheckpoint>();
         var rearranged = BoundedScheduleSearch.Find([flexible, fixedWork], [], slots, calendar, data, noOccupancy, [], [], [], [], new([], []),
-            false, false, false, CancellationToken.None, seed: [seed]);
+            false, false, false, CancellationToken.None, seed: [seed], checkpoint: checkpoints.Add);
         if (!rearranged.Found || rearranged.Lessons.Length != 2 || rearranged.Lessons.Single(l => l.WorkloadId == 1).Date != next)
             throw new Exception("Подсказка первого прохода не должна фиксировать пару и мешать полному решению.");
+
+        if (checkpoints.Count == 0 || checkpoints[^1].Lessons.Length != 2) throw new Exception("CP-SAT не отдаёт промежуточные решения.");
 
         // Преподаватель 1 занят в первый день, аудитория 2 — во второй.
         // Независимые альтернативы обязаны соединиться в допустимые пары.

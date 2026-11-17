@@ -1,0 +1,72 @@
+import { useEffect, useState } from 'react'
+import { api, errorMessage } from './api'
+import type { Result } from './WorkloadCalculationPanel'
+
+type Job = { id: string; status: string; phase: string; placed: number; total: number; solverSeconds: number; attempts: number; elapsedMs: number; createdAt: string; error: string | null }
+type Request = { calendarId: number; workloadIds: number[]; spreadAcrossDays: boolean; spreadGroupDays: boolean; minimizeGroupGaps: boolean; preferEarlier: boolean; allowUnverifiedCapacity: boolean }
+const states: Record<string, string> = { queued: 'В очереди', running: 'Выполняется', pausing: 'Останавливается', paused: 'Остановлен', completed: 'Завершён', failed: 'Ошибка' }
+
+export default function BackgroundCalculationPanel({ token, canEdit, disabled, resultDisabled, name, request, onResult }: {
+  token: string; canEdit: boolean; disabled: boolean; resultDisabled: boolean; name: (kind: 'subjects' | 'teachers' | 'rooms', id: number) => string; request: Request; onResult: (result: Result) => void
+}) {
+  const [jobs, setJobs] = useState<Job[]>([])
+  const [seconds, setSeconds] = useState(60)
+  const [busy, setBusy] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [refresh, setRefresh] = useState(0)
+  const [checkpoint, setCheckpoint] = useState<{ id: string; lessons: Result['placed']; warnings: string[] } | null>(null)
+  useEffect(() => {
+    const controller = new AbortController()
+    let timer: ReturnType<typeof setTimeout>
+    async function poll() {
+      try {
+        const rows = await api<Job[]>('/api/planning/calculation-jobs', { signal: controller.signal }, token)
+        if (!controller.signal.aborted) { setJobs(rows); setLoading(false) }
+      } catch (e) { if (!controller.signal.aborted) { setError(errorMessage(e)); setLoading(false) } }
+      if (!controller.signal.aborted) timer = setTimeout(() => void poll(), 2000)
+    }
+    void poll()
+    return () => { controller.abort(); clearTimeout(timer) }
+  }, [token, refresh])
+
+  async function action(run: () => Promise<void>) {
+    setBusy(true); setError('')
+    try { await run(); setRefresh(x => x + 1) }
+    catch (e) { setError(errorMessage(e)) }
+    finally { setBusy(false) }
+  }
+  return <section className="calculation-progress" aria-label="Фоновые расчёты">
+    <h3>Фоновые расчёты</h3>
+    <p>Можно закрыть страницу. Задача и найденные варианты сохраняются на сервере. После перезапуска поиск возобновляется с последнего сохранённого варианта.</p>
+    <p>Используются выбранные выше календарь, нагрузка и пожелания. Сейчас поддерживаются до 50 записей нагрузки и 200 новых занятий за задачу.</p>
+    <label htmlFor="background-solver-seconds">Предел работы решателя, секунд</label>
+    <input id="background-solver-seconds" type="number" min={5} max={1800} step={1} value={seconds} disabled={busy || !canEdit} onChange={e => setSeconds(Number(e.target.value))} />
+    <p>Подготовка и сохранение занимают дополнительное время. Повторный запуск даёт решателю такой же предел времени.</p>
+    <button type="button" disabled={busy || disabled || !canEdit || !Number.isInteger(seconds) || seconds < 5 || seconds > 1800}
+      onClick={() => void action(async () => { await api('/api/planning/calculation-jobs', { method: 'POST', body: JSON.stringify({ calculation: request, solverSeconds: seconds }) }, token) })}>Запустить в фоне</button>
+    {error && <p role="alert">{error}</p>}
+    {loading && <p role="status">Загружаем задачи…</p>}
+    {!loading && !jobs.length && <p>Фоновых задач пока нет.</p>}
+    <p>Последние 30 задач. Перед сохранением в черновик результат повторно проверяется по актуальным данным.</p>
+    <ul>{jobs.map(job => <li key={job.id} data-job-id={job.id}>
+      <p><strong>{states[job.status] ?? job.status}</strong> · {new Date(job.createdAt).toLocaleString('ru-RU')} · размещено {job.placed} из {job.total} · попытка {job.attempts} · {Math.round(job.elapsedMs / 1000)} с</p>
+      {job.error && <p>{job.error}</p>}
+      {canEdit && ['queued', 'running'].includes(job.status) && <button type="button" disabled={busy} onClick={() => void action(async () => { await api(`/api/planning/calculation-jobs/${job.id}/pause`, { method: 'POST' }, token) })}>Остановить с сохранением</button>}
+      {canEdit && ['paused', 'failed'].includes(job.status) && <button type="button" disabled={busy} onClick={() => void action(async () => { await api(`/api/planning/calculation-jobs/${job.id}/resume`, { method: 'POST' }, token) })}>Продолжить</button>}
+      {job.placed > 0 && <button type="button" disabled={busy} onClick={() => void action(async () => {
+        const value = await api<{ lessons: Result['placed']; warnings: string[] }>(`/api/planning/calculation-jobs/${job.id}/checkpoint`, {}, token)
+        setCheckpoint({ id: job.id, ...value })
+      })}>Посмотреть сохранённый вариант</button>}
+      {job.status === 'completed' && <button type="button" disabled={busy || resultDisabled} onClick={() => void action(async () => {
+        const result = await api<Result>(`/api/planning/calculation-jobs/${job.id}/result`, {}, token)
+        onResult(result)
+      })}>Открыть итог ниже</button>}
+    </li>)}</ul>
+    {checkpoint && <details open><summary>Сохранённый вариант · {checkpoint.lessons.length} занятий</summary>
+      <p>Это контрольная точка. Для сохранения в черновик откройте итог завершённой задачи.</p>
+      {checkpoint.warnings.map((warning, i) => <p key={i}>{warning}</p>)}
+      <ul>{checkpoint.lessons.map(lesson => <li key={`${lesson.workloadId}-${lesson.number}`}>Нагрузка №{lesson.workloadId} · {lesson.date} · {lesson.startsAt.slice(0, 5)}–{lesson.endsAt.slice(0, 5)} · {name('subjects', lesson.subjectId)} · {name('teachers', lesson.teacherId)} · {name('rooms', lesson.roomId)}{lesson.capacityUnchecked ? ' · вместимость не проверена' : ''}</li>)}</ul>
+    </details>}
+  </section>
+}
