@@ -96,6 +96,8 @@ jobs:
         env:
           JOB_TEST_DATABASE: Host=localhost;Port=15432;Database=jobs;Username=postgres;Password=job_test_only
         run: dotnet run --project services/SolverOracle --configuration Release -- --job-store
+      - name: Проверить составление 1 000 и 10 000 синтетических пар
+        run: dotnet run --project services/SolverOracle --configuration Release -- --partition-scale
       - run: docker compose -p studyflow-jobs-ci --env-file .env.example up --build -d
       - name: Проверить восстановление после завершения процесса
         run: |
@@ -107,6 +109,7 @@ jobs:
             sleep 2
           done
           python3 scripts/background_jobs_check.py --project studyflow-jobs-ci
+          python3 scripts/partitioned_jobs_check.py --project studyflow-jobs-ci
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -120,12 +123,14 @@ jobs:
           source .env.example
           set +a
           cd frontend
-          RUN_BACKGROUND_JOB_TEST=1 npx playwright test tests/background-calculation.spec.ts
+          RUN_BACKGROUND_JOB_TEST=1 npx playwright test tests/background-calculation.spec.ts tests/partitioned-calculation.spec.ts
       - if: success()
         uses: actions/upload-artifact@v4
         with:
           name: background-calculation-preview
-          path: output/playwright/background-calculation.png
+          path: |
+            output/playwright/background-calculation.png
+            output/playwright/partitioned-calculation.png
           if-no-files-found: error
       - if: failure()
         uses: actions/upload-artifact@v4

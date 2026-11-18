@@ -12,7 +12,7 @@ sealed class CalculationJobs(NpgsqlDataSource source, WorkloadCalculation calcul
     {
         if (request.Calculation is null || request.SolverSeconds is < 5 or > 1800)
             return Results.BadRequest(new { message = "Укажите расчёт и предел работы решателя от 5 до 1800 секунд." });
-        var (input, error) = await calculation.Capture(request.Calculation, http, ct);
+        var (input, error) = await calculation.Capture(request.Calculation, http, ct, large: true);
         if (error is not null) return error;
         var id = Guid.NewGuid();
         await using var cmd = source.CreateCommand("""
@@ -57,7 +57,7 @@ sealed class CalculationJobs(NpgsqlDataSource source, WorkloadCalculation calcul
     {
         await using var cmd = source.CreateCommand(resume ? """
             UPDATE calculation_jobs SET status='queued',phase='queued',error=NULL,lease_token=NULL,lease_until=NULL,updated_at=clock_timestamp()
-            WHERE id=$1 AND status IN ('paused','failed')
+            WHERE id=$1 AND (status IN ('paused','failed') OR status='completed' AND placed<total AND NOT EXISTS (SELECT 1 FROM workload_calculations c WHERE c.id=calculation_jobs.calculation_id AND c.applied))
             """ : """
             UPDATE calculation_jobs SET status=CASE WHEN status='queued' THEN 'paused' ELSE 'pausing' END,
                 updated_at=clock_timestamp() WHERE id=$1 AND status IN ('queued','running')

@@ -91,6 +91,15 @@ static class CalculationJobChecks
             await jobs.Finish(recovered, checkpoint, computed, "completed", 20, ct);
             await using (var count = source.CreateCommand("SELECT count(*) FROM workload_calculations")) Check((long)(await count.ExecuteScalarAsync())! == 1, "Повторное завершение создало дубликат");
             Check(await State(id) == "completed", "Нет итогового состояния");
+            Check(((IStatusCodeHttpResult)await jobs.ChangeState(id, true, ct)).StatusCode == 409, "Полный итог ошибочно поставлен на продолжение");
+            // Частичный итог можно продолжить, сохранив checkpoint и неизменяемый снимок.
+            await using (var partial = source.CreateCommand("UPDATE calculation_jobs SET total=2 WHERE id=$1"))
+            { partial.Parameters.AddWithValue(id); await partial.ExecuteNonQueryAsync(); }
+            Check(((IStatusCodeHttpResult)await jobs.ChangeState(id, true, ct)).StatusCode == 200, "Частичный итог нельзя продолжить");
+            var continuing = (await jobs.Claim(ct))!;
+            Check(continuing.Checkpoint!.Lessons.Length == 1, "Продолжение частичного итога потеряло checkpoint");
+            await jobs.Finish(continuing, checkpoint, null, "paused", 1, ct);
+
 
             id = await Enqueue();
             Check(((IStatusCodeHttpResult)await jobs.ChangeState(id, false, ct)).StatusCode == 200, "Не остановлена очередь");

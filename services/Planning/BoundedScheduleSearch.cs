@@ -19,6 +19,7 @@ static class BoundedScheduleSearch
         Dictionary<(int WorkloadId, DateOnly Week), int> weeks, HashSet<(int WorkloadId, DateOnly Date)> assignedDays, HashSet<(int GroupId, DateOnly Date)> occupiedGroupDays, GroupGapContext gapContext, bool spreadAcrossDays, bool spreadGroupDays, bool minimizeGroupGaps, CancellationToken ct, Action<CalculationProgress>? progress = null, bool preferEarlier = false, bool allowUnverifiedCapacity = false, IReadOnlyList<CalculatedLesson>? seed = null, int solverSeconds = 5, Action<CalculationCheckpoint>? checkpoint = null)
     {
         var options = new List<Options>();
+        var occupancyIndex = new OccupancyIndex(occupied.SelectMany(day => day));
         long candidatesChecked = 0, candidatesAccepted = 0, earlyChecks = 0, externalComparisons = 0;
         SearchDiagnostics Report(string outcome) => new(earlyChecks, candidatesChecked, candidatesAccepted, externalComparisons, outcome);
         BoundedSearchResult Empty(string outcome, bool limit = false) => new(false, limit, [], [], Report(outcome));
@@ -46,7 +47,6 @@ static class BoundedScheduleSearch
                 if (input.MaxPerWeek is {} maximum && weeks.GetValueOrDefault((workload.Id, WorkloadCalculation.WeekStart(slot.Date))) >= maximum) continue;
                 var end = slot.Start.AddMinutes(input.DurationMinutes);
                 var dateKey = slot.Date.ToString("yyyy-MM-dd");
-                var neighbours = occupied[dateKey].ToArray();
                 var availableTeachers = new List<TeacherChoice>();
                 foreach (var teacher in teachers)
                 {
@@ -59,6 +59,7 @@ static class BoundedScheduleSearch
                     if (UnavailabilityStore.Conflict(precheck, earlyBlocks, input.Participants) is not null) continue;
                     var earlyCandidate = new OccupiedLesson("предварительный расчёт", 0, dateKey, slot.Start.ToString("HH:mm"), end.ToString("HH:mm"),
                         input.Participants.Select(p => new OccupiedGroup([$"groups:id:{p.GroupId}"], p.Subgroup)).ToArray(), [$"teachers:id:{teacher.Id}"], []);
+                    var neighbours = occupancyIndex.Neighbours(earlyCandidate);
                     externalComparisons += neighbours.Length;
                     if (externalComparisons > 5000000) return Empty("comparison_limit", true);
                     var checkedTeacher = ScheduleOccupancy.Validate(earlyCandidate, null, neighbours);
@@ -77,6 +78,7 @@ static class BoundedScheduleSearch
                     if (UnavailabilityStore.Conflict(manual, roomBlocks, input.Participants) is not null) continue;
                     var roomCandidate = new OccupiedLesson("предварительный расчёт", 0, dateKey, slot.Start.ToString("HH:mm"), end.ToString("HH:mm"),
                         [], [], [$"rooms:id:{room.Id}"]);
+                    var neighbours = occupancyIndex.Neighbours(roomCandidate);
                     externalComparisons += neighbours.Length;
                     if (externalComparisons > 5000000) return Empty("comparison_limit", true);
                     var checkedRoom = ScheduleOccupancy.Validate(roomCandidate, null, neighbours);

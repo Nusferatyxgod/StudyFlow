@@ -1,8 +1,16 @@
+if (args.Contains("--partition-scale"))
+{
+    PartitionedScaleChecks.Run();
+    return;
+}
 if (args.Contains("--job-store"))
 {
     await CalculationJobChecks.Store(Environment.GetEnvironmentVariable("JOB_TEST_DATABASE") ?? throw new Exception("JOB_TEST_DATABASE is required"));
     return;
 }
+OccupancyIndexChecks.Run();
+CalculationValidationChecks.Run();
+PartitionedCalculationChecks.Run();
 CalculationJobChecks.Pure();
 // Независимый полный перебор маленьких синтетических задач для проверки CP-SAT.
 var random = new Random(17041);

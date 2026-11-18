@@ -6,8 +6,8 @@ type Job = { id: string; status: string; phase: string; placed: number; total: n
 type Request = { calendarId: number; workloadIds: number[]; spreadAcrossDays: boolean; spreadGroupDays: boolean; minimizeGroupGaps: boolean; preferEarlier: boolean; allowUnverifiedCapacity: boolean }
 const states: Record<string, string> = { queued: 'В очереди', running: 'Выполняется', pausing: 'Останавливается', paused: 'Остановлен', completed: 'Завершён', failed: 'Ошибка' }
 
-export default function BackgroundCalculationPanel({ token, canEdit, disabled, resultDisabled, name, request, onResult }: {
-  token: string; canEdit: boolean; disabled: boolean; resultDisabled: boolean; name: (kind: 'subjects' | 'teachers' | 'rooms', id: number) => string; request: Request; onResult: (result: Result) => void
+export default function BackgroundCalculationPanel({ token, canEdit, disabled, resultDisabled, remaining, name, request, onResult }: {
+  token: string; canEdit: boolean; disabled: boolean; resultDisabled: boolean; remaining: number; name: (kind: 'subjects' | 'teachers' | 'rooms', id: number) => string; request: Request; onResult: (result: Result) => void
 }) {
   const [jobs, setJobs] = useState<Job[]>([])
   const [seconds, setSeconds] = useState(60)
@@ -16,6 +16,13 @@ export default function BackgroundCalculationPanel({ token, canEdit, disabled, r
   const [error, setError] = useState('')
   const [refresh, setRefresh] = useState(0)
   const [checkpoint, setCheckpoint] = useState<{ id: string; lessons: Result['placed']; warnings: string[] } | null>(null)
+  const [checkpointPage, setCheckpointPage] = useState(1)
+  const partitioned = request.workloadIds.length > 50 || remaining > 200
+  const checkpointPages = Math.max(1, Math.ceil((checkpoint?.lessons.length ?? 0) / 50))
+  const visibleCheckpointPage = Math.min(checkpointPage, checkpointPages)
+  const checkpointLessons = [...(checkpoint?.lessons ?? [])]
+    .sort((left, right) => left.date.localeCompare(right.date) || left.startsAt.localeCompare(right.startsAt) || left.workloadId - right.workloadId || left.number - right.number)
+    .slice((visibleCheckpointPage - 1) * 50, visibleCheckpointPage * 50)
   useEffect(() => {
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout>
@@ -39,10 +46,13 @@ export default function BackgroundCalculationPanel({ token, canEdit, disabled, r
   return <section className="calculation-progress" aria-label="Фоновые расчёты">
     <h3>Фоновые расчёты</h3>
     <p>Можно закрыть страницу. Задача и найденные варианты сохраняются на сервере. После перезапуска поиск возобновляется с последнего сохранённого варианта.</p>
-    <p>Используются выбранные выше календарь, нагрузка и пожелания. Сейчас поддерживаются до 50 записей нагрузки и 200 новых занятий за задачу.</p>
-    <label htmlFor="background-solver-seconds">Предел работы решателя, секунд</label>
+    <p>Используются выбранные выше календарь, нагрузка и пожелания. Поддерживаются до 1000 записей нагрузки и 10 000 новых занятий за задачу.</p>
+    <p>{partitioned ? 'Выбран большой набор: сервер разделит нагрузку на части и согласует общих преподавателей, аудитории и группы.' : 'До 50 записей и 200 новых занятий используется обычный расчёт; больший набор автоматически рассчитывается по частям.'}</p>
+    <label htmlFor="background-solver-seconds">{partitioned ? 'Общий бюджет попытки, секунд' : 'Предел работы решателя, секунд'}</label>
     <input id="background-solver-seconds" type="number" min={5} max={1800} step={1} value={seconds} disabled={busy || !canEdit} onChange={e => setSeconds(Number(e.target.value))} />
-    <p>Подготовка и сохранение занимают дополнительное время. Повторный запуск даёт решателю такой же предел времени.</p>
+    {partitioned
+      ? <p>Бюджет делится между расчётом частей и их согласованием, включая подготовку моделей. Фиксация исходного снимка и сохранение результата занимают дополнительное время. Продолжение даёт новой попытке такой же общий бюджет.</p>
+      : <p>Подготовка и сохранение занимают дополнительное время. Повторный запуск даёт решателю такой же предел времени.</p>}
     <button type="button" disabled={busy || disabled || !canEdit || !Number.isInteger(seconds) || seconds < 5 || seconds > 1800}
       onClick={() => void action(async () => { await api('/api/planning/calculation-jobs', { method: 'POST', body: JSON.stringify({ calculation: request, solverSeconds: seconds }) }, token) })}>Запустить в фоне</button>
     {error && <p role="alert">{error}</p>}
@@ -53,10 +63,10 @@ export default function BackgroundCalculationPanel({ token, canEdit, disabled, r
       <p><strong>{states[job.status] ?? job.status}</strong> · {new Date(job.createdAt).toLocaleString('ru-RU')} · размещено {job.placed} из {job.total} · попытка {job.attempts} · {Math.round(job.elapsedMs / 1000)} с</p>
       {job.error && <p>{job.error}</p>}
       {canEdit && ['queued', 'running'].includes(job.status) && <button type="button" disabled={busy} onClick={() => void action(async () => { await api(`/api/planning/calculation-jobs/${job.id}/pause`, { method: 'POST' }, token) })}>Остановить с сохранением</button>}
-      {canEdit && ['paused', 'failed'].includes(job.status) && <button type="button" disabled={busy} onClick={() => void action(async () => { await api(`/api/planning/calculation-jobs/${job.id}/resume`, { method: 'POST' }, token) })}>Продолжить</button>}
+      {canEdit && (['paused', 'failed'].includes(job.status) || job.status === 'completed' && job.placed < job.total) && <button type="button" disabled={busy} onClick={() => void action(async () => { await api(`/api/planning/calculation-jobs/${job.id}/resume`, { method: 'POST' }, token) })}>Продолжить</button>}
       {job.placed > 0 && <button type="button" disabled={busy} onClick={() => void action(async () => {
         const value = await api<{ lessons: Result['placed']; warnings: string[] }>(`/api/planning/calculation-jobs/${job.id}/checkpoint`, {}, token)
-        setCheckpoint({ id: job.id, ...value })
+        setCheckpoint({ id: job.id, ...value }); setCheckpointPage(1)
       })}>Посмотреть сохранённый вариант</button>}
       {job.status === 'completed' && <button type="button" disabled={busy || resultDisabled} onClick={() => void action(async () => {
         const result = await api<Result>(`/api/planning/calculation-jobs/${job.id}/result`, {}, token)
@@ -66,7 +76,9 @@ export default function BackgroundCalculationPanel({ token, canEdit, disabled, r
     {checkpoint && <details open><summary>Сохранённый вариант · занятий: {checkpoint.lessons.length}</summary>
       <p>Это контрольная точка. Для сохранения в черновик откройте итог завершённой задачи.</p>
       {checkpoint.warnings.map((warning, i) => <p key={i}>{warning}</p>)}
-      <ul>{checkpoint.lessons.map(lesson => <li key={`${lesson.workloadId}-${lesson.number}`}>Нагрузка №{lesson.workloadId} · {lesson.date} · {lesson.startsAt.slice(0, 5)}–{lesson.endsAt.slice(0, 5)} · {name('subjects', lesson.subjectId)} · {name('teachers', lesson.teacherId)} · {name('rooms', lesson.roomId)}{lesson.capacityUnchecked ? ' · вместимость не проверена' : ''}</li>)}</ul>
+      <p role="status">Страница сохранённого варианта: {visibleCheckpointPage} из {checkpointPages}; на странице занятий: {checkpointLessons.length}.</p>
+      {checkpointPages > 1 && <div className="actions"><button type="button" disabled={visibleCheckpointPage <= 1} onClick={() => setCheckpointPage(visibleCheckpointPage - 1)}>Предыдущие занятия сохранённого варианта</button><button type="button" disabled={visibleCheckpointPage >= checkpointPages} onClick={() => setCheckpointPage(visibleCheckpointPage + 1)}>Следующие занятия сохранённого варианта</button></div>}
+      <ul>{checkpointLessons.map(lesson => <li key={`${lesson.workloadId}-${lesson.number}`}>Нагрузка №{lesson.workloadId} · {lesson.date} · {lesson.startsAt.slice(0, 5)}–{lesson.endsAt.slice(0, 5)} · {name('subjects', lesson.subjectId)} · {name('teachers', lesson.teacherId)} · {name('rooms', lesson.roomId)}{lesson.capacityUnchecked ? ' · вместимость не проверена' : ''}</li>)}</ul>
     </details>}
   </section>
 }

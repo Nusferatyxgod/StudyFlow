@@ -30,9 +30,17 @@ sealed class CalculationWorker(CalculationJobs jobs, ILogger<CalculationWorker> 
         var phase = "preparing";
         var watch = Stopwatch.StartNew();
         long savedElapsed = 0;
-        var task = Task.Run(() => WorkloadCalculation.Calculate(job.Input, Guid.NewGuid(), cancel.Token,
-            p => Volatile.Write(ref phase, p.Phase), job.SolverSeconds, job.Checkpoint,
-            checkpoint => Volatile.Write(ref latest, checkpoint)), CancellationToken.None);
+        var task = Task.Run(() =>
+        {
+            if (job.Checkpoint is not null && CalculationValidation.Validate(job.Input, job.Checkpoint.Lessons, cancel.Token) is { } checkpointError)
+                throw new InvalidOperationException(checkpointError);
+            var computed = PartitionedCalculation.Calculate(job.Input, Guid.NewGuid(), cancel.Token,
+                p => Volatile.Write(ref phase, p.Phase), job.SolverSeconds, job.Checkpoint,
+                checkpoint => Volatile.Write(ref latest, checkpoint));
+            if (CalculationValidation.Validate(job.Input, computed.Snapshot.Placed, cancel.Token) is { } validationError)
+                throw new InvalidOperationException(validationError);
+            return computed;
+        }, CancellationToken.None);
         try
         {
             while (!task.IsCompleted)
