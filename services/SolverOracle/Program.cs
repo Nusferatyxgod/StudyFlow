@@ -1,3 +1,9 @@
+if (args is ["--dgtu-snapshot", var inputPath, var outputPath, var seconds])
+{
+    DgtuSnapshotChecks.Run(inputPath, outputPath, int.Parse(seconds));
+    return;
+}
+
 if (args.Contains("--partition-scale"))
 {
     PartitionedScaleChecks.Run();
