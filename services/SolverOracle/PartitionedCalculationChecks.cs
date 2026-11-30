@@ -4,6 +4,7 @@ static class PartitionedCalculationChecks
 {
     public static void Run()
     {
+        CheckSequentialDaySpread();
         var input = LongWorkload();
         var completed = PartitionedCalculation.Calculate(input, Guid.NewGuid(), CancellationToken.None, solverSeconds: 30);
         Check(completed.Snapshot.Placed.Length == 251 && completed.Snapshot.Unplaced.Length == 0, "Большая одиночная нагрузка не разделена полностью");
@@ -66,6 +67,46 @@ static class PartitionedCalculationChecks
                 p.GroupId == q.GroupId && (p.Subgroup == 0 || q.Subgroup == 0 || p.Subgroup == q.Subgroup))), "Объединение частей содержит конфликт");
         }
         Console.WriteLine("Разбиение: 251 пара одной нагрузки, исходные назначения/недели, номера, отмена/продолжение, бюджет и межчастная перестановка 201 нагрузки проверены.");
+    }
+
+    private static void CheckSequentialDaySpread()
+    {
+        var input = LongWorkload();
+        var monday = input.Calendar.Input.From;
+        var tuesday = monday.AddDays(1);
+        var wednesday = monday.AddDays(2);
+        var workload = input.Workloads.Single();
+        input = input with
+        {
+            Calendar = input.Calendar with { Input = input.Calendar.Input with { To = wednesday } },
+            Workloads = [workload with { Input = workload.Input with { To = wednesday, LessonCount = 4, WeekTargets = [new(monday, 4)] } }],
+            Assigned = new() { [workload.Id] = 1 },
+            AssignedDays = [new(workload.Id, monday)],
+            Weeks = [new(workload.Id, monday, 1)],
+            Occupied = [input.Occupied[0]],
+            Slots = [
+                new(monday, new(9, 0), new(10, 30)),
+                new(monday, new(10, 45), new(12, 15)),
+                new(monday, new(13, 0), new(14, 30)),
+                new(tuesday, new(9, 0), new(10, 30)),
+                new(wednesday, new(9, 0), new(10, 30))
+            ],
+            Blocks = [new(1, 1, new("teachers", 1, tuesday, new(9, 0), new(10, 30), "Преподаватель недоступен"))]
+        };
+        DateOnly[] FirstPassDates(bool spread)
+        {
+            var dates = new List<DateOnly>();
+            WorkloadCalculation.Calculate(input with { Request = input.Request with { SpreadAcrossDays = spread } },
+                Guid.NewGuid(), CancellationToken.None, progress: step =>
+                {
+                    if (step is { Phase: "sequential_placed", Pass: 1, Lesson: {} lesson }) dates.Add(lesson.Date);
+                });
+            return dates.ToArray();
+        }
+        Check(FirstPassDates(true).SequenceEqual([wednesday, monday, monday]),
+            "Первый проход должен предпочесть свободный новый день и допустить повтор, когда новых дней не осталось");
+        Check(FirstPassDates(false).SequenceEqual([monday, monday, wednesday]),
+            "Без пожелания о распределении первый проход должен сохранять порядок календаря");
     }
 
     private static PreparedCalculation LongWorkload()

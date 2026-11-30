@@ -5,6 +5,7 @@ from io import BytesIO
 import json
 import os
 from pathlib import Path
+from time import monotonic, sleep
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from xml.etree import ElementTree as Xml
@@ -78,6 +79,17 @@ def main():
         assert status == expected, (method, path, status, expected, body[:400])
         return body if raw else json.loads(body) if body else None
 
+    def login(role):
+        credentials = {'login': role, 'password': os.environ[role.upper() + '_PASSWORD']}
+        deadline = monotonic() + 65
+        while True:
+            try:
+                return call('POST', '/api/auth/login', credentials)['token']
+            except AssertionError as error:
+                if error.args[0][2] != 429 or monotonic() >= deadline:
+                    raise
+                sleep(2)
+
     def upload(data, token, expected=200, action="preview", fields=None):
         boundary = 'studyflow-excel-check'
         body = (f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="schedule.xlsx"\r\n'
@@ -89,10 +101,8 @@ def main():
         return call('POST', '/api/planning/imports/excel/' + action, body, token, expected,
                     content_type='multipart/form-data; boundary=' + boundary)
 
-    dispatcher = call('POST', '/api/auth/login',
-                      {'login': 'dispatcher', 'password': os.environ['DISPATCHER_PASSWORD']})['token']
-    student = call('POST', '/api/auth/login',
-                   {'login': 'student', 'password': os.environ['STUDENT_PASSWORD']})['token']
+    dispatcher = login('dispatcher')
+    student = login('student')
     public = call('GET', '/api/public/version')
     invalid = upload(workbook(bad_end=True), dispatcher, 400)
     assert 'Строка 2' in invalid['message'], invalid

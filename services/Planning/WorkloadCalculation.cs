@@ -214,14 +214,21 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
                 b.Input.Kind == "teachers" && input.TeacherIds.Contains(b.Input.ResourceId)).ToArray();
             var roomBlocks = blocks.Where(b => b.Input.Kind == "rooms" && rooms.Any(r => r.Id == b.Input.ResourceId)).ToArray();
             var matching = slots.Where(s => s.Date >= input.From && s.Date <= input.To && CalendarStore.AllowsWeek(calendar.Input, input, s.Date) && (s.End - s.Start).TotalMinutes >= input.DurationMinutes).ToArray();
+            var usedDays = new HashSet<DateOnly>();
+            var placedByWeek = new Dictionary<DateOnly, int>();
+            bool DayIsUsed(DateOnly day) => usedDays.Contains(day) || assignedDays.Contains((workload.Id, day));
+            var orderedSlots = request.SpreadAcrossDays && pass == 0
+                ? matching.Where(s => !DayIsUsed(s.Date)).Concat(matching.Where(s => DayIsUsed(s.Date)))
+                : matching.AsEnumerable();
             for (var number = 1; number <= remaining; number++)
             {
                 CalculatedLesson? chosen = null;
                 string? firstUnavailable = null, firstConflict = null;
                 var weeklyLimit = false;
-                foreach (var slot in matching)
+                foreach (var slot in orderedSlots)
                 {
-                    if (input.WeeklyLimit(WeekStart(slot.Date)) is {} max && weeks.GetValueOrDefault((workload.Id, WeekStart(slot.Date))) + placed.Count(p => p.WorkloadId == workload.Id && WeekStart(p.Date) == WeekStart(slot.Date)) >= max)
+                    var week = WeekStart(slot.Date);
+                    if (input.WeeklyLimit(week) is {} max && weeks.GetValueOrDefault((workload.Id, week)) + placedByWeek.GetValueOrDefault(week) >= max)
                     { weeklyLimit = true; continue; }
                     foreach (var teacher in teachers)
                     {
@@ -281,6 +288,9 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
                     unplaced.Add(new(workload.Id, remaining - number + 1, $"{detail} Последовательный поиск не гарантирует, что решения не существует.")); break;
                 }
                 placed.Add(chosen);
+                usedDays.Add(chosen.Date);
+                var placedWeek = WeekStart(chosen.Date);
+                placedByWeek[placedWeek] = placedByWeek.GetValueOrDefault(placedWeek) + 1;
                 progress?.Invoke(new("sequential_placed", processed, workloads.Count, placed.Count, pass + 1, chosen));
             }
         }
