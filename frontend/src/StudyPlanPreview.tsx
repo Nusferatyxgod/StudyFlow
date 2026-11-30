@@ -25,7 +25,7 @@ function parsePlan(value: unknown): Plan {
   return { source: { url: value.source.url, sha256: value.source.sha256 }, rows, groups }
 }
 
-export default function StudyPlanPreview({ groups, onPrepare }: { groups: { id: number; name: string }[]; onPrepare: (kind: string, origin: WorkloadOrigin, groupId: number | null) => void }) {
+export default function StudyPlanPreview({ groups, onPrepare }: { groups: { id: number; name: string }[]; onPrepare: (kind: string, origin: WorkloadOrigin, groupId: number | null, discipline: string) => void }) {
   const [plan, setPlan] = useState<Plan | null>(null)
   const [error, setError] = useState('')
   const [search, setSearch] = useState('')
@@ -71,7 +71,7 @@ export default function StudyPlanPreview({ groups, onPrepare }: { groups: { id: 
           const number = match ? Number(match[1]) : NaN
           const pairs = Number.isInteger(number / 2) && number >= 2 && number <= 2000 ? number / 2 : null
           return <div key={field}><p>{label}: {hours || 'не указано'} ч.{pairs !== null ? ` · ${pairs} пар` : hours ? ' · требуется проверка' : ''}</p>
-            {pairs !== null && <button type="button" onClick={() => onPrepare(label, { sourceUrl: plan.source.url, sourceSha256: plan.source.sha256, sourceRowId: row.source_row_id, sourceValuesJson: JSON.stringify(row.source_values), sourceCellsJson: JSON.stringify(row.source_cells), hourField: field, sourceHours: hours, suggestedPairs: pairs, sourceGroupName: sourceGroup?.name || null, sourceGroupId: sourceGroup?.id || null, sourceAcademicYear: sourceGroup?.year || null }, catalogGroup && groups.some(group => String(group.id) === catalogGroup) ? Number(catalogGroup) : null)}>Подготовить: {label.toLocaleLowerCase('ru')}, {pairs} пар</button>}</div>
+            {pairs !== null && <button type="button" onClick={() => onPrepare(label, { sourceUrl: plan.source.url, sourceSha256: plan.source.sha256, sourceRowId: row.source_row_id, sourceValuesJson: JSON.stringify(row.source_values), sourceCellsJson: JSON.stringify(row.source_cells), hourField: field, sourceHours: hours, suggestedPairs: pairs, sourceGroupName: sourceGroup?.name || null, sourceGroupId: sourceGroup?.id || null, sourceAcademicYear: sourceGroup?.year || null }, catalogGroup && groups.some(group => String(group.id) === catalogGroup) ? Number(catalogGroup) : null, text(row.source_values.discipline))}>Подготовить: {label.toLocaleLowerCase('ru')}, {pairs} пар</button>}</div>
         })}</div>
       </li>)}</ul>
       {pages > 1 && <div className="actions"><button type="button" disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)}>Предыдущие строки плана</button><button type="button" disabled={currentPage === pages} onClick={() => setPage(currentPage + 1)}>Следующие строки плана</button></div>}

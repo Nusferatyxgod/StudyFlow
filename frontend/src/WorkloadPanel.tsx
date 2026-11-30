@@ -120,9 +120,22 @@ export default function WorkloadPanel({ session, data, loadingCatalog, draftRevi
   function toggle(field: 'teacherIds' | 'equipmentIds', id: number) {
     setInput(x => ({ ...x, [field]: x[field].includes(id) ? x[field].filter(value => value !== id) : [...x[field], id] }))
   }
+  function prepareStudyPlan(kind: string, origin: WorkloadOrigin, groupId: number | null, discipline: string) {
+    const title = discipline.trim().toLocaleLowerCase('ru-RU')
+    const matches = title ? data.subjects.filter(subject => subject.name.trim().toLocaleLowerCase('ru-RU') === title) : []
+    const subject = matches.length === 1 ? matches[0] : null
+    reset()
+    setInput({ ...blank(), kind, subjectId: subject?.id ?? 0, lessonCount: origin.suggestedPairs,
+      participants: groupId ? [{ groupId, subgroup: 0 }] : [], origin })
+    setAcademicHours(String(origin.suggestedPairs * 2))
+    setError('')
+    setMessage(subject
+      ? 'Дисциплина подставлена по совпадению названия. Проверьте её, группу и профиль. Задайте период, длительность и преподавателей.'
+      : 'Выберите дисциплину из справочника. Проверьте группу и профиль. Задайте период, длительность и преподавателей.')
+  }
   return <details className="card planning-option"><summary><span className="option-icon" aria-hidden="true">01</span><span className="option-copy"><strong>Учебная нагрузка</strong><small>Укажите дисциплины, группы и количество занятий.</small></span></summary>
     <p>Здесь задаются потребности в занятиях для расчёта. Сохранение нагрузки не создаёт и не публикует расписание. Длительность указывается в астрономических минутах.</p>
-    {canEdit && <StudyPlanPreview groups={data.groups} onPrepare={(kind, origin, groupId) => { reset(); setInput({ ...blank(), kind, lessonCount: origin.suggestedPairs, participants: groupId ? [{ groupId, subgroup: 0 }] : [], origin }); setAcademicHours(String(origin.suggestedPairs * 2)); setError(''); setMessage('Новая форма подготовлена. Проверьте группу, подгруппу и профиль; выберите дисциплину, период, длительность и преподавателей.') }} />}
+    {canEdit && <StudyPlanPreview groups={data.groups} onPrepare={prepareStudyPlan} />}
     {canEdit && <ObservedHoursPreview groups={data.groups} onPrepare={(origin, groupId) => { reset(); setInput({ ...blank(), lessonCount: origin.suggestedPairs, participants: groupId ? [{ groupId, subgroup: 0 }] : [], origin }); setAcademicHours(String(origin.suggestedPairs * 2)); setError(''); setMessage('Подготовлена приблизительная оценка. Проверьте исходные данные, группу и подгруппу; задайте дисциплину, вид занятия, период и длительность.') }} />}
     {error && <p role="alert" className="error">{error}</p>}<p role="status">{loading ? 'Загружаем нагрузку…' : message}</p>
     <button disabled={busy || loading} onClick={reload}>Обновить нагрузку</button>
