@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useImperativeHandle, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, errorMessage } from './api'
 import type { Data, Session } from './CatalogPanel'
@@ -6,6 +6,7 @@ import StudyPlanPreview from './StudyPlanPreview'
 import type { WorkloadOrigin } from './StudyPlanPreview'
 import ObservedHoursPreview from './ObservedHoursPreview'
 import { mondayOf } from './academicWeek'
+import type { SourceEditorProps } from './PlanningPanel'
 
 type Participant = { groupId: number; subgroup: number }
 type WeekTarget = { weekStart: string; lessonCount: number }
@@ -13,7 +14,9 @@ type Input = { kind: string; subjectId: number; participants: Participant[]; tea
 type Item = { id: number; version: number; input: Input; assignedCount: number }
 const blank = (): Input => ({ kind: '', subjectId: 0, participants: [], teacherIds: [], from: '', to: '', lessonCount: 0, durationMinutes: 0, equipmentIds: [], maxPerWeek: null, weekLabels: [] })
 
-export default function WorkloadPanel({ session, data, loadingCatalog, draftRevision }: { session: Session; data: Data; loadingCatalog: boolean; draftRevision: number }) {
+export default function WorkloadPanel({ session, data, loadingCatalog, draftRevision, ref, onChanged, onReturn }: SourceEditorProps & {
+  session: Session; data: Data; loadingCatalog: boolean; draftRevision: number
+}) {
   const [items, setItems] = useState<Item[]>([])
   const [input, setInput] = useState<Input>(blank)
   const [academicHours, setAcademicHours] = useState('')
@@ -31,7 +34,19 @@ export default function WorkloadPanel({ session, data, loadingCatalog, draftRevi
   const [groupPage, setGroupPage] = useState(1)
   const [teacherSearch, setTeacherSearch] = useState('')
   const [teacherPage, setTeacherPage] = useState(1)
+  const details = useRef<HTMLDetailsElement>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
   const canEdit = ['dispatcher', 'admin'].includes(session.user.role)
+  useImperativeHandle(ref, () => ({
+    open(id) {
+      const item = items.find(row => row.id === id)
+      if (!item || busy || loading || loadingCatalog || !canEdit) return false
+      if (editing?.id !== id) edit(item)
+      if (details.current) details.current.open = true
+      requestAnimationFrame(() => heading.current?.focus())
+      return true
+    },
+  }))
   useEffect(() => {
     const controller = new AbortController()
     api<Item[]>('/api/planning/workload', { signal: controller.signal }, session.token)
@@ -40,6 +55,11 @@ export default function WorkloadPanel({ session, data, loadingCatalog, draftRevi
     return () => controller.abort()
   }, [session.token, refresh, draftRevision])
   function reset() { setEditing(null); setDeleting(null); setInput(blank()); setAcademicHours(''); setWeekLabels(''); setGroupSearch(''); setGroupPage(1); setTeacherSearch(''); setTeacherPage(1) }
+  function edit(item: Item) {
+    reset()
+    setEditing(item); setInput(item.input); setAcademicHours(String(item.input.lessonCount * 2))
+    setWeekLabels((item.input.weekLabels ?? []).join(', ')); setError(''); setMessage('')
+  }
   function reload() { setLoading(true); setRefresh(x => x + 1) }
   const parsedHours = /^\d+$/.test(academicHours) ? Number(academicHours) : NaN
   const invalidHours = academicHours !== '' && (!Number.isSafeInteger(parsedHours) || parsedHours < 2 || parsedHours > 2000 || parsedHours % 2 !== 0)
@@ -94,13 +114,13 @@ export default function WorkloadPanel({ session, data, loadingCatalog, draftRevi
     setError(''); setMessage(''); setBusy(true)
     try {
       await api(`/api/planning/workload${editing ? `/${editing.id}` : ''}`, { method: editing ? 'PUT' : 'POST', body: JSON.stringify({ version: editing?.version ?? 0, input: { ...input, weekTargets: weekTargets.length ? weekTargets : null, weekLabels: weekLabels.split(',').map(x => x.trim()).filter(Boolean) } }) }, session.token)
-      reset(); setMessage('Нагрузка сохранена. Занятия ещё не созданы.'); reload()
+      reset(); setMessage('Нагрузка сохранена. Занятия ещё не созданы.'); reload(); onChanged()
     } catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
   }
   async function remove() {
     if (!deleting) return
     setError(''); setMessage(''); setBusy(true)
-    try { await api(`/api/planning/workload/${deleting.id}?version=${deleting.version}`, { method: 'DELETE' }, session.token); reset(); setMessage('Запись нагрузки удалена.'); reload() }
+    try { await api(`/api/planning/workload/${deleting.id}?version=${deleting.version}`, { method: 'DELETE' }, session.token); reset(); setMessage('Запись нагрузки удалена.'); reload(); onChanged() }
     catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
   }
   const name = (kind: keyof Data, id: number) => data[kind].find(x => x.id === id)?.name ?? `Удалённая запись №${id}`
@@ -133,7 +153,7 @@ export default function WorkloadPanel({ session, data, loadingCatalog, draftRevi
       ? 'Дисциплина подставлена по совпадению названия. Проверьте её, группу и профиль. Задайте период, длительность и преподавателей.'
       : 'Выберите дисциплину из справочника. Проверьте группу и профиль. Задайте период, длительность и преподавателей.')
   }
-  return <details className="card planning-option"><summary><span className="option-icon" aria-hidden="true">01</span><span className="option-copy"><strong>Учебная нагрузка</strong><small>Укажите дисциплины, группы и количество занятий.</small></span></summary>
+  return <details ref={details} className="card planning-option"><summary><span className="option-icon" aria-hidden="true">01</span><span className="option-copy"><strong>Учебная нагрузка</strong><small>Укажите дисциплины, группы и количество занятий.</small></span></summary>
     <p>Здесь задаются потребности в занятиях для расчёта. Сохранение нагрузки не создаёт и не публикует расписание. Длительность указывается в астрономических минутах.</p>
     {canEdit && <StudyPlanPreview groups={data.groups} onPrepare={prepareStudyPlan} />}
     {canEdit && <ObservedHoursPreview groups={data.groups} onPrepare={(origin, groupId) => { reset(); setInput({ ...blank(), lessonCount: origin.suggestedPairs, participants: groupId ? [{ groupId, subgroup: 0 }] : [], origin }); setAcademicHours(String(origin.suggestedPairs * 2)); setError(''); setMessage('Подготовлена приблизительная оценка. Проверьте исходные данные, группу и подгруппу; задайте дисциплину, вид занятия, период и длительность.') }} />}
@@ -155,10 +175,10 @@ export default function WorkloadPanel({ session, data, loadingCatalog, draftRevi
       {item.input.origin && <p>{item.input.origin.sourceKind === 'observed_schedule' ? 'Приблизительная оценка по расписанию' : 'Основание'}: {item.input.origin.sourceUrl} · строка {item.input.origin.sourceRowId} · исходно {item.input.origin.sourceHours} ч., предложено {item.input.origin.suggestedPairs} пар. Значения нагрузки могли быть изменены вручную.</p>}
       {item.input.origin?.sourceGroupName && <p>При подготовке выбрана группа источника: {item.input.origin.sourceGroupName}{item.input.origin.sourceGroupId ? ` · ID ${item.input.origin.sourceGroupId}` : ''}{item.input.origin.sourceAcademicYear ? ` · ${item.input.origin.sourceAcademicYear}` : ''}. Участники нагрузки могли измениться.</p>}
       {item.input.origin && <details><summary>Исходные поля выбранной строки</summary><p>SHA-256 источника по отчёту: {item.input.origin.sourceSha256}</p><pre className="study-plan-source">{item.input.origin.sourceValuesJson}</pre><details><summary>{item.input.origin.sourceKind === 'observed_schedule' ? 'Исходные наблюдения' : 'Исходные ячейки и ссылки'}</summary><pre className="study-plan-source">{item.input.origin.sourceCellsJson}</pre></details></details>}
-      {canEdit && <div className="actions"><button disabled={busy} onClick={() => { setEditing(item); setDeleting(null); setInput(item.input); setAcademicHours(String(item.input.lessonCount * 2)); setWeekLabels((item.input.weekLabels ?? []).join(', ')); setError(''); setMessage('') }}>Изменить нагрузку №{item.id}</button><button disabled={busy} onClick={() => setDeleting(item)}>Удалить нагрузку №{item.id}</button></div>}
+      {canEdit && <div className="actions"><button disabled={busy} onClick={() => edit(item)}>Изменить нагрузку №{item.id}</button><button disabled={busy} onClick={() => setDeleting(item)}>Удалить нагрузку №{item.id}</button></div>}
     </li>)}</ul>{!items.length && <p>Записей пока нет.</p>}{!!items.length && !filtered.length && <p>По запросу нагрузка не найдена.</p>}{pages > 1 && <div className="actions"><button disabled={busy || visiblePage <= 1} onClick={() => setPage(visiblePage - 1)}>Предыдущая страница нагрузки</button><button disabled={busy || visiblePage >= pages} onClick={() => setPage(visiblePage + 1)}>Следующая страница нагрузки</button></div>}</>}
     {deleting && <div className="card"><p>Удалить нагрузку №{deleting.id}?</p><button disabled={busy} onClick={() => void remove()}>Подтвердить удаление нагрузки</button> <button disabled={busy} onClick={() => setDeleting(null)}>Отмена</button></div>}
-    {canEdit && <form className="card calendar-form workload-form" onSubmit={save}><div className="calendar-form-heading"><div><p className="section-kicker">НАСТРОЙКА НАГРУЗКИ</p><h3>{editing ? `Изменение нагрузки №${editing.id}` : 'Новая нагрузка'}</h3><p>Опишите занятие, выберите участников и подходящих преподавателей.</p></div><span className="calendar-badge">Черновик формы</span></div><fieldset disabled={busy || loading || loadingCatalog}>
+    {canEdit && <form className="card calendar-form workload-form" onSubmit={save}><div className="calendar-form-heading"><div><p className="section-kicker">НАСТРОЙКА НАГРУЗКИ</p><h3 ref={heading} tabIndex={-1}>{editing ? `Изменение нагрузки №${editing.id}` : 'Новая нагрузка'}</h3><p>Опишите занятие, выберите участников и подходящих преподавателей.</p></div><span className="calendar-badge">Черновик формы</span></div><fieldset disabled={busy || loading || loadingCatalog}>
       {input.origin && <p role="note">{input.origin.sourceKind === 'observed_schedule' ? 'Приблизительная оценка по расписанию' : 'Источник: учебный план'}: {input.origin.sourceUrl} · строка {input.origin.sourceRowId} · {input.origin.sourceHours} ч. → {input.origin.suggestedPairs} пар. Текущие значения можно изменить; исходные сведения сохранятся вместе с нагрузкой.</p>}
       {input.origin && !input.origin.sourceKind && <p>Возможные повторы проверяются по загруженным записям и точной версии источника. Обновите нагрузку, если её менял другой диспетчер; похожие строки из другого файла автоматически не сопоставляются.</p>}
       {input.origin?.sourceGroupName && <p>Выбранная группа источника: {input.origin.sourceGroupName}{input.origin.sourceGroupId ? ` · ID ${input.origin.sourceGroupId}` : ''}{input.origin.sourceAcademicYear ? ` · ${input.origin.sourceAcademicYear}` : ''}. Проверьте соответствие участников и подгруппы ниже.</p>}
@@ -206,6 +226,8 @@ export default function WorkloadPanel({ session, data, loadingCatalog, draftRevi
       {input.teacherIds.filter(id => !teachers.some(t => t.id === id)).map(id => <p key={id} role="alert">Преподаватель {name('teachers', id)} удалён или не закреплён за дисциплиной. <button type="button" onClick={() => toggle('teacherIds', id)}>Убрать преподавателя №{id}</button></p>)}
       {input.equipmentIds.filter(id => !data.equipment.some(x => x.id === id)).map(id => <p key={id} role="alert">Оборудование №{id} удалено. <button type="button" onClick={() => toggle('equipmentIds', id)}>Убрать оборудование №{id}</button></p>)}
       <div className="calendar-save"><p>{input.participants.length ? 'Сохранение нагрузки не публикует расписание.' : 'Для сохранения выберите хотя бы одну группу.'}</p><div className="actions"><button type="submit" disabled={!input.participants.length || invalidHours || invalidWeeks}>Сохранить нагрузку</button>{editing && <button type="button" onClick={reset}>Отменить изменение нагрузки</button>}</div></div>
-    </fieldset></form>}
+    </fieldset>
+      {onReturn && <button type="button" disabled={busy} onClick={onReturn}>Вернуться к проверке данных</button>}
+    </form>}
   </details>
 }

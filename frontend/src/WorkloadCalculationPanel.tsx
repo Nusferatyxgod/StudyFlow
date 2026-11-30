@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
-import type { FormEvent } from 'react'
+import { useEffect, useImperativeHandle, useRef, useState } from 'react'
+import type { FormEvent, Ref } from 'react'
 import { api, calculationStream, errorMessage } from './api'
 import type { CalculationProgress, ProgressLesson } from './api'
 import type { Data, Session } from './CatalogPanel'
@@ -28,7 +28,17 @@ function averageStart(sum: number | null, count: number | null) {
   const minutes = Math.round(sum / count)
   return `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`
 }
-export default function WorkloadCalculationPanel({ session, data, onDraftChanged, onAvailabilityChanged }: { session: Session; data: Data; onDraftChanged: () => void; onAvailabilityChanged: () => void }) {
+export type CalculationNavigation = { focusReadiness: () => void; refreshSources: () => void }
+export default function WorkloadCalculationPanel({ session, data, onDraftChanged, onAvailabilityChanged, ref, onEditWorkload, onEditCalendar, navigationError }: {
+  session: Session
+  data: Data
+  onDraftChanged: () => void
+  onAvailabilityChanged: () => void
+  ref: Ref<CalculationNavigation>
+  onEditWorkload: (id: number) => void
+  onEditCalendar: (id: number) => void
+  navigationError: string
+}) {
   const [calendars, setCalendars] = useState<Calendar[]>([])
   const [workloads, setWorkloads] = useState<Workload[]>([])
   const [drafts, setDrafts] = useState<GeneratedDraft[]>([])
@@ -48,6 +58,8 @@ export default function WorkloadCalculationPanel({ session, data, onDraftChanged
   const [resultPage, setResultPage] = useState(1)
   const [selectedResultWeek, setSelectedResultWeek] = useState<(WeekSelection & { calculationId: string }) | null>(null)
   const lessonsHeading = useRef<HTMLHeadingElement | null>(null)
+  const details = useRef<HTMLDetailsElement>(null)
+  const readinessHeading = useRef<HTMLHeadingElement>(null)
   const activeWeek = selectedResultWeek && result?.calculationId === selectedResultWeek.calculationId ? selectedResultWeek : null
   const [calculationProgress, setCalculationProgress] = useState<CalculationProgress | null>(null)
   const [recentPlacements, setRecentPlacements] = useState<{ pass: number; lesson: ProgressLesson }[]>([])
@@ -69,10 +81,28 @@ export default function WorkloadCalculationPanel({ session, data, onDraftChanged
   const [draftPages, setDraftPages] = useState<Record<string, number>>({})
   const [removedPages, setRemovedPages] = useState<Record<string, number>>({})
   const canEdit = ['dispatcher', 'admin'].includes(session.user.role)
+  useImperativeHandle(ref, () => ({
+    focusReadiness() {
+      if (details.current) details.current.open = true
+      readinessHeading.current?.focus()
+    },
+    refreshSources() {
+      activeCalculation.current?.abort()
+      setLoading(true)
+      setDisplayed(null)
+      setRefresh(value => value + 1)
+    },
+  }), [])
   useEffect(() => {
     const controller = new AbortController()
     Promise.all([api<Calendar[]>('/api/planning/calendars', { signal: controller.signal }, session.token), api<Workload[]>('/api/planning/workload', { signal: controller.signal }, session.token), api<GeneratedDraft[]>('/api/planning/generated-drafts', { signal: controller.signal }, session.token)])
-      .then(([c, w, d]) => { setCalendars(c); setWorkloads(w); setDrafts(d); setLoading(false) }).catch(e => { if (!controller.signal.aborted) { setError(errorMessage(e)); setLoading(false) } })
+      .then(([c, w, d]) => {
+        setCalendars(c); setWorkloads(w); setDrafts(d)
+        const ids = new Set(w.map(row => row.id))
+        setCalendarId(id => c.some(row => row.id === id) ? id : 0)
+        setSelected(current => current.filter(id => ids.has(id)))
+        setLoading(false)
+      }).catch(e => { if (!controller.signal.aborted) { setError(errorMessage(e)); setLoading(false) } })
     return () => controller.abort()
   }, [session.token, refresh])
   async function calculate(parameters: CalculationRequest, keepResult = false) {
@@ -210,7 +240,7 @@ export default function WorkloadCalculationPanel({ session, data, onDraftChanged
   ]
   const dayLabel = (date: string) => new Date(`${date}T12:00:00`).toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
   const matchesDraftSearch = (lesson: Lesson) => `${lesson.date} ${lesson.startsAt} ${lesson.endsAt} ${lesson.workloadId} ${lesson.kind} ${lesson.weekLabel ?? ''} ${name('subjects', lesson.subjectId)} ${name('teachers', lesson.teacherId)} ${name('rooms', lesson.roomId)} ${lesson.participants.map(p => name('groups', p.groupId)).join(' ')}`.toLocaleLowerCase('ru-RU').includes(draftSearch.toLocaleLowerCase('ru-RU'))
-  return <details className="card planning-option"><summary><span className="option-icon" aria-hidden="true">04</span><span className="option-copy"><strong>Расчёт по нагрузке</strong><small>Получите черновик, проверьте его и опубликуйте изменения.</small></span></summary>
+  return <details ref={details} className="card planning-option"><summary><span className="option-icon" aria-hidden="true">04</span><span className="option-copy"><strong>Расчёт по нагрузке</strong><small>Получите черновик, проверьте его и опубликуйте изменения.</small></span></summary>
     <p>Выберите сохранённый календарь и нагрузку. Поиск учитывает группы, подгруппы, преподавателей, аудитории, вместимость, оборудование, занятость и ограничения доступности. Полный результат можно сохранить в отдельный черновик, а затем отдельно просмотреть и подтвердить его публикацию.</p>
     {error && <p role="alert" className="error">{error}</p>}<p role="status">{loading ? 'Загружаем данные для расчёта…' : busy ? 'Обрабатываем запрос…' : message}</p>
     <button disabled={busy || loading} onClick={() => { setLoading(true); setDisplayed(null); setCalendarId(0); setSelected([]); setRefresh(x => x + 1) }}>Обновить данные расчёта</button>
@@ -232,7 +262,8 @@ export default function WorkloadCalculationPanel({ session, data, onDraftChanged
       <label className="check"><input type="checkbox" checked={allowUnverifiedCapacity} onChange={e => { setAllowUnverifiedCapacity(e.target.checked); setDisplayed(null) }} />Показать предварительные варианты с непроверенной вместимостью</label><p>Если численность группы или вместимость аудитории неизвестна, такие пары будут явно отмечены. При равном числе размещённых пар поиск предпочитает варианты с проверенной вместимостью. Непроверенные пары нельзя сохранить или опубликовать: сначала уточните справочники и повторите расчёт. Известное превышение вместимости по-прежнему исключается.</p>
       <CalculationReadinessPanel key={[refresh, calendarId, allowUnverifiedCapacity, selected.join(',')].join(':')}
         token={session.token} calendarId={calendarId} workloadIds={selected} allowUnverifiedCapacity={allowUnverifiedCapacity}
-        subjectName={id => name('subjects', id)} />
+        subjectName={id => name('subjects', id)} headingRef={readinessHeading} onEditWorkload={onEditWorkload} onEditCalendar={onEditCalendar} />
+      {navigationError && <p role="alert">{navigationError}</p>}
       <button type="button" disabled={!calendarId || !selected.length || selected.length > 50 || remaining > 200} onClick={() => void calculate(request)}>Рассчитать предварительно</button>
     </fieldset>
     <BackgroundCalculationPanel name={name} remaining={remaining} resultDisabled={busy} token={session.token} canEdit={canEdit} disabled={busy || loading || !calendarId || !selected.length || selected.length > 1000 || remaining > 10000}

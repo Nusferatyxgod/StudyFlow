@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import type { Ref } from 'react'
 import { api, errorMessage } from './api'
 
 type Issue = { code: string; message: string; blocking: boolean; weekStart?: string | null }
@@ -9,12 +10,15 @@ type Readiness = {
   workloadsWithIssues: { workloadId: number; subjectId: number; remaining: number; issues: Issue[] }[]
 }
 
-export default function CalculationReadinessPanel({ token, calendarId, workloadIds, allowUnverifiedCapacity, subjectName }: {
+export default function CalculationReadinessPanel({ token, calendarId, workloadIds, allowUnverifiedCapacity, subjectName, headingRef, onEditWorkload, onEditCalendar }: {
   token: string
   calendarId: number
   workloadIds: number[]
   allowUnverifiedCapacity: boolean
   subjectName: (id: number) => string
+  headingRef: Ref<HTMLHeadingElement>
+  onEditWorkload: (id: number) => void
+  onEditCalendar: (id: number) => void
 }) {
   const [report, setReport] = useState<Readiness | null>(null)
   const [page, setPage] = useState(1)
@@ -44,7 +48,7 @@ export default function CalculationReadinessPanel({ token, calendarId, workloadI
 
   const pages = Math.ceil((report?.workloadsWithIssues.length ?? 0) / 25)
   return <section className="card" aria-label="Готовность к расчёту">
-    <h4>Готовность к расчёту</h4>
+    <h4 ref={headingRef} tabIndex={-1}>Готовность к расчёту</h4>
     <button type="button" disabled={busy || !calendarId || !workloadIds.length} onClick={() => void check()}>
       Проверить исходные данные
     </button>
@@ -59,6 +63,11 @@ export default function CalculationReadinessPanel({ token, calendarId, workloadI
       {!!report.workloadsWithIssues.length && <ul className="catalog-list">
         {report.workloadsWithIssues.slice((page - 1) * 25, page * 25).map(row => <li key={row.workloadId} className="card">
           <strong>№{row.workloadId} · {subjectName(row.subjectId)}</strong>
+          <div className="actions">
+            <button type="button" onClick={() => onEditWorkload(row.workloadId)}>Открыть нагрузку №{row.workloadId}</button>
+            {row.issues.some(issue => issue.code === 'calendar_slots' || issue.code === 'week_slots') &&
+              <button type="button" onClick={() => onEditCalendar(calendarId)}>Открыть календарь №{calendarId}</button>}
+          </div>
           <ul>{row.issues.map(issue => <li key={issue.code + (issue.weekStart ?? '')}>
             <strong>{issue.blocking ? 'Препятствие' : 'Предупреждение'}</strong>
             {issue.weekStart && ` · неделя с ${issue.weekStart}`} · {issue.message}
