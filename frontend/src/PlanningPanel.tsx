@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { FormEvent, Ref } from 'react'
+import type { FormEvent, Ref, RefObject } from 'react'
 import { api, errorMessage } from './api'
 import type { Data, Session } from './CatalogPanel'
 import ImportPanel from './ImportPanel'
@@ -8,6 +8,7 @@ import UnavailabilityPanel from './UnavailabilityPanel'
 import CalendarPanel from './CalendarPanel'
 import WorkloadCalculationPanel from './WorkloadCalculationPanel'
 import type { CalculationNavigation } from './WorkloadCalculationPanel'
+import type { CatalogTarget } from './CalculationReadinessPanel'
 type Input = { groupId: number; teacherId: number; subjectId: number; roomId: number; date: string; startsAt: string; endsAt: string; equipmentIds: number[] }
 type Lesson = { id: number; input: Input }
 type Publication = { revision: number; delivered: boolean; createdAt: string }
@@ -19,7 +20,14 @@ export type SourceEditorProps = {
   onReturn?: () => void
 }
 const blank = (): Input => ({ groupId: 0, teacherId: 0, subjectId: 0, roomId: 0, date: '', startsAt: '09:00', endsAt: '10:30', equipmentIds: [] })
-export default function PlanningPanel({ session, data, loadingCatalog, onCatalogApplied }: { session: Session; data: Data; loadingCatalog: boolean; onCatalogApplied: () => void }) {
+export default function PlanningPanel({ session, data, loadingCatalog, onCatalogApplied, calculation, onOpenCatalog }: {
+  session: Session
+  data: Data
+  loadingCatalog: boolean
+  onCatalogApplied: () => void
+  calculation: RefObject<CalculationNavigation | null>
+  onOpenCatalog: (target: CatalogTarget) => void
+}) {
   const [lessons, setLessons] = useState<Lesson[]>([])
   const [publications, setPublications] = useState<Publication[]>([])
   const [input, setInput] = useState<Input>(blank)
@@ -38,7 +46,6 @@ export default function PlanningPanel({ session, data, loadingCatalog, onCatalog
   const [suggestions, setSuggestions] = useState<Suggestions | null>(null)
   const workloadEditor = useRef<SourceEditor>(null)
   const calendarEditor = useRef<SourceEditor>(null)
-  const calculation = useRef<CalculationNavigation>(null)
   const [openedFromReadiness, setOpenedFromReadiness] = useState<'workload' | 'calendar' | null>(null)
   const [navigationError, setNavigationError] = useState('')
   const canEdit = ['dispatcher', 'admin'].includes(session.user.role)
@@ -105,6 +112,7 @@ export default function PlanningPanel({ session, data, loadingCatalog, onCatalog
     <UnavailabilityPanel session={session} data={data} loadingCatalog={loadingCatalog} availabilityRevision={availabilityRevision} />
     <WorkloadCalculationPanel session={session} data={data} ref={calculation}
       onEditWorkload={id => openSource('workload', id)} onEditCalendar={id => openSource('calendar', id)} navigationError={navigationError}
+      onOpenCatalog={onOpenCatalog}
       onAvailabilityChanged={() => setAvailabilityRevision(value => value + 1)} onDraftChanged={() => setDraftRevision(value => value + 1)} />
     </div>
     <div className="other-methods"><h3>Другие способы работы</h3><p>Добавляйте отдельные занятия вручную или работайте с ранее загруженными данными.</p></div>

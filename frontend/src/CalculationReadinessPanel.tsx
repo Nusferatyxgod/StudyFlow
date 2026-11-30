@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import type { Ref } from 'react'
 import { api, errorMessage } from './api'
 
-type Issue = { code: string; message: string; blocking: boolean; weekStart?: string | null }
+export type CatalogTarget = { kind: 'groups' | 'rooms' | 'subjects'; entryIds?: number[] | null }
+type Issue = { code: string; message: string; blocking: boolean; weekStart?: string | null; catalogTarget?: CatalogTarget | null }
+const catalogAction = { groups: 'Уточнить численность групп', rooms: 'Открыть аудитории', subjects: 'Открыть закрепления преподавателей' }
 type Readiness = {
   checkedWorkloads: number
   pairsToSchedule: number
@@ -10,7 +12,7 @@ type Readiness = {
   workloadsWithIssues: { workloadId: number; subjectId: number; remaining: number; issues: Issue[] }[]
 }
 
-export default function CalculationReadinessPanel({ token, calendarId, workloadIds, allowUnverifiedCapacity, subjectName, headingRef, onEditWorkload, onEditCalendar }: {
+export default function CalculationReadinessPanel({ token, calendarId, workloadIds, allowUnverifiedCapacity, subjectName, headingRef, onEditWorkload, onEditCalendar, onOpenCatalog }: {
   token: string
   calendarId: number
   workloadIds: number[]
@@ -19,6 +21,7 @@ export default function CalculationReadinessPanel({ token, calendarId, workloadI
   headingRef: Ref<HTMLHeadingElement>
   onEditWorkload: (id: number) => void
   onEditCalendar: (id: number) => void
+  onOpenCatalog: (target: CatalogTarget) => void
 }) {
   const [report, setReport] = useState<Readiness | null>(null)
   const [page, setPage] = useState(1)
@@ -67,6 +70,8 @@ export default function CalculationReadinessPanel({ token, calendarId, workloadI
             <button type="button" onClick={() => onEditWorkload(row.workloadId)}>Открыть нагрузку №{row.workloadId}</button>
             {row.issues.some(issue => issue.code === 'calendar_slots' || issue.code === 'week_slots') &&
               <button type="button" onClick={() => onEditCalendar(calendarId)}>Открыть календарь №{calendarId}</button>}
+            {row.issues.map(({ code, catalogTarget }) => catalogTarget &&
+              <button type="button" key={code} onClick={() => onOpenCatalog(catalogTarget)}>{catalogAction[catalogTarget.kind]}</button>)}
           </div>
           <ul>{row.issues.map(issue => <li key={issue.code + (issue.weekStart ?? '')}>
             <strong>{issue.blocking ? 'Препятствие' : 'Предупреждение'}</strong>

@@ -190,9 +190,24 @@ static class PartitionedCalculationChecks
         Check(firstIssues.Select(issue => issue.Code).SequenceEqual(["no_teachers", "unverified_capacity"]) &&
             secondIssues.Any(issue => issue.Code == "week_slots" && issue.WeekStart == first && issue.Blocking),
             "Недельный остаток и отсутствующие преподаватели должны диагностироваться независимо");
+        Check(firstIssues[0].CatalogTarget is { Kind: "subjects", EntryIds: [1] } &&
+            firstIssues[1].CatalogTarget is { Kind: "groups", EntryIds: [1] },
+            "Замечания должны открывать точную дисциплину и группу с неизвестной численностью");
         var preview = CalculationReadiness.Check(input with { Request = input.Request with { AllowUnverifiedCapacity = true } }, CancellationToken.None);
         Check(preview.WorkloadsWithIssues.All(item => item.Issues.Single(issue => issue.Code == "unverified_capacity").Blocking == false) &&
             preview.BlockedWorkloads == 2, "Предварительный режим меняет только строгость проверки вместимости");
+
+        data["groups"] = [data["groups"][0] with { StudentCount = 20 }];
+        var room = data["rooms"][0];
+        data["rooms"] = [room with { Capacity = null }, room with { Id = 2, Capacity = 10 }];
+        var rooms = CalculationReadiness.Check(input, CancellationToken.None);
+        Check(rooms.WorkloadsWithIssues.All(item => item.Issues.Single(issue => issue.Code == "unverified_capacity")
+            .CatalogTarget is { Kind: "rooms", EntryIds: [1] }), "Ссылка на вместимость должна исключать заведомо малую аудиторию");
+
+        data["rooms"] = [room with { Capacity = 10 }];
+        var noRooms = CalculationReadiness.Check(input, CancellationToken.None);
+        Check(noRooms.WorkloadsWithIssues.All(item => item.Issues.Single(issue => issue.Code == "no_rooms")
+            .CatalogTarget is { Kind: "rooms", EntryIds: null }), "При отсутствии подходящих аудиторий открывается весь справочник");
     }
 
     private static void CheckScheduleCompaction()

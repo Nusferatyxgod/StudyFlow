@@ -1,7 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, ApiError, errorMessage } from './api'
 import PlanningPanel from './PlanningPanel'
+import type { CalculationNavigation } from './WorkloadCalculationPanel'
+import type { CatalogTarget } from './CalculationReadinessPanel'
 import { lessonKindLabel } from './lessonKind'
 
 type Kind = 'rooms' | 'groups' | 'teachers' | 'subjects' | 'equipment'
@@ -34,6 +36,12 @@ export default function CatalogPanel() {
   const [page, setPage] = useState(1)
   const [teacherSearch, setTeacherSearch] = useState('')
   const [teacherPage, setTeacherPage] = useState(1)
+  const [catalogVisit, setCatalogVisit] = useState<{ entryIds?: number[] | null } | null>(null)
+  const calculation = useRef<CalculationNavigation>(null)
+  const catalogHeading = useRef<HTMLHeadingElement>(null)
+  const editHeading = useRef<HTMLHeadingElement>(null)
+  const returnButton = useRef<HTMLButtonElement>(null)
+  const focusReturnAfterSave = useRef(false)
   const canEdit = session?.user.role === 'dispatcher' || session?.user.role === 'admin'
   useEffect(() => {
     if (!session) return
@@ -47,8 +55,38 @@ export default function CatalogPanel() {
       })
     return () => controller.abort()
   }, [session, refresh])
+  useEffect(() => {
+    if (busy || !focusReturnAfterSave.current) return
+    focusReturnAfterSave.current = false
+    returnButton.current?.focus()
+  }, [busy])
   function reset() { setDraft(blank()); setEditing(null); setDeleting(null); setTeacherSearch(''); setTeacherPage(1) }
   function reload() { setLoading(true); setError(''); setRefresh(value => value + 1) }
+  function selectKind(next: Kind) {
+    setKind(next); reset(); setSearch(''); setPage(1); setError(''); setMessage('')
+    setCatalogVisit(visit => visit ? {} : null)
+  }
+  function openCatalog(target: CatalogTarget) {
+    if (!canEdit) return
+    const ids = target.entryIds
+    const entry = ids?.length === 1 ? data[target.kind].find(item => item.id === ids[0]) : undefined
+    selectKind(target.kind)
+    if (entry) edit(entry)
+    setCatalogVisit({ entryIds: target.entryIds })
+    setSection('catalog')
+    requestAnimationFrame(() => (entry ? editHeading : catalogHeading).current?.focus())
+  }
+  function openPlanning() {
+    setSection('planning')
+    setCatalogVisit(null)
+    if (catalogVisit) requestAnimationFrame(() => calculation.current?.focusReadiness())
+  }
+  function catalogChanged() {
+    reload()
+    if (!catalogVisit) return
+    calculation.current?.refreshSources()
+    focusReturnAfterSave.current = true
+  }
   function failure(e: unknown) {
     setError(errorMessage(e))
     if (e instanceof ApiError && e.status === 401) { setSession(null); setData(emptyData); reset() }
@@ -57,7 +95,7 @@ export default function CatalogPanel() {
     event.preventDefault(); setBusy(true); setError(''); setMessage('')
     try {
       const result = await api<Session>('/api/auth/login', { method: 'POST', body: JSON.stringify({ login, password }) })
-      setPassword(''); setLoading(true); setSession(result); reset(); setSearch(''); setPage(1)
+      setPassword(''); setLoading(true); setSession(result); reset(); setSearch(''); setPage(1); setCatalogVisit(null)
     } catch (e) { failure(e) }
     finally { setBusy(false) }
   }
@@ -81,7 +119,8 @@ export default function CatalogPanel() {
     }
     try {
       await api(`/api/catalog/${kind}${editing === null ? '' : `/${editing}`}`, { method: editing === null ? 'POST' : 'PUT', body: JSON.stringify(input) }, session.token)
-      setMessage(editing === null ? 'Запись добавлена.' : 'Изменения сохранены.'); setSearch(draft.name); setPage(1); reset(); reload()
+      setMessage(editing === null ? 'Запись добавлена.' : 'Изменения сохранены.')
+      setSearch(catalogVisit?.entryIds ? '' : draft.name); setPage(1); reset(); catalogChanged()
     } catch (e) { failure(e) }
     finally { setBusy(false) }
   }
@@ -90,7 +129,7 @@ export default function CatalogPanel() {
     setBusy(true); setError(''); setMessage('')
     try {
       await api(`/api/catalog/${kind}/${deleting.id}`, { method: 'DELETE' }, session.token)
-      setMessage('Запись удалена.'); reset(); reload()
+      setMessage('Запись удалена.'); reset(); catalogChanged()
     } catch (e) { failure(e) }
     finally { setBusy(false) }
   }
@@ -103,7 +142,9 @@ export default function CatalogPanel() {
   function toggle(field: 'equipmentIds' | 'teacherIds', id: number) {
     setDraft(value => ({ ...value, [field]: value[field].includes(id) ? value[field].filter(x => x !== id) : [...value[field], id] }))
   }
-  const filtered = data[kind].filter(entry => `${entry.name} ${entry.code ?? ''}`.toLocaleLowerCase('ru').includes(search.toLocaleLowerCase('ru')))
+  const targetIds = catalogVisit?.entryIds
+  const scopedEntries = targetIds ? data[kind].filter(entry => targetIds.includes(entry.id)) : data[kind]
+  const filtered = scopedEntries.filter(entry => `${entry.name} ${entry.code ?? ''}`.toLocaleLowerCase('ru').includes(search.toLocaleLowerCase('ru')))
   const pages = Math.max(1, Math.ceil(filtered.length / 25))
   const visiblePage = Math.min(page, pages)
   const matchingTeachers = data.teachers.filter(teacher => teacher.name.toLocaleLowerCase('ru').includes(teacherSearch.toLocaleLowerCase('ru')))
@@ -121,12 +162,18 @@ export default function CatalogPanel() {
       <button type="submit" disabled={busy}>{busy ? 'Входим…' : 'Войти'}</button>
     </form> : <>
       <div className="toolbar"><p>{session.user.displayName} · {canEdit ? 'Редактирование доступно' : 'Только просмотр'}</p><button onClick={signOut} disabled={busy}>Выйти</button></div>
-      <nav aria-label="Управление"><button aria-pressed={section === 'catalog'} onClick={() => setSection('catalog')}>Управление справочниками</button> <button aria-pressed={section === 'planning'} onClick={() => setSection('planning')}>Планирование</button></nav>
-      <div hidden={section !== 'planning'}>{section === 'planning' && <PlanningPanel session={session} data={data} loadingCatalog={loading} onCatalogApplied={reload} />}</div>
+      <nav aria-label="Управление"><button aria-pressed={section === 'catalog'} onClick={() => setSection('catalog')}>Управление справочниками</button> <button aria-pressed={section === 'planning'} disabled={busy && !!catalogVisit} onClick={openPlanning}>Планирование</button></nav>
+      <div hidden={section !== 'planning'}>{(section === 'planning' || catalogVisit) && <PlanningPanel session={session} data={data} loadingCatalog={loading}
+        onCatalogApplied={reload} calculation={calculation} onOpenCatalog={openCatalog} />}</div>
       <div hidden={section !== 'catalog'}>
-      <nav aria-label="Справочники" className="tabs">{kinds.map(k => <button key={k} aria-pressed={kind === k} disabled={busy} onClick={() => { setKind(k); reset(); setSearch(''); setPage(1); setError(''); setMessage('') }}>{labels[k]}</button>)}</nav>
-      <div className="toolbar"><h2>{labels[kind]}</h2><button onClick={reload} disabled={busy || loading}>Обновить справочники</button></div>
+      {catalogVisit && <button type="button" ref={returnButton} disabled={busy} onClick={openPlanning}>Вернуться к проверке данных</button>}
+      <nav aria-label="Справочники" className="tabs">{kinds.map(k => <button key={k} aria-pressed={kind === k} disabled={busy} onClick={() => selectKind(k)}>{labels[k]}</button>)}</nav>
+      <div className="toolbar"><h2 ref={catalogHeading} tabIndex={-1}>{labels[kind]}</h2><button onClick={reload} disabled={busy || loading}>Обновить справочники</button></div>
       <p role="status">{loading ? 'Загружаем справочники…' : ''}</p>
+      {catalogVisit?.entryIds && <div className="toolbar">
+        <p>{!loading && !scopedEntries.length ? 'Записи из замечания недоступны. Обновите справочник или выберите другую запись.' : 'Показаны записи из замечания.'}</p>
+        <button type="button" disabled={busy} onClick={() => { setCatalogVisit({}); setSearch(''); setPage(1) }}>Показать весь справочник</button>
+      </div>}
       <label>Поиск в справочнике<input value={search} onChange={e => { setSearch(e.target.value); setPage(1) }} /></label>
       {!loading && <ul className="catalog-list">{filtered.slice((visiblePage - 1) * 25, visiblePage * 25).map(entry => <li key={entry.id} className="card">
         <h3>{entry.name}</h3>
@@ -148,7 +195,7 @@ export default function CatalogPanel() {
       {!loading && <><p>Найдено: {filtered.length} из {data[kind].length} · страница {visiblePage} из {pages}.</p><button disabled={busy || visiblePage <= 1} onClick={() => setPage(visiblePage - 1)}>Предыдущие записи справочника</button> <button disabled={busy || visiblePage >= pages} onClick={() => setPage(visiblePage + 1)}>Следующие записи справочника</button></>}
       {deleting && <div className="card" role="group" aria-label="Подтверждение удаления"><p>Удалить «{deleting.name}»?</p>{kind === 'teachers' && <p>Закрепления этого преподавателя будут сняты. Дисциплины сохранятся; опубликованное расписание обновляется отдельной публикацией.</p>}<button onClick={remove} disabled={busy}>Подтвердить удаление</button> <button onClick={() => setDeleting(null)} disabled={busy}>Отмена</button></div>}
       {canEdit && <form onSubmit={save} className="card">
-        <h2>{editing === null ? 'Новая запись' : 'Изменение записи'}</h2>
+        <h2 ref={editHeading} tabIndex={-1}>{editing === null ? 'Новая запись' : 'Изменение записи'}</h2>
         <fieldset disabled={busy || loading}>
           <label htmlFor="entry-name">{kind === 'teachers' ? 'ФИО преподавателя' : 'Название'}</label><input id="entry-name" value={draft.name} onChange={e => setDraft({ ...draft, name: e.target.value })} required maxLength={150} />
           {kind === 'rooms' && <>

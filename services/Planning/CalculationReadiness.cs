@@ -1,4 +1,5 @@
-record ReadinessIssue(string Code, string Message, bool Blocking, DateOnly? WeekStart = null);
+record ReadinessCatalogTarget(string Kind, int[]? EntryIds = null);
+record ReadinessIssue(string Code, string Message, bool Blocking, DateOnly? WeekStart = null, ReadinessCatalogTarget? CatalogTarget = null);
 record WorkloadReadiness(int WorkloadId, int SubjectId, int Remaining, ReadinessIssue[] Issues);
 record ReadinessReport(int CheckedWorkloads, int PairsToSchedule, int BlockedWorkloads, WorkloadReadiness[] WorkloadsWithIssues);
 
@@ -25,10 +26,11 @@ static class CalculationReadiness
                 issues.Add(new("missing_group", "Одна из групп удалена. Уточните участников в записи нагрузки.", true));
             if (resources.MissingEquipment)
                 issues.Add(new("missing_equipment", "Одна из позиций оборудования удалена. Уточните требования в записи нагрузки.", true));
+            var subject = resources.MissingSubject ? null : new ReadinessCatalogTarget("subjects", [workload.SubjectId]);
             if (workload.TeacherIds.Length == 0)
-                issues.Add(new("no_teachers", "Добавьте допустимого преподавателя в запись нагрузки.", true));
+                issues.Add(new("no_teachers", "Добавьте допустимого преподавателя в запись нагрузки.", true, CatalogTarget: subject));
             else if (resources.Teachers.Length != workload.TeacherIds.Length)
-                issues.Add(new("invalid_teachers", "Уточните список преподавателей. Все выбранные преподаватели должны быть закреплены за дисциплиной.", true));
+                issues.Add(new("invalid_teachers", "Уточните список преподавателей. Все выбранные преподаватели должны быть закреплены за дисциплиной.", true, CatalogTarget: subject));
 
             if (!resources.MissingEquipment && resources.Groups.All(group => group is not null))
             {
@@ -37,19 +39,24 @@ static class CalculationReadiness
                 if (eligible.Length == 0)
                 {
                     if (workload.EquipmentIds.Length > 0 && !rooms.Any(room => WorkloadResources.MeetsEquipment(workload, room)))
-                        issues.Add(new("equipment_unavailable", "Уточните оснащение аудиторий или требуемое оборудование. Подходящего подтверждённого оснащения в справочнике нет.", true));
+                        issues.Add(new("equipment_unavailable", "Уточните оснащение аудиторий или требуемое оборудование. Подходящего подтверждённого оснащения в справочнике нет.", true, CatalogTarget: new("rooms")));
                     else
-                        issues.Add(new("no_rooms", "В справочнике нет подходящей аудитории по численности участников и оснащению.", true));
+                        issues.Add(new("no_rooms", "В справочнике нет подходящей аудитории по численности участников и оснащению.", true, CatalogTarget: new("rooms")));
                 }
                 else if (!eligible.Any(room => CapacityPolicy.Allows(resources.Groups, room, allowUnchecked: false, out _)))
                 {
-                    var detail = resources.Groups.Any(group => group!.StudentCount is null)
+                    var unknownGroups = resources.Groups.Where(group => group!.StudentCount is null)
+                        .Select(group => group!.Id).Distinct().ToArray();
+                    var detail = unknownGroups.Length > 0
                         ? "Укажите численность выбранных групп в справочнике."
                         : "Укажите вместимость подходящих аудиторий в справочнике.";
+                    var target = unknownGroups.Length > 0
+                        ? new ReadinessCatalogTarget("groups", unknownGroups)
+                        : new ReadinessCatalogTarget("rooms", eligible.Length <= 100 ? eligible.Select(room => room.Id).ToArray() : null);
                     var unverified = input.Request.AllowUnverifiedCapacity;
                     issues.Add(new("unverified_capacity", detail + (unverified
                         ? " До уточнения возможны только предварительные варианты."
-                        : " Для расчёта нужна подтверждённая вместимость."), !unverified));
+                        : " Для расчёта нужна подтверждённая вместимость."), !unverified, CatalogTarget: target));
                 }
             }
 
