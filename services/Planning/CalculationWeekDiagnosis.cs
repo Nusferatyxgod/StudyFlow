@@ -1,7 +1,8 @@
 using StudyFlow.Shared;
 
 record WeekCandidate(DateOnly Date, TimeOnly StartsAt, TimeOnly EndsAt, int TeacherId, int RoomId, bool CapacityUnchecked);
-record WeekRejection(string Kind, int Count, WeekCandidate Example, string Detail);
+record UnavailabilityReference(int Id, int Version);
+record WeekRejection(string Kind, int Count, WeekCandidate Example, string Detail, UnavailabilityReference? Restriction);
 record WeekSuggestion(WeekCandidate Candidate, string[] Warnings);
 record WeekPlacementDiagnosis(int Checked, bool LimitReached, string? SetupIssue, WeekRejection[] Rejections, WeekSuggestion[] Suggestions);
 
@@ -63,10 +64,10 @@ sealed class CalculationWeekDiagnosis(PreparedCalculation input, IReadOnlyList<C
         var count = 0;
 
         WeekPlacementDiagnosis Result(bool limitReached) => new(count, limitReached, null, rejections.Values.ToArray(), suggestions.ToArray());
-        void Reject(string kind, WeekCandidate example, string detail)
+        void Reject(string kind, WeekCandidate example, string detail, UnavailabilityItem? block = null)
         {
             rejections[kind] = rejections.TryGetValue(kind, out var previous)
-                ? previous with { Count = previous.Count + 1 } : new(kind, 1, example, detail);
+                ? previous with { Count = previous.Count + 1 } : new(kind, 1, example, detail, block is null ? null : new(block.Id, block.Version));
         }
 
         foreach (var slot in matching)
@@ -81,12 +82,12 @@ sealed class CalculationWeekDiagnosis(PreparedCalculation input, IReadOnlyList<C
                 var candidate = new WeekCandidate(slot.Date, slot.Start, end, teacher.Id, room.Id, room.Unchecked);
                 var manual = new LessonInput(workload.Participants[0].GroupId, teacher.Id, workload.SubjectId, room.Id,
                     slot.Date, slot.Start, end, workload.EquipmentIds);
-                if (UnavailabilityStore.Conflict(manual, groupBlocks, workload.Participants) is { } groupIssue)
-                    Reject("groupUnavailable", candidate, groupIssue);
-                else if (UnavailabilityStore.Conflict(manual, teacherBlocks[teacher.Id], workload.Participants) is { } teacherIssue)
-                    Reject("teacherUnavailable", candidate, teacherIssue);
-                else if (UnavailabilityStore.Conflict(manual, roomBlocks[room.Id], workload.Participants) is { } roomIssue)
-                    Reject("roomUnavailable", candidate, roomIssue);
+                if (UnavailabilityStore.BlockingItem(manual, groupBlocks, workload.Participants) is { } groupIssue)
+                    Reject("groupUnavailable", candidate, UnavailabilityStore.Describe(groupIssue), groupIssue);
+                else if (UnavailabilityStore.BlockingItem(manual, teacherBlocks[teacher.Id], workload.Participants) is { } teacherIssue)
+                    Reject("teacherUnavailable", candidate, UnavailabilityStore.Describe(teacherIssue), teacherIssue);
+                else if (UnavailabilityStore.BlockingItem(manual, roomBlocks[room.Id], workload.Participants) is { } roomIssue)
+                    Reject("roomUnavailable", candidate, UnavailabilityStore.Describe(roomIssue), roomIssue);
                 else
                 {
                     var proposed = new OccupiedLesson("проверка варианта", 0, slot.Date.ToString("yyyy-MM-dd"),

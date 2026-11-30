@@ -25,6 +25,7 @@ export default function PlanningPanel({ session, data, loadingCatalog, onCatalog
   const [message, setMessage] = useState('')
   const [validationWarnings, setValidationWarnings] = useState<string[]>([])
   const [refresh, setRefresh] = useState(0)
+  const [availabilityRevision, setAvailabilityRevision] = useState(0)
   const [draftRevision, setDraftRevision] = useState(0)
   const [intervals, setIntervals] = useState('09:00-10:30, 10:45-12:15')
   const [suggestions, setSuggestions] = useState<Suggestions | null>(null)
@@ -76,8 +77,8 @@ export default function PlanningPanel({ session, data, loadingCatalog, onCatalog
     <div className="planning-sections">
     <WorkloadPanel session={session} data={data} loadingCatalog={loadingCatalog} draftRevision={draftRevision} />
     <CalendarPanel session={session} />
-    <UnavailabilityPanel session={session} data={data} loadingCatalog={loadingCatalog} />
-    <WorkloadCalculationPanel session={session} data={data} onDraftChanged={() => setDraftRevision(value => value + 1)} />
+    <UnavailabilityPanel session={session} data={data} loadingCatalog={loadingCatalog} availabilityRevision={availabilityRevision} />
+    <WorkloadCalculationPanel session={session} data={data} onAvailabilityChanged={() => setAvailabilityRevision(value => value + 1)} onDraftChanged={() => setDraftRevision(value => value + 1)} />
     </div>
     <div className="other-methods"><h3>Другие способы работы</h3><p>Добавляйте отдельные занятия вручную или работайте с ранее загруженными данными.</p></div>
     <ImportPanel session={session} data={data} onCatalogApplied={onCatalogApplied} />

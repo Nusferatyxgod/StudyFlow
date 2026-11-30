@@ -28,6 +28,8 @@ static class WeekDiagnosisChecks
             result.Rejections.Single(r => r.Kind == "occupied").Count != 2 ||
             !result.Rejections.Single(r => r.Kind == "occupied").Detail.Contains("предложенная нагрузка №2") ||
             result.Rejections.Single(r => r.Kind == "teacherUnavailable").Example.Date != monday.AddDays(1) ||
+            result.Rejections.Single(r => r.Kind == "teacherUnavailable").Restriction != new UnavailabilityReference(2, 1) ||
+            result.Rejections.Single(r => r.Kind == "occupied").Restriction is not null ||
             result.Rejections.Single(r => r.Kind == "roomUnavailable").Example.Date != monday.AddDays(2) ||
             result.Rejections.Single(r => r.Kind == "groupUnavailable").Example.Date != monday.AddDays(3))
             throw new Exception("Недельная диагностика не соответствует занятости, ресурсам и подгруппам.");

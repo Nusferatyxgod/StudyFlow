@@ -57,7 +57,7 @@ test('Фоновый результат доступен после закрыт
   await panel.scrollIntoViewIfNeeded()
   await panel.screenshot({ path: '../output/playwright/background-calculation.png' })
 
-  await planning('unavailability', { kind: 'teachers', resourceId: teacher, date: '2038-09-06',
+  const restriction = await planning('unavailability', { kind: 'teachers', resourceId: teacher, date: '2038-09-06',
     startsAt: '09:00', endsAt: '10:30', reason: 'Учебное совещание' })
   await page.getByLabel('Календарь расчёта').selectOption(String(calendar))
   await page.getByLabel('Поиск нагрузки для расчёта').fill(tag)
@@ -72,4 +72,27 @@ test('Фоновый результат доступен после закрыт
   await expect(overview.locator('.week-diagnosis').getByText(/Учебное совещание/)).toBeVisible()
   await expect(overview.getByText('Свободные варианты для одной пары')).toHaveCount(0)
   await overview.screenshot({ path: '../output/playwright/calculation-week-diagnosis.png' })
+
+  const restrictionPath = `/api/planning/unavailability/${restriction}`
+  const original = await (await request.get(restrictionPath, { headers })).json()
+  const concurrent = await request.put(restrictionPath, { headers, data: {
+    version: original.version, input: { ...original.input, reason: 'Уточнённое совещание' }
+  } })
+  expect(concurrent.ok()).toBeTruthy()
+  await overview.getByRole('button', { name: `Открыть ограничение №${restriction}` }).click()
+  const editor = overview.getByRole('region', { name: `Изменить ограничение №${restriction}` })
+  await expect(editor).toBeFocused()
+  await expect(editor.getByRole('note')).toContainText('После расчёта ограничение изменилось')
+  await expect(editor.getByLabel('Причина недоступности')).toHaveValue('Уточнённое совещание')
+  await expect(editor.getByRole('button', { name: 'Сохранить ограничение', exact: true })).toBeDisabled()
+  await editor.getByRole('button', { name: 'Редактировать актуальную версию' }).click()
+  await editor.getByLabel('Начало недоступности').fill('11:00')
+  await editor.getByLabel('Конец недоступности').fill('12:30')
+  await editor.screenshot({ path: '../output/playwright/calculation-restriction-editor.png' })
+  await editor.getByRole('button', { name: 'Сохранить ограничение', exact: true }).click()
+  await expect(overview.getByText('Ограничение изменено. Запустите новый расчёт с актуальными данными.')).toBeVisible()
+  const adjusted = await request.post('/api/planning/workload-calculation/preview', { headers,
+    data: { calendarId: calendar, workloadIds: [workload] } })
+  expect(adjusted.ok()).toBeTruthy()
+  expect((await adjusted.json()).placed).toHaveLength(1)
 })

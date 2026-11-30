@@ -32,6 +32,7 @@ routes.MapPost("/workload",(WorkloadChange input,WorkloadStore store,HttpContext
 routes.MapPut("/workload/{id:int}",(int id,WorkloadChange input,WorkloadStore store,HttpContext http,CancellationToken ct)=>store.Save(id,input,http,ct));
 routes.MapDelete("/workload/{id:int}",(int id,int version,WorkloadStore store,CancellationToken ct)=>store.Delete(id,version,ct));
 routes.MapGet("/unavailability",(UnavailabilityStore store,CancellationToken ct)=>store.List(ct));
+routes.MapGet("/unavailability/{id:int}",(int id,UnavailabilityStore store,CancellationToken ct)=>store.Find(id,ct));
 routes.MapPost("/unavailability",(UnavailabilityChange input,UnavailabilityStore store,HttpContext http,CancellationToken ct)=>store.Save(null,input,http,ct));
 routes.MapPut("/unavailability/{id:int}",(int id,UnavailabilityChange input,UnavailabilityStore store,HttpContext http,CancellationToken ct)=>store.Save(id,input,http,ct));
 routes.MapDelete("/unavailability/{id:int}",(int id,int version,UnavailabilityStore store,CancellationToken ct)=>store.Delete(id,version,ct));

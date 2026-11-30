@@ -22,7 +22,7 @@ function averageStart(sum: number | null, count: number | null) {
   const minutes = Math.round(sum / count)
   return `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`
 }
-export default function WorkloadCalculationPanel({ session, data, onDraftChanged }: { session: Session; data: Data; onDraftChanged: () => void }) {
+export default function WorkloadCalculationPanel({ session, data, onDraftChanged, onAvailabilityChanged }: { session: Session; data: Data; onDraftChanged: () => void; onAvailabilityChanged: () => void }) {
   const [calendars, setCalendars] = useState<Calendar[]>([])
   const [workloads, setWorkloads] = useState<Workload[]>([])
   const [drafts, setDrafts] = useState<GeneratedDraft[]>([])
@@ -214,6 +214,7 @@ export default function WorkloadCalculationPanel({ session, data, onDraftChanged
       {result.preferEarlier && <p>Среднее время начала предложенных занятий: первый проход — {averageStart(result.searchReport.initialStartMinutes, result.searchReport.initialPlaced)}, результат — {averageStart(result.searchReport.resultStartMinutes, result.searchReport.resultPlaced)}. Округлено до минуты; если количество занятий различается, средние напрямую несопоставимы.</p>}</>}
       {result.alreadyScheduled.some(item => item.count > 0) && <><h4>Уже сохранено в черновиках</h4><ul>{result.alreadyScheduled.filter(item => item.count > 0).map(item => <li key={item.workloadId}>Нагрузка №{item.workloadId}: {item.count} из {item.target} занятий.</li>)}</ul></>}
       {!!result.weekCoverage?.length && <CalculationWeekOverview key={result.calculationId} coverage={result.weekCoverage} name={name}
+        restrictionEditor={canEdit ? { data, token: session.token, onChanged: onAvailabilityChanged } : undefined}
         onShow={selection => {
           setSelectedResultWeek({ ...selection, calculationId: result.calculationId })
           setResultGroup(0); setResultPage(1)

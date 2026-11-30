@@ -500,7 +500,11 @@ assert len(stream_preview['placed'])==1 and stream_preview['placed'][0]['roomId'
 other_group_block=request('PUT',f"/api/planning/unavailability/{group_block_saved['id']}",{'version':1,'input':{**group_block,'resourceId':groups[1],'subgroup':0}},dispatcher)
 blocked_stream=request('POST','/api/planning/workload-calculation/preview',{'calendarId':created_calendar['id'],'workloadIds':[stream_work['id']]},dispatcher)
 assert not blocked_stream['placed'] and blocked_stream['unplaced'][0]['count']==1,blocked_stream
+group_block_path = f"/api/planning/unavailability/{group_block_saved['id']}"
+assert request('GET', group_block_path, token=dispatcher) == other_group_block
+request('PUT', group_block_path, {'version': 1, 'input': group_block}, dispatcher, 409)
 request('DELETE',f"/api/planning/unavailability/{group_block_saved['id']}?version={other_group_block['version']}",token=dispatcher,expected=204)
+request('GET', group_block_path, token=dispatcher, expected=404)
 stream_draft=request('POST',f"/api/planning/workload-calculation/{stream_preview['calculationId']}/apply",token=dispatcher)
 stream=next(x for x in request('GET','/api/planning/generated-drafts',token=dispatcher) if x['id']==stream_draft['id'])
 assert stream['lessons'][0]['participants']==work['participants']
