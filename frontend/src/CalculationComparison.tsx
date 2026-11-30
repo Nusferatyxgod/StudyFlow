@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useId, useMemo, useState } from 'react'
 import { api, errorMessage } from './api'
 import { mondayOf } from './academicWeek'
 import type { Result } from './WorkloadCalculationPanel'
@@ -65,9 +65,10 @@ function compare(before: CalculationBaseline, after: CalculationBaseline) {
   return { changes, rows, old, current }
 }
 
-export default function CalculationComparison({ original, jobId, token, current, name }: {
-  original?: CalculationBaseline; jobId?: string; token: string; current: Result; name: (kind: keyof Data, id: number) => string
+export default function CalculationComparison({ original, jobId, token, current, name, title = 'Сравнение с исходным расчётом' }: {
+  original?: CalculationBaseline; jobId?: string; token: string; current: Result; name: (kind: keyof Data, id: number) => string; title?: string
 }) {
+  const titleId = useId()
   const [loaded, setLoaded] = useState<CalculationBaseline | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -89,8 +90,8 @@ export default function CalculationComparison({ original, jobId, token, current,
   const pages = Math.max(1, Math.ceil(changes.length / 25))
   const visiblePage = Math.min(pages, page)
 
-  return <section className="week-overview comparison-panel" aria-labelledby="comparison-title">
-    <h4 id="comparison-title">Сравнение с исходным расчётом</h4>
+  return <section className="week-overview comparison-panel" aria-labelledby={titleId}>
+    <h4 id={titleId}>{title}</h4>
     {!difference && <button type="button" disabled={loading} onClick={() => void loadBaseline()}>
       {loading ? 'Загружаем исходный вариант…' : 'Сравнить варианты'}
     </button>}

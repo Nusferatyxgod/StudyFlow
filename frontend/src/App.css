@@ -96,6 +96,9 @@ form input, form select { margin-bottom: .75rem; }select { max-width: 100%; }fie
 .week-diagnosis ul { list-style: disc; padding-inline-start: 22px; }
 .week-diagnosis li { display: list-item; border: 0; padding: 4px 0; }
 .comparison-table { max-height: 18rem; overflow: auto; margin-block: 12px; }
+.saved-comparison-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 10px; }
+.saved-comparison-fields label { display: grid; gap: 6px; min-width: 0; }
+.saved-comparison-fields select { width: 100%; margin: 0; }
 .comparison-table table { width: 100%; border-collapse: collapse; text-align: left; }
 .comparison-table caption { text-align: left; font-weight: 700; padding-block: 8px; }
 .comparison-table th, .comparison-table td { padding: 8px 10px; border-bottom: 1px solid #e3e8f0; }

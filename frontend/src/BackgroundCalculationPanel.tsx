@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react'
 import { api, errorMessage } from './api'
+import SavedCalculationComparison from './SavedCalculationComparison'
+import type { Data } from './CatalogPanel'
 import type { CalculationRequest, Result } from './WorkloadCalculationPanel'
 
 type Job = { id: string; status: string; phase: string; placed: number; total: number; solverSeconds: number; hasBaseline?: boolean; attempts: number; elapsedMs: number; createdAt: string; error: string | null }
 const states: Record<string, string> = { queued: 'В очереди', running: 'Выполняется', pausing: 'Останавливается', paused: 'Остановлен', completed: 'Завершён', failed: 'Ошибка' }
 
 export default function BackgroundCalculationPanel({ token, canEdit, disabled, resultDisabled, remaining, name, request, recentJobId, onResult }: {
-  token: string; canEdit: boolean; disabled: boolean; resultDisabled: boolean; remaining: number; name: (kind: 'subjects' | 'teachers' | 'rooms', id: number) => string; request: CalculationRequest; recentJobId: string | null; onResult: (result: Result, jobId: string, hasBaseline: boolean) => void
+  token: string; canEdit: boolean; disabled: boolean; resultDisabled: boolean; remaining: number; name: (kind: keyof Data, id: number) => string; request: CalculationRequest; recentJobId: string | null; onResult: (result: Result, jobId: string, hasBaseline: boolean) => void
 }) {
   const [jobs, setJobs] = useState<Job[]>([])
   const [seconds, setSeconds] = useState(60)
@@ -17,6 +19,7 @@ export default function BackgroundCalculationPanel({ token, canEdit, disabled, r
   const [checkpoint, setCheckpoint] = useState<{ id: string; lessons: Result['placed']; warnings: string[] } | null>(null)
   const [checkpointPage, setCheckpointPage] = useState(1)
   const partitioned = request.workloadIds.length > 50 || remaining > 200
+  const completedJobs = jobs.filter(job => job.status === 'completed')
   const checkpointPages = Math.max(1, Math.ceil((checkpoint?.lessons.length ?? 0) / 50))
   const visibleCheckpointPage = Math.min(checkpointPage, checkpointPages)
   const checkpointLessons = [...(checkpoint?.lessons ?? [])]
@@ -58,6 +61,7 @@ export default function BackgroundCalculationPanel({ token, canEdit, disabled, r
     {loading && <p role="status">Загружаем задачи…</p>}
     {!loading && !jobs.length && <p>Фоновых задач пока нет.</p>}
     <p>Последние 30 задач. Перед сохранением в черновик результат повторно проверяется по актуальным данным.</p>
+    {completedJobs.length >= 2 && <SavedCalculationComparison jobs={completedJobs} token={token} name={name} />}
     <ul>{jobs.map(job => <li key={job.id} data-job-id={job.id}>
       <p>{job.id === recentJobId && <strong>Повторный запуск · </strong>}<strong>{states[job.status] ?? job.status}</strong> · {new Date(job.createdAt).toLocaleString('ru-RU')} · размещено {job.placed} из {job.total} · попытка {job.attempts} · {Math.round(job.elapsedMs / 1000)} с</p>
       {job.error && <p>{job.error}</p>}
