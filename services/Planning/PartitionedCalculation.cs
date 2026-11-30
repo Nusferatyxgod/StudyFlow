@@ -60,7 +60,7 @@ static class PartitionedCalculation
             var secondsLeft = Math.Max(1, (int)Math.Ceiling(solverSeconds - watch.Elapsed.TotalSeconds));
             // Одна сложная часть не получает всё время многосоставной задачи.
             var result = WorkloadCalculation.Calculate(local, id, linked.Token, null, Math.Min(5, secondsLeft), seed,
-                candidate => Accept(fixedLessons, candidate));
+                candidate => Accept(fixedLessons, candidate), includeWeekCoverage: false);
             Accept(fixedLessons, new(result.Snapshot.Placed, result.Snapshot.Warnings));
             kernelLimit |= JsonSerializer.SerializeToElement(result.Response, CalculationJobs.Json)
                 .GetProperty("searchReport").GetProperty("limitReached").GetBoolean();
@@ -138,7 +138,8 @@ static class PartitionedCalculation
                 initialNewDays = (int?)null, resultNewDays = (int?)null, initialGroupDays = (int?)null, resultGroupDays = (int?)null,
                 initialGaps = (int?)null, resultGaps = (int?)null, initialStartMinutes = (int?)null, resultStartMinutes = (int?)null },
             partitionReport, calendarId = snapshot.CalendarId, calendarVersion = snapshot.CalendarVersion,
-            workloadVersions = snapshot.WorkloadVersions, placed = snapshot.Placed, unplaced, warnings = snapshot.Warnings,
+            workloadVersions = snapshot.WorkloadVersions, placed = snapshot.Placed, unplaced,
+            weekCoverage = CalculationWeekCoverage.Build(input, current, unplaced), warnings = snapshot.Warnings,
             alreadyScheduled = input.Workloads.Select(w => new { workloadId = w.Id, count = input.Assigned.GetValueOrDefault(w.Id), target = w.Input.LessonCount }),
             notice = "Расчёт по частям с общей занятостью ресурсов. Полный результат можно отдельно сохранить в черновик после повторной проверки актуальных данных. Публикация не выполняется."
         });

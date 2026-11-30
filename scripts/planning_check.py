@@ -249,11 +249,23 @@ partial = request('POST', '/api/planning/workload-calculation/preview', target_r
 assert [p['date'] for p in partial['placed']] == ['2026-10-05'], partial
 assert partial['unplaced'][0]['weeks'] == [
     {'weekStart': '2026-10-12', 'count': 2, 'reason': 'В этой неделе нет подходящих интервалов в календаре.'}], partial
+assert partial['weekCoverage'] == [{
+    'workloadId': target_work['id'], 'subjectId': target_input['subjectId'], 'kind': target_input['kind'],
+    'participants': target_input['participants'], 'weeks': [
+        {'weekStart': '2026-10-05', 'label': None, 'planned': 1, 'assigned': 0, 'placed': 1, 'reason': None},
+        {'weekStart': '2026-10-12', 'label': None, 'planned': 2, 'assigned': 0, 'placed': 0,
+         'reason': 'В этой неделе нет подходящих интервалов в календаре.'}
+    ]
+}], partial
 request('POST', f"/api/planning/workload-calculation/{partial['calculationId']}/apply", token=dispatcher, expected=409)
 target_request['calendarId'] = weekly_calendar['id']
 complete = request('POST', '/api/planning/workload-calculation/preview', target_request, dispatcher)
 assert not complete['unplaced'] and [p['date'] for p in complete['placed']] == ['2026-10-05', '2026-10-12', '2026-10-13'], complete
 target_draft = request('POST', f"/api/planning/workload-calculation/{complete['calculationId']}/apply", token=dispatcher)
+repeat = request('POST', '/api/planning/workload-calculation/preview', target_request, dispatcher)
+assert not repeat['placed'] and not repeat['unplaced'], repeat
+assert [(week['planned'], week['assigned'], week['placed']) for week in repeat['weekCoverage'][0]['weeks']] == [
+    (1, 1, 0), (2, 2, 0)], repeat
 target_root = f"/api/planning/generated-drafts/{target_draft['id']}"
 first_target = f"{target_root}/lessons/{target_work['id']}/1"
 request('PUT', first_target, weekly_edit, dispatcher, 409)

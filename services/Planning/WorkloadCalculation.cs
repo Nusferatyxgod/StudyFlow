@@ -157,7 +157,7 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
 
     internal static ComputedCalculation Calculate(PreparedCalculation prepared, Guid calculationId, CancellationToken ct,
         Action<CalculationProgress>? progress = null, int solverSeconds = 5,
-        CalculationCheckpoint? resume = null, Action<CalculationCheckpoint>? checkpoint = null)
+        CalculationCheckpoint? resume = null, Action<CalculationCheckpoint>? checkpoint = null, bool includeWeekCoverage = true)
     {
         var request = prepared.Request;
         var calendar = prepared.Calendar;
@@ -365,13 +365,14 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
         ct.ThrowIfCancellationRequested();
         progress?.Invoke(new("saving", Placed: finalPlaced.Count));
         finalUnplaced = DescribeUnplacedWeeks(prepared, finalPlaced, finalUnplaced).ToList();
+        var weekCoverage = includeWeekCoverage ? CalculationWeekCoverage.Build(prepared, finalPlaced, finalUnplaced) : [];
         var snapshot = new WorkloadCalculationSnapshot(calendar.Id, calendar.Version, workloads.Select(w => new WorkloadVersion(w.Id, w.Version)).ToArray(), finalPlaced.ToArray(), finalUnplaced.ToArray(), finalWarnings.ToArray(), workloads.ToDictionary(w => w.Id, w => assigned.GetValueOrDefault(w.Id)));
         return new(snapshot, new { calculationId, searchMethod, spreadAcrossDays = request.SpreadAcrossDays, spreadGroupDays = request.SpreadGroupDays, minimizeGroupGaps = request.MinimizeGroupGaps, preferEarlier = request.PreferEarlier, allowUnverifiedCapacity = request.AllowUnverifiedCapacity,
             searchReport = new { attempted = searchAttempted, limitReached = searchLimitReached, diagnostics, initialPlaced, resultPlaced = finalPlaced.Count,
                 initialNewDays, resultNewDays = request.SpreadAcrossDays ? SpreadScore(finalPlaced) : (int?)null,
                 initialGroupDays, resultGroupDays = request.SpreadGroupDays ? GroupDays(finalPlaced) : (int?)null,
                 initialGaps, resultGaps = request.MinimizeGroupGaps ? GapScore(finalPlaced) : (int?)null,
-                initialStartMinutes, resultStartMinutes = request.PreferEarlier ? StartMinutes(finalPlaced) : (int?)null }, calendarId = calendar.Id, calendarVersion = calendar.Version, workloadVersions = snapshot.WorkloadVersions, placed = finalPlaced, unplaced = finalUnplaced, warnings = finalWarnings,
+                initialStartMinutes, resultStartMinutes = request.PreferEarlier ? StartMinutes(finalPlaced) : (int?)null }, calendarId = calendar.Id, calendarVersion = calendar.Version, workloadVersions = snapshot.WorkloadVersions, placed = finalPlaced, unplaced = finalUnplaced, weekCoverage, warnings = finalWarnings,
             alreadyScheduled = workloads.Select(w => new { workloadId = w.Id, count = assigned.GetValueOrDefault(w.Id), target = w.Input.LessonCount }),
             notice = "Предварительный расчёт без гарантии оптимума; при неполном результате применяется ограниченный решатель CP-SAT. Вместимость подгрупп проверяется по численности полных групп. Результат не публикуется; полный результат можно отдельно сохранить в черновик." });
     }

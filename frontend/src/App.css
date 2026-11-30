@@ -67,6 +67,27 @@ form input, form select { margin-bottom: .75rem; }select { max-width: 100%; }fie
 .result-intro { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }.result-intro h3 { margin-bottom: 5px; }.result-intro p:not(.section-kicker), .calculation-notice { color: #718096; font-size: 13px; }
 .result-counts { display: inline-block; padding: 10px 14px; border-radius: 8px; background: #eef1fa; color: #364985; font-weight: 700; }
 .unplaced-panel { padding: 18px; margin: 18px 0; border-radius: 10px; border: 1px solid #f0d5b5; background: #fff9f0; }.unplaced-panel h4 { margin-bottom: 6px; }.unplaced-panel p { font-size: 13px; color: #76592f; }.unplaced-panel ul { padding-left: 20px; }.unplaced-panel li { margin-top: 12px; }.unplaced-panel li p { margin: 4px 0; }
+.week-overview { padding: 20px; margin: 18px 0; background: #fff; border: 1px solid #dfe6f2; border-radius: 12px; }
+.week-overview h4, .week-overview h5 { margin: 0; }
+.week-overview > p, .week-overview-entries p { margin: 6px 0; color: #52627a; font-size: 14px; }
+.week-overview-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(116px, 100%), 1fr)); gap: 8px; margin: 14px 0; max-height: 18rem; overflow: auto; padding: 4px; }
+.week-overview-list button { display: grid; align-content: start; gap: 7px; text-align: left; min-width: 0; font-size: 13px; }
+.week-overview-list button[aria-pressed="true"],
+.week-overview-list button[aria-pressed="true"]:hover:not(:disabled) { background: #eef1ff; border-color: #5869a9; color: #283a7b; }
+.week-overview-bar { display: flex; height: 6px; overflow: hidden; border-radius: 4px; }
+.week-hours-assigned { background: #455780; }
+.week-hours-placed { background: #226a53; }
+.week-hours-missing { background: #d49132; }
+.week-overview .week-overview-deficit { color: #8a451e; }
+.week-overview-detail { border-top: 1px solid #dfe6f2; padding-top: 14px; }
+.week-overview-heading, .week-overview-entries li { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; }
+.week-overview-heading h5 { font-size: 16px; }
+.week-overview-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr)); gap: 8px; margin: 12px 0; }
+.week-overview-metrics > div { background: #f2f5fb; padding: 8px 10px; border-radius: 8px; }
+.week-overview-metrics dt { font-size: 13px; color: #465574; }
+.week-overview-metrics dd { margin: 3px 0 0; font-weight: 700; }
+.week-overview-entries { list-style: none; margin: 0; padding: 0; }
+.week-overview-entries li { border-top: 1px solid #eef1f6; padding: 10px 0; }
 .result-save { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; border-top: 1px solid #e0e6f0; margin-top: 20px; padding-top: 20px; }.result-save p { color: #718096; font-size: 13px; margin: 0; max-width: 600px; }.result-save button { color: #fff; background: #424b9a; border-color: #424b9a; }
 @media (max-width: 700px) { .calculation-result { padding: 17px; }.result-intro { flex-direction: column; } }
 

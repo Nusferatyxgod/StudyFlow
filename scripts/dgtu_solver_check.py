@@ -192,6 +192,14 @@ def verify(args):
                     for item in unplaced for week in (item.get('weeks') or [])}
     if actual_weeks + Counter(missed_weeks) != Counter(expected_weeks):
         raise ValueError('Нарушено сохранение нагрузки конкретных недель или неверен отчёт остатка.')
+    coverage = result.get('weekCoverage')
+    if coverage is not None:
+        counts = {(item['workloadId'], week['weekStart']): (week['planned'], week['assigned'], week['placed'])
+                  for item in coverage for week in item['weeks']}
+        assigned = {(item['workloadId'], item['week']): item['count'] for item in data['weeks']}
+        expected_coverage = {key: (total, assigned.get(key, 0), actual_weeks[key]) for key, total in expected_weeks.items()}
+        if counts != expected_coverage or sum(len(item['weeks']) for item in coverage) != len(counts):
+            raise ValueError('Недельная сводка не соответствует плану и фактической расстановке.')
     if len(missing) != len(unplaced) or missing.keys() - workloads.keys() or any(n <= 0 for n in missing.values()):
         raise ValueError('Некорректный список неразмещённых занятий.')
     for key, workload in workloads.items():
@@ -206,7 +214,8 @@ def verify(args):
                 'partitionReport': result.get('partitionReport'), 'placed': len(placed), 'unplaced': sum(missing.values()),
                 'baselineOverlaps': conflicts(baseline['original'], data['occupied']), 'resultOverlaps': actual_conflicts,
                 'baselineDistribution': distribution(baseline['original']), 'resultDistribution': distribution(placed),
-                'workloadWeeks': len(expected_weeks), 'unfilledWorkloadWeeks': len(missed_weeks)}
+                'workloadWeeks': len(expected_weeks), 'unfilledWorkloadWeeks': len(missed_weeks),
+                'weekCoverageVerified': coverage is not None}
     print(json.dumps(summary, ensure_ascii=False))
 
 

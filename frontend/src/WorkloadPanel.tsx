@@ -5,18 +5,13 @@ import type { Data, Session } from './CatalogPanel'
 import StudyPlanPreview from './StudyPlanPreview'
 import type { WorkloadOrigin } from './StudyPlanPreview'
 import ObservedHoursPreview from './ObservedHoursPreview'
+import { mondayOf } from './academicWeek'
 
 type Participant = { groupId: number; subgroup: number }
 type WeekTarget = { weekStart: string; lessonCount: number }
 type Input = { kind: string; subjectId: number; participants: Participant[]; teacherIds: number[]; from: string; to: string; lessonCount: number; durationMinutes: number; equipmentIds: number[]; maxPerWeek: number | null; weekLabels: string[] | null; weekTargets?: WeekTarget[] | null; origin?: WorkloadOrigin | null }
 type Item = { id: number; version: number; input: Input; assignedCount: number }
 const blank = (): Input => ({ kind: '', subjectId: 0, participants: [], teacherIds: [], from: '', to: '', lessonCount: 0, durationMinutes: 0, equipmentIds: [], maxPerWeek: null, weekLabels: [] })
-
-function mondayOf(isoDate: string) {
-  const date = new Date(isoDate + 'T00:00:00Z')
-  date.setUTCDate(date.getUTCDate() - (date.getUTCDay() + 6) % 7)
-  return date
-}
 
 export default function WorkloadPanel({ session, data, loadingCatalog, draftRevision }: { session: Session; data: Data; loadingCatalog: boolean; draftRevision: number }) {
   const [items, setItems] = useState<Item[]>([])
