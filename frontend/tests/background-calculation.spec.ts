@@ -62,6 +62,7 @@ test('Фоновый результат доступен после закрыт
   await page.getByLabel('Календарь расчёта').selectOption(String(calendar))
   await page.getByLabel('Поиск нагрузки для расчёта').fill(tag)
   await page.getByRole('checkbox', { name: new RegExp(`№${workload} ·`) }).check()
+  await page.getByLabel('Предел работы решателя, секунд').fill('7')
   const blockedJob = page.waitForResponse(r => r.url().endsWith('/api/planning/calculation-jobs') && r.request().method() === 'POST')
   await page.getByRole('button', { name: 'Запустить в фоне' }).click()
   const { id: blockedId } = await (await blockedJob).json()
@@ -91,8 +92,31 @@ test('Фоновый результат доступен после закрыт
   await editor.screenshot({ path: '../output/playwright/calculation-restriction-editor.png' })
   await editor.getByRole('button', { name: 'Сохранить ограничение', exact: true }).click()
   await expect(overview.getByText('Ограничение изменено. Запустите новый расчёт с актуальными данными.')).toBeVisible()
-  const adjusted = await request.post('/api/planning/workload-calculation/preview', { headers,
-    data: { calendarId: calendar, workloadIds: [workload] } })
-  expect(adjusted.ok()).toBeTruthy()
-  expect((await adjusted.json()).placed).toHaveLength(1)
+  await page.getByLabel('Предел работы решателя, секунд').fill('123')
+  const repeatedResponse = page.waitForResponse(r => r.url().endsWith(`/${blockedId}/rerun`) && r.request().method() === 'POST')
+  await page.getByRole('button', { name: 'Повторить с теми же параметрами' }).click()
+  const repeated = await repeatedResponse
+  expect(repeated.status()).toBe(202)
+  const { id: repeatedId } = await repeated.json()
+  await expect(page.getByText('Новая задача поставлена в очередь.')).toBeVisible()
+  await page.locator('#calculation-rerun').screenshot({ path: '../output/playwright/calculation-rerun.png' })
+  expect(repeatedId).not.toBe(blockedId)
+  const repeatedJob = await request.get(`/api/planning/calculation-jobs/${repeatedId}`, { headers })
+  expect((await repeatedJob.json()).solverSeconds).toBe(7)
+  const repeatedRow = panel.locator(`[data-job-id="${repeatedId}"]`)
+  await expect(repeatedRow.getByText(/Повторный запуск/)).toBeVisible()
+  await repeatedRow.getByRole('button', { name: 'Открыть итог ниже' }).click({ timeout: 15_000 })
+  await expect(overview.getByText('План 2 ч. · в черновиках 0 ч. · в расчёте 2 ч. · осталось 0 ч.')).toBeVisible()
+  const previous = await (await request.get(`/api/planning/calculation-jobs/${blockedId}/result`, { headers })).json()
+  expect(previous.placed).toHaveLength(0)
+  expect(previous.unplaced).toHaveLength(1)
+
+  const missing = await request.post('/api/planning/calculation-jobs/00000000-0000-0000-0000-000000000000/rerun', { headers })
+  expect(missing.status()).toBe(404)
+  const student = await request.post('/api/auth/login', { data: { login: 'student', password: process.env.STUDENT_PASSWORD } })
+  const studentToken = (await student.json()).token
+  const forbidden = await request.post(`/api/planning/calculation-jobs/${blockedId}/rerun`, {
+    headers: { Authorization: `Bearer ${studentToken}` }
+  })
+  expect(forbidden.status()).toBe(403)
 })

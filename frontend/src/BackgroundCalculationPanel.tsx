@@ -1,13 +1,12 @@
 import { useEffect, useState } from 'react'
 import { api, errorMessage } from './api'
-import type { Result } from './WorkloadCalculationPanel'
+import type { CalculationRequest, Result } from './WorkloadCalculationPanel'
 
 type Job = { id: string; status: string; phase: string; placed: number; total: number; solverSeconds: number; attempts: number; elapsedMs: number; createdAt: string; error: string | null }
-type Request = { calendarId: number; workloadIds: number[]; spreadAcrossDays: boolean; spreadGroupDays: boolean; minimizeGroupGaps: boolean; preferEarlier: boolean; allowUnverifiedCapacity: boolean }
 const states: Record<string, string> = { queued: 'В очереди', running: 'Выполняется', pausing: 'Останавливается', paused: 'Остановлен', completed: 'Завершён', failed: 'Ошибка' }
 
-export default function BackgroundCalculationPanel({ token, canEdit, disabled, resultDisabled, remaining, name, request, onResult }: {
-  token: string; canEdit: boolean; disabled: boolean; resultDisabled: boolean; remaining: number; name: (kind: 'subjects' | 'teachers' | 'rooms', id: number) => string; request: Request; onResult: (result: Result) => void
+export default function BackgroundCalculationPanel({ token, canEdit, disabled, resultDisabled, remaining, name, request, recentJobId, onResult }: {
+  token: string; canEdit: boolean; disabled: boolean; resultDisabled: boolean; remaining: number; name: (kind: 'subjects' | 'teachers' | 'rooms', id: number) => string; request: CalculationRequest; recentJobId: string | null; onResult: (result: Result, jobId: string) => void
 }) {
   const [jobs, setJobs] = useState<Job[]>([])
   const [seconds, setSeconds] = useState(60)
@@ -43,7 +42,7 @@ export default function BackgroundCalculationPanel({ token, canEdit, disabled, r
     catch (e) { setError(errorMessage(e)) }
     finally { setBusy(false) }
   }
-  return <section className="calculation-progress" aria-label="Фоновые расчёты">
+  return <section id="background-calculation" className="calculation-progress" aria-label="Фоновые расчёты">
     <h3>Фоновые расчёты</h3>
     <p>Можно закрыть страницу. Задача и найденные варианты сохраняются на сервере. После перезапуска поиск возобновляется с последнего сохранённого варианта.</p>
     <p>Используются выбранные выше календарь, нагрузка и пожелания. Поддерживаются до 1000 записей нагрузки и 10 000 новых занятий за задачу.</p>
@@ -51,7 +50,7 @@ export default function BackgroundCalculationPanel({ token, canEdit, disabled, r
     <label htmlFor="background-solver-seconds">{partitioned ? 'Общий бюджет попытки, секунд' : 'Предел работы решателя, секунд'}</label>
     <input id="background-solver-seconds" type="number" min={5} max={1800} step={1} value={seconds} disabled={busy || !canEdit} onChange={e => setSeconds(Number(e.target.value))} />
     {partitioned
-      ? <p>Бюджет делится между расчётом частей и их согласованием, включая подготовку моделей. Фиксация исходного снимка и сохранение результата занимают дополнительное время. Продолжение даёт новой попытке такой же общий бюджет.</p>
+      ? <p>Бюджет делится между расчётом частей и их согласованием, включая подготовку моделей. Фиксация исходного снимка и сохранение результата занимают дополнительное время. Продолжение сохраняет снимок данных и даёт новой попытке такой же общий бюджет.</p>
       : <p>Подготовка и сохранение занимают дополнительное время. Повторный запуск даёт решателю такой же предел времени.</p>}
     <button type="button" disabled={busy || disabled || !canEdit || !Number.isInteger(seconds) || seconds < 5 || seconds > 1800}
       onClick={() => void action(async () => { await api('/api/planning/calculation-jobs', { method: 'POST', body: JSON.stringify({ calculation: request, solverSeconds: seconds }) }, token) })}>Запустить в фоне</button>
@@ -60,7 +59,7 @@ export default function BackgroundCalculationPanel({ token, canEdit, disabled, r
     {!loading && !jobs.length && <p>Фоновых задач пока нет.</p>}
     <p>Последние 30 задач. Перед сохранением в черновик результат повторно проверяется по актуальным данным.</p>
     <ul>{jobs.map(job => <li key={job.id} data-job-id={job.id}>
-      <p><strong>{states[job.status] ?? job.status}</strong> · {new Date(job.createdAt).toLocaleString('ru-RU')} · размещено {job.placed} из {job.total} · попытка {job.attempts} · {Math.round(job.elapsedMs / 1000)} с</p>
+      <p>{job.id === recentJobId && <strong>Повторный запуск · </strong>}<strong>{states[job.status] ?? job.status}</strong> · {new Date(job.createdAt).toLocaleString('ru-RU')} · размещено {job.placed} из {job.total} · попытка {job.attempts} · {Math.round(job.elapsedMs / 1000)} с</p>
       {job.error && <p>{job.error}</p>}
       {canEdit && ['queued', 'running'].includes(job.status) && <button type="button" disabled={busy} onClick={() => void action(async () => { await api(`/api/planning/calculation-jobs/${job.id}/pause`, { method: 'POST' }, token) })}>Остановить с сохранением</button>}
       {canEdit && (['paused', 'failed'].includes(job.status) || job.status === 'completed' && job.placed < job.total) && <button type="button" disabled={busy} onClick={() => void action(async () => { await api(`/api/planning/calculation-jobs/${job.id}/resume`, { method: 'POST' }, token) })}>Продолжить</button>}
@@ -70,7 +69,7 @@ export default function BackgroundCalculationPanel({ token, canEdit, disabled, r
       })}>Посмотреть сохранённый вариант</button>}
       {job.status === 'completed' && <button type="button" disabled={busy || resultDisabled} onClick={() => void action(async () => {
         const result = await api<Result>(`/api/planning/calculation-jobs/${job.id}/result`, {}, token)
-        onResult(result)
+        onResult(result, job.id)
       })}>Открыть итог ниже</button>}
     </li>)}</ul>
     {checkpoint && <details open><summary>Сохранённый вариант · занятий: {checkpoint.lessons.length}</summary>

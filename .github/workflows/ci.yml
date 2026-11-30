@@ -134,6 +134,7 @@ jobs:
             output/playwright/background-calculation.png
             output/playwright/calculation-week-diagnosis.png
             output/playwright/calculation-restriction-editor.png
+            output/playwright/calculation-rerun.png
             output/playwright/partitioned-calculation.png
           if-no-files-found: error
       - if: failure()

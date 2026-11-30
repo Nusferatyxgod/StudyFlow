@@ -26,6 +26,24 @@ sealed class CalculationJobs(NpgsqlDataSource source, WorkloadCalculation calcul
         return Results.Accepted($"/api/planning/calculation-jobs/{id}", new { id });
     }
 
+    public async Task<IResult> Rerun(Guid id, HttpContext http, CancellationToken ct)
+    {
+        CalculationJobInput request;
+        await using (var cmd = source.CreateCommand("""
+            SELECT (input->'request')::text,solver_seconds FROM calculation_jobs WHERE id=$1 AND status='completed'
+            """))
+        {
+            cmd.Parameters.AddWithValue(id);
+            await using var reader = await cmd.ExecuteReaderAsync(ct);
+            if (!await reader.ReadAsync(ct))
+                return Results.NotFound(new { message = "Завершённая задача не найдена. Обновите список фоновых расчётов." });
+            if (reader.IsDBNull(0) || JsonSerializer.Deserialize<WorkloadCalculationInput>(reader.GetString(0), Json) is not { } calculationRequest)
+                return Results.Conflict(new { message = "В исходной задаче отсутствуют параметры расчёта." });
+            request = new(calculationRequest, reader.GetInt32(1));
+        }
+        return await Create(request, http, ct);
+    }
+
     public async Task<IResult> List(Guid? id, CancellationToken ct)
     {
         await using var cmd = source.CreateCommand("""

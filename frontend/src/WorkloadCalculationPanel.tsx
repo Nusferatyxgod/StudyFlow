@@ -11,6 +11,8 @@ import { mondayOf } from './academicWeek'
 type Calendar = { id: number; version: number; input: { name: string; from: string; to: string } }
 type Workload = { id: number; version: number; assignedCount: number; input: { subjectId: number; kind: string; lessonCount: number; teacherIds: number[]; participants: { groupId: number; subgroup: number }[] } }
 type Lesson = { workloadId: number; number: number; subjectId: number; kind: string; participants: { groupId: number; subgroup: number }[]; teacherId: number; roomId: number; date: string; startsAt: string; endsAt: string; weekLabel?: string | null; capacityUnchecked?: boolean }
+export type CalculationRequest = { calendarId: number; workloadIds: number[]; spreadAcrossDays: boolean; spreadGroupDays: boolean; minimizeGroupGaps: boolean; preferEarlier: boolean; allowUnverifiedCapacity: boolean }
+type ResultSource = { kind: 'preview'; request: CalculationRequest } | { kind: 'background'; jobId: string }
 export type Result = { calculationId: string; searchMethod: 'sequential' | 'cp-sat' | 'checkpoint' | 'partitioned'; spreadAcrossDays: boolean; spreadGroupDays: boolean; minimizeGroupGaps: boolean; preferEarlier: boolean; searchReport: { attempted: boolean; limitReached: boolean; diagnostics: { earlyChecks: number; candidatesChecked: number; candidatesAccepted: number; outcome: string } | null; initialPlaced: number | null; resultPlaced: number; initialNewDays: number | null; resultNewDays: number | null; initialGroupDays: number | null; resultGroupDays: number | null; initialGaps: number | null; resultGaps: number | null; initialStartMinutes: number | null; resultStartMinutes: number | null } | null; partitionReport?: { parts: number; repairAttempts: number; repairImprovements: number; elapsedMs: number; budgetExhausted: boolean }; placed: Lesson[]; weekCoverage?: WorkloadWeekCoverage[]; unplaced: { workloadId: number; count: number; reason: string; weeks?: { weekStart: string; count: number; reason: string }[] | null }[]; alreadyScheduled: { workloadId: number; count: number; target: number }[]; warnings: string[]; notice: string }
 type GeneratedDraft = { id: string; version: number; createdAt: string; lessons: Lesson[]; removedLessons: Lesson[] }
 type Edit = { draftId: string; workloadId: number; number: number; version: number; date: string; startsAt: string; endsAt: string; teacherId: number; roomId: number }
@@ -33,7 +35,11 @@ export default function WorkloadCalculationPanel({ session, data, onDraftChanged
   const [preferEarlier, setPreferEarlier] = useState(false)
   const [allowUnverifiedCapacity, setAllowUnverifiedCapacity] = useState(false)
   const [selected, setSelected] = useState<number[]>([])
-  const [result, setResult] = useState<Result | null>(null)
+  const [displayed, setDisplayed] = useState<{ result: Result; source: ResultSource } | null>(null)
+  const result = displayed?.result ?? null
+  const [queuedAgain, setQueuedAgain] = useState<string | null>(null)
+  const [rerunError, setRerunError] = useState('')
+  const request = { calendarId, workloadIds: selected, spreadAcrossDays, spreadGroupDays, minimizeGroupGaps, preferEarlier, allowUnverifiedCapacity }
   const [resultGroup, setResultGroup] = useState(0)
   const [resultPage, setResultPage] = useState(1)
   const [selectedResultWeek, setSelectedResultWeek] = useState<(WeekSelection & { calculationId: string }) | null>(null)
@@ -65,13 +71,15 @@ export default function WorkloadCalculationPanel({ session, data, onDraftChanged
       .then(([c, w, d]) => { setCalendars(c); setWorkloads(w); setDrafts(d); setLoading(false) }).catch(e => { if (!controller.signal.aborted) { setError(errorMessage(e)); setLoading(false) } })
     return () => controller.abort()
   }, [session.token, refresh])
-  async function calculate() {
-    if (activeCalculation.current) return
+  async function calculate(parameters: CalculationRequest, keepResult = false) {
+    if (busy || activeCalculation.current) return
     const controller = new AbortController()
     activeCalculation.current = controller
-    setBusy(true); setError(''); setMessage(''); setResult(null); setResultGroup(0); setResultPage(1); setRecentPlacements([]); setCalculationProgress({ phase: 'connecting' })
+    setBusy(true); setError(''); setMessage(''); setQueuedAgain(null); setRerunError('')
+    if (!keepResult) setDisplayed(null)
+    setRecentPlacements([]); setCalculationProgress({ phase: 'connecting' })
     try {
-      const calculated = await calculationStream<Result>('/api/planning/workload-calculation/preview-stream', { calendarId, workloadIds: selected, spreadAcrossDays, spreadGroupDays, minimizeGroupGaps, preferEarlier, allowUnverifiedCapacity }, session.token, controller.signal, progress => {
+      const calculated = await calculationStream<Result>('/api/planning/workload-calculation/preview-stream', parameters, session.token, controller.signal, progress => {
         setCalculationProgress(progress)
         if (progress.phase === 'sequential_placed' && progress.lesson && progress.pass != null) {
           const lesson = progress.lesson, pass = progress.pass
@@ -79,18 +87,36 @@ export default function WorkloadCalculationPanel({ session, data, onDraftChanged
         }
       })
       if (controller.signal.aborted) throw new DOMException('Расчёт отменён', 'AbortError')
-      setResult(calculated); setCalculationProgress({ phase: 'complete' })
+      setDisplayed({ result: calculated, source: { kind: 'preview', request: parameters } })
+      setResultGroup(0); setResultPage(1); setSelectedResultWeek(null); setCalculationProgress({ phase: 'complete' })
     } catch (e) {
       if (controller.signal.aborted) { setCalculationProgress({ phase: 'cancelled' }); setMessage('Расчёт отменён. Черновик и публикация не изменены.') }
-      else { setCalculationProgress({ phase: 'failed' }); setError(errorMessage(e)) }
+      else {
+        setCalculationProgress({ phase: 'failed' })
+        if (keepResult) setRerunError(errorMessage(e))
+        else setError(errorMessage(e))
+      }
     } finally { if (activeCalculation.current === controller) activeCalculation.current = null; setBusy(false) }
+  }
+  async function rerun() {
+    if (!displayed || busy || activeCalculation.current) return
+    const source = displayed.source
+    if (source.kind === 'preview') {
+      await calculate(source.request, true)
+      return
+    }
+    setBusy(true); setError(''); setMessage(''); setQueuedAgain(null); setRerunError('')
+    try {
+      const { id } = await api<{ id: string }>(`/api/planning/calculation-jobs/${source.jobId}/rerun`, { method: 'POST' }, session.token)
+      setQueuedAgain(id)
+    } catch (e) { setRerunError(errorMessage(e)) } finally { setBusy(false) }
   }
   async function apply() {
     if (!result) return
     setBusy(true); setError(''); setMessage('')
     try {
       const saved = await api<{ message: string; warnings: string[] }>(`/api/planning/workload-calculation/${result.calculationId}/apply`, { method: 'POST' }, session.token)
-      setMessage([saved.message, ...saved.warnings].join(' ')); setResult(null); setLoading(true); setRefresh(x => x + 1); onDraftChanged()
+      setMessage([saved.message, ...saved.warnings].join(' ')); setDisplayed(null); setLoading(true); setRefresh(x => x + 1); onDraftChanged()
     } catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
   }
   async function removeDraft() {
@@ -183,30 +209,38 @@ export default function WorkloadCalculationPanel({ session, data, onDraftChanged
   return <details className="card planning-option"><summary><span className="option-icon" aria-hidden="true">04</span><span className="option-copy"><strong>Расчёт по нагрузке</strong><small>Получите черновик, проверьте его и опубликуйте изменения.</small></span></summary>
     <p>Выберите сохранённый календарь и нагрузку. Поиск учитывает группы, подгруппы, преподавателей, аудитории, вместимость, оборудование, занятость и ограничения доступности. Полный результат можно сохранить в отдельный черновик, а затем отдельно просмотреть и подтвердить его публикацию.</p>
     {error && <p role="alert" className="error">{error}</p>}<p role="status">{loading ? 'Загружаем данные для расчёта…' : busy ? 'Обрабатываем запрос…' : message}</p>
-    <button disabled={busy || loading} onClick={() => { setLoading(true); setResult(null); setCalendarId(0); setSelected([]); setRefresh(x => x + 1) }}>Обновить данные расчёта</button>
-    <fieldset disabled={busy || loading || !canEdit}><label htmlFor="calculation-calendar">Календарь расчёта</label><select id="calculation-calendar" value={calendarId || ''} onChange={e => { setCalendarId(Number(e.target.value)); setResult(null) }}><option value="">Выберите календарь</option>{calendars.map(c => <option key={c.id} value={c.id}>{c.input.name} · {c.input.from} – {c.input.to}</option>)}</select>
+    <button disabled={busy || loading} onClick={() => { setLoading(true); setDisplayed(null); setCalendarId(0); setSelected([]); setRefresh(x => x + 1) }}>Обновить данные расчёта</button>
+    <fieldset disabled={busy || loading || !canEdit}><label htmlFor="calculation-calendar">Календарь расчёта</label><select id="calculation-calendar" value={calendarId || ''} onChange={e => { setCalendarId(Number(e.target.value)); setDisplayed(null) }}><option value="">Выберите календарь</option>{calendars.map(c => <option key={c.id} value={c.id}>{c.input.name} · {c.input.from} – {c.input.to}</option>)}</select>
       <fieldset><legend>Нагрузка для расчёта</legend><p>Выбрано записей: {selected.length}; осталось разместить по загруженным данным: {remaining}. Выбор сохраняется при поиске и переходе между страницами.</p>
         <label htmlFor="calculation-workload-search">Поиск нагрузки для расчёта</label><input id="calculation-workload-search" value={workloadSearch} onChange={e => { setWorkloadSearch(e.target.value); setWorkloadPage(1) }} /><p>Найдено: {matchingWorkloads.length}; страница {visibleWorkloadPage} из {workloadPages}.</p>
         <p>В фоне можно выбрать до 1000 записей и 10 000 новых занятий. Выбор всего найденного действует на все страницы и сохраняет ранее выбранные записи.</p>
-        <div className="actions"><button type="button" disabled={!matchingWorkloads.length || matchingSelectionExceedsLimit} onClick={() => { setSelected(selectedAndMatching); setResult(null) }}>Выбрать всю найденную нагрузку</button><button type="button" disabled={!selected.length} onClick={() => { setSelected([]); setResult(null) }}>Снять весь выбор нагрузки</button></div>
+        <div className="actions"><button type="button" disabled={!matchingWorkloads.length || matchingSelectionExceedsLimit} onClick={() => { setSelected(selectedAndMatching); setDisplayed(null) }}>Выбрать всю найденную нагрузку</button><button type="button" disabled={!selected.length} onClick={() => { setSelected([]); setDisplayed(null) }}>Снять весь выбор нагрузки</button></div>
         {matchingSelectionExceedsLimit && <p role="note">Все выбранные и найденные записи вместе превышают предел фоновой задачи: {selectedAndMatching.length} записей, {matchingSelectionRemaining} новых занятий. Уточните поиск или снимите часть выбора.</p>}
-        {matchingWorkloads.slice((visibleWorkloadPage - 1) * 25, visibleWorkloadPage * 25).map(w => <label className="check" key={w.id}><input type="checkbox" checked={selected.includes(w.id)} disabled={!selected.includes(w.id) && (selected.length >= 1000 || remaining + Math.max(0, w.input.lessonCount - w.assignedCount) > 10000)} onChange={() => { setSelected(selected.includes(w.id) ? selected.filter(id => id !== w.id) : [...selected, w.id]); setResult(null) }} />№{w.id} · {name('subjects', w.input.subjectId)} · {w.input.kind} · {w.input.lessonCount} занятий · {w.input.participants.map(p => name('groups', p.groupId)).join(', ')}</label>)}{!workloads.length && <p>Добавьте нагрузку и обновите данные расчёта.</p>}
+        {matchingWorkloads.slice((visibleWorkloadPage - 1) * 25, visibleWorkloadPage * 25).map(w => <label className="check" key={w.id}><input type="checkbox" checked={selected.includes(w.id)} disabled={!selected.includes(w.id) && (selected.length >= 1000 || remaining + Math.max(0, w.input.lessonCount - w.assignedCount) > 10000)} onChange={() => { setSelected(selected.includes(w.id) ? selected.filter(id => id !== w.id) : [...selected, w.id]); setDisplayed(null) }} />№{w.id} · {name('subjects', w.input.subjectId)} · {w.input.kind} · {w.input.lessonCount} занятий · {w.input.participants.map(p => name('groups', p.groupId)).join(', ')}</label>)}{!workloads.length && <p>Добавьте нагрузку и обновите данные расчёта.</p>}
         {workloadPages > 1 && <div className="actions"><button type="button" disabled={visibleWorkloadPage <= 1} onClick={() => setWorkloadPage(visibleWorkloadPage - 1)}>Предыдущая нагрузка расчёта</button><button type="button" disabled={visibleWorkloadPage >= workloadPages} onClick={() => setWorkloadPage(visibleWorkloadPage + 1)}>Следующая нагрузка расчёта</button></div>}
         {(selected.length > 50 || remaining > 200) && <p>Для этого набора используйте «Запустить в фоне». Интерактивный расчёт поддерживает до 50 записей и 200 новых занятий.</p>}
         {(selected.length > 1000 || remaining > 10000) && <p role="alert">Предел фоновой задачи — 1000 записей и 10 000 новых занятий. Сократите выбор.</p>}
       </fieldset>
-      <label className="check"><input type="checkbox" checked={spreadAcrossDays} onChange={e => { setSpreadAcrossDays(e.target.checked); setResult(null) }} />Стараться распределить занятия одной нагрузки по разным дням</label><p>Учитываются также ранее сохранённые занятия той же нагрузки. Сначала алгоритм старается разместить как можно больше пар, затем — распределить их; желаемый результат не гарантируется.</p>
-      <label className="check"><input type="checkbox" checked={spreadGroupDays} onChange={e => { setSpreadGroupDays(e.target.checked); setResult(null) }} />Стараться распределить выбранные занятия группы по разным дням</label><p>Учитываются найденные занятия группы из черновиков, публикации и текущего расчёта. Подгруппы считаются одной группой; неоднозначно сопоставленные данные могут потребовать проверки. Если включены оба пожелания, алгоритм учитывает их вместе; одно может уступить другому.</p>
-      <label className="check"><input type="checkbox" checked={minimizeGroupGaps} onChange={e => { setMinimizeGroupGaps(e.target.checked); setResult(null) }} />Стараться уменьшить окна групп</label><p>Окно — свободный учебный интервал календаря между занятиями группы. Учитываются найденные существующие пары; короткие перерывы между интервалами окнами не считаются. Известные подгруппы оцениваются отдельно, общие пары учитываются для каждой. Неизвестные подгруппы не добавляются автоматически.</p>
-      <label className="check"><input type="checkbox" checked={preferEarlier} onChange={e => { setPreferEarlier(e.target.checked); setResult(null) }} />При прочих равных предпочитать более раннее начало занятий</label><p>Сначала алгоритм старается разместить больше занятий и выполнить остальные выбранные пожелания; при равенстве предпочитает меньшую сумму времени начала новых занятий. Существующие занятия не меняются.</p>
-      <label className="check"><input type="checkbox" checked={allowUnverifiedCapacity} onChange={e => { setAllowUnverifiedCapacity(e.target.checked); setResult(null) }} />Показать предварительные варианты с непроверенной вместимостью</label><p>Если численность группы или вместимость аудитории неизвестна, такие пары будут явно отмечены. При равном числе размещённых пар поиск предпочитает варианты с проверенной вместимостью. Непроверенные пары нельзя сохранить или опубликовать: сначала уточните справочники и повторите расчёт. Известное превышение вместимости по-прежнему исключается.</p>
-      <button type="button" disabled={!calendarId || !selected.length || selected.length > 50 || remaining > 200} onClick={() => void calculate()}>Рассчитать предварительно</button>
+      <label className="check"><input type="checkbox" checked={spreadAcrossDays} onChange={e => { setSpreadAcrossDays(e.target.checked); setDisplayed(null) }} />Стараться распределить занятия одной нагрузки по разным дням</label><p>Учитываются также ранее сохранённые занятия той же нагрузки. Сначала алгоритм старается разместить как можно больше пар, затем — распределить их; желаемый результат не гарантируется.</p>
+      <label className="check"><input type="checkbox" checked={spreadGroupDays} onChange={e => { setSpreadGroupDays(e.target.checked); setDisplayed(null) }} />Стараться распределить выбранные занятия группы по разным дням</label><p>Учитываются найденные занятия группы из черновиков, публикации и текущего расчёта. Подгруппы считаются одной группой; неоднозначно сопоставленные данные могут потребовать проверки. Если включены оба пожелания, алгоритм учитывает их вместе; одно может уступить другому.</p>
+      <label className="check"><input type="checkbox" checked={minimizeGroupGaps} onChange={e => { setMinimizeGroupGaps(e.target.checked); setDisplayed(null) }} />Стараться уменьшить окна групп</label><p>Окно — свободный учебный интервал календаря между занятиями группы. Учитываются найденные существующие пары; короткие перерывы между интервалами окнами не считаются. Известные подгруппы оцениваются отдельно, общие пары учитываются для каждой. Неизвестные подгруппы не добавляются автоматически.</p>
+      <label className="check"><input type="checkbox" checked={preferEarlier} onChange={e => { setPreferEarlier(e.target.checked); setDisplayed(null) }} />При прочих равных предпочитать более раннее начало занятий</label><p>Сначала алгоритм старается разместить больше занятий и выполнить остальные выбранные пожелания; при равенстве предпочитает меньшую сумму времени начала новых занятий. Существующие занятия не меняются.</p>
+      <label className="check"><input type="checkbox" checked={allowUnverifiedCapacity} onChange={e => { setAllowUnverifiedCapacity(e.target.checked); setDisplayed(null) }} />Показать предварительные варианты с непроверенной вместимостью</label><p>Если численность группы или вместимость аудитории неизвестна, такие пары будут явно отмечены. При равном числе размещённых пар поиск предпочитает варианты с проверенной вместимостью. Непроверенные пары нельзя сохранить или опубликовать: сначала уточните справочники и повторите расчёт. Известное превышение вместимости по-прежнему исключается.</p>
+      <button type="button" disabled={!calendarId || !selected.length || selected.length > 50 || remaining > 200} onClick={() => void calculate(request)}>Рассчитать предварительно</button>
     </fieldset>
     <BackgroundCalculationPanel name={name} remaining={remaining} resultDisabled={busy} token={session.token} canEdit={canEdit} disabled={busy || loading || !calendarId || !selected.length || selected.length > 1000 || remaining > 10000}
-      request={{ calendarId, workloadIds: selected, spreadAcrossDays, spreadGroupDays, minimizeGroupGaps, preferEarlier, allowUnverifiedCapacity }}
-      onResult={value => { setResult(value); setResultGroup(0); setResultPage(1); setSelectedResultWeek(null); setCalculationProgress({ phase: 'complete' }); setMessage('Открыт сохранённый итог фонового расчёта.'); setError('') }} />
+      request={request} recentJobId={queuedAgain}
+      onResult={(value, jobId) => { setDisplayed({ result: value, source: { kind: 'background', jobId } }); setQueuedAgain(null); setRerunError(''); setResultGroup(0); setResultPage(1); setSelectedResultWeek(null); setCalculationProgress({ phase: 'complete' }); setMessage('Открыт сохранённый итог фонового расчёта.'); setError('') }} />
     {calculationProgress && (calculationProgress.phase !== 'complete' || result) && <section className="calculation-progress" aria-label="Ход расчёта"><h3>Ход расчёта</h3><ol className="calculation-stages" aria-label="Этапы составления">{calculationStages.map((stage, index) => <li key={stage.label} className={`calculation-stage${stage.phases.includes(calculationProgress.phase) ? ' is-current' : ''}`} aria-current={stage.phases.includes(calculationProgress.phase) ? 'step' : undefined}><span>{index + 1}</span><strong>{stage.label}</strong></li>)}</ol><p role="status"><strong>{phaseLabels[calculationProgress.phase] ?? 'Выполняем расчёт'}</strong>{calculationProgress.current != null && calculationProgress.total != null && ` · нагрузка ${calculationProgress.current} из ${calculationProgress.total}`}{calculationProgress.pass != null && ` · проход ${calculationProgress.pass}`}{calculationProgress.placed != null && ` · размещено: ${calculationProgress.placed}`}</p><p>Показаны реальные этапы сервера. Время и окончательный результат заранее неизвестны.</p>{recentPlacements.length > 0 && <div className="calculation-trace"><h4>Последние пробные размещения</h4><p>Это события последовательного поиска. Следующий проход или решатель могут изменить пары; итог находится ниже.</p><ol>{recentPlacements.map(({ pass, lesson }, index) => <li key={`${pass}-${lesson.workloadId}-${lesson.number}-${index}`}>{lesson.capacityUnchecked && <p>Вместимость не проверена</p>}<div className="trace-time">{lesson.date} · {lesson.startsAt.slice(0, 5)}–{lesson.endsAt.slice(0, 5)} <span>· проход {pass}</span></div><div className="trace-links"><span><small>Дисциплина</small><strong>{name('subjects', lesson.subjectId)} · {lesson.kind}</strong></span><span><small>Группы</small><strong>{lesson.participants.map(p => `${name('groups', p.groupId)}${p.subgroup ? `, подгруппа ${p.subgroup}` : ''}`).join('; ')}</strong></span><span><small>Преподаватель</small><strong>{name('teachers', lesson.teacherId)}</strong></span><span><small>Аудитория</small><strong>{name('rooms', lesson.roomId)}</strong></span></div></li>)}</ol></div>}{busy && !['complete', 'failed', 'cancelled'].includes(calculationProgress.phase) && <button type="button" onClick={() => activeCalculation.current?.abort()}>Отменить расчёт</button>}</section>}
-    {result && <div className="calculation-result"><div className="result-intro"><div><p className="section-kicker">ПРЕДВАРИТЕЛЬНЫЙ ПРОСМОТР</p><h3>Предварительный результат</h3><p>Проверьте предложенные занятия перед сохранением.</p></div><span className="calendar-badge">Расписание не опубликовано</span></div><p className="result-counts" role="status">Размещено: {result.placed.length}; не размещено: {result.unplaced.reduce((sum, item) => sum + item.count, 0)}.</p><p className="calculation-notice">{result.notice}</p>{result.searchMethod === 'partitioned' && <section className="card" aria-label="Расчёт по частям"><h4>Расчёт по частям</h4>
+    {result && <div className="calculation-result"><div className="result-intro"><div><p className="section-kicker">ПРЕДВАРИТЕЛЬНЫЙ ПРОСМОТР</p><h3>Предварительный результат</h3><p>Проверьте предложенные занятия перед сохранением.</p></div><span className="calendar-badge">Расписание не опубликовано</span></div><p className="result-counts" role="status">Размещено: {result.placed.length}; не размещено: {result.unplaced.reduce((sum, item) => sum + item.count, 0)}.</p><p className="calculation-notice">{result.notice}</p>
+      {canEdit && <div className="actions" id="calculation-rerun">
+        <button type="button" disabled={busy} onClick={() => void rerun()}>Повторить с теми же параметрами</button>
+        {queuedAgain && <p role="status">Новая задача поставлена в очередь. <a href="#background-calculation">Перейти к фоновым расчётам</a></p>}
+      </div>}
+      {busy && calculationProgress && !['complete', 'failed', 'cancelled'].includes(calculationProgress.phase) &&
+        <p role="status">Пока идёт повторный расчёт, здесь показан предыдущий результат.</p>}
+      {rerunError && <p role="alert">{rerunError}</p>}
+      {result.searchMethod === 'partitioned' && <section className="card" aria-label="Расчёт по частям"><h4>Расчёт по частям</h4>
         <p>Части рассчитаны с общей проверкой занятости преподавателей, аудиторий и групп.</p>
         {result.partitionReport ? <><p>Частей: {result.partitionReport.parts}; попыток совместного пересчёта: {result.partitionReport.repairAttempts}; улучшений при согласовании: {result.partitionReport.repairImprovements}.</p><p>Время попытки: {(result.partitionReport.elapsedMs / 1000).toFixed(1)} с.</p>{result.partitionReport.budgetExhausted && <p>Общий бюджет попытки исчерпан. Сохранён лучший найденный вариант; неполную задачу можно продолжить.</p>}</> : <p>Подробный отчёт о частях недоступен.</p>}
       </section>}

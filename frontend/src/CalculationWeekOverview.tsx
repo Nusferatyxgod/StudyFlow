@@ -140,7 +140,7 @@ function WeekDiagnosis({ diagnosis, name, workloadId, editor }: {
     </dl>}
     {editor && restriction && <UnavailabilityEditor key={restriction.id} reference={restriction} data={editor.data} token={editor.token}
       onClose={() => setRestriction(null)} onSaved={() => { setRestriction(null); setUpdated(true); editor.onChanged() }} />}
-    {updated && <p role="status">Ограничение изменено. Запустите новый расчёт с актуальными данными.</p>}
+    {updated && <p role="status">Ограничение изменено. Запустите новый расчёт с актуальными данными. <a href="#calculation-rerun">Перейти к повторному расчёту</a></p>}
     {!!diagnosis.suggestions.length && <>
       <strong>Свободные варианты для одной пары</strong>
       <p>Каждый вариант проверен отдельно по снимку результата. Перед ручным сохранением проверьте актуальную занятость.</p>
