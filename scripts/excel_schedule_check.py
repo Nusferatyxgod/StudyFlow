@@ -15,7 +15,7 @@ REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
 PACKAGE = 'http://schemas.openxmlformats.org/package/2006/relationships'
 
 
-def workbook(bad_end=False, shared=True, mismatch=False):
+def workbook(bad_end=False, shared=True, mismatch=False, custom_layout=False):
     headers = ['Дата', 'Начало', 'Конец', 'Группа', 'Подгруппа', 'Дисциплина', 'Вид занятия',
                'Преподаватель', 'Аудитория', 'Код общей пары', 'Номер пары', 'Тип недели', 'Замена']
     lecture = ['07.09.2026', '09:00', '08:30' if bad_end else '10:30', 'ВИ-31', '', 'Базы данных', 'Лекция',
@@ -24,6 +24,9 @@ def workbook(bad_end=False, shared=True, mismatch=False):
             [lecture[0], 10.75 / 24, 12.25 / 24, 'ВИ-31', 1, 'Базы данных', 'Практика', '', '', '', 2, '', 'да']]
     if mismatch:
         rows[2][8] = '2-302'
+    if custom_layout:
+        rows[0][:4] = ['День', 'С', 'До', 'Учебная группа']
+        rows = [['Выгрузка из расписания'], [], *rows]
     sheet = Xml.Element(f'{{{MAIN}}}worksheet')
     content = Xml.SubElement(sheet, f'{{{MAIN}}}sheetData')
     for number, values in enumerate(rows, 1):
@@ -36,13 +39,21 @@ def workbook(bad_end=False, shared=True, mismatch=False):
                 Xml.SubElement(string, f'{{{MAIN}}}t').text = value
             else:
                 Xml.SubElement(cell, f'{{{MAIN}}}v').text = str(value)
+    if custom_layout:
+        merges = Xml.SubElement(sheet, f'{{{MAIN}}}mergeCells')
+        Xml.SubElement(merges, f'{{{MAIN}}}mergeCell', ref='A1:D1')
+    title = 'Выгрузка' if custom_layout else 'Расписание'
     output = BytesIO()
     with ZipFile(output, 'w') as zip_file:
+        cover_sheet = '<sheet name="Заметки" sheetId="2" r:id="rId2"/>' if custom_layout else ''
+        cover_relation = f'<Relationship Id="rId2" Type="{REL}/worksheet" Target="worksheets/sheet2.xml"/>' if custom_layout else ''
         zip_file.writestr('xl/workbook.xml', f'<workbook xmlns="{MAIN}" xmlns:r="{REL}"><sheets>'
-                          '<sheet name="Расписание" sheetId="1" r:id="rId1"/></sheets></workbook>')
+                          f'{cover_sheet}<sheet name="{title}" sheetId="1" r:id="rId1"/></sheets></workbook>')
         zip_file.writestr('xl/_rels/workbook.xml.rels', f'<Relationships xmlns="{PACKAGE}">'
-                          f'<Relationship Id="rId1" Type="{REL}/worksheet" Target="worksheets/sheet1.xml"/></Relationships>')
+                          f'{cover_relation}<Relationship Id="rId1" Type="{REL}/worksheet" Target="worksheets/sheet1.xml"/></Relationships>')
         zip_file.writestr('xl/worksheets/sheet1.xml', Xml.tostring(sheet))
+        if custom_layout:
+            zip_file.writestr('xl/worksheets/sheet2.xml', f'<worksheet xmlns="{MAIN}"><sheetData/></worksheet>')
     return output.getvalue()
 
 
@@ -67,12 +78,15 @@ def main():
         assert status == expected, (method, path, status, expected, body[:400])
         return body if raw else json.loads(body) if body else None
 
-    def upload(data, token, expected=200):
+    def upload(data, token, expected=200, action="preview", fields=None):
         boundary = 'studyflow-excel-check'
         body = (f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="schedule.xlsx"\r\n'
                 'Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet\r\n\r\n').encode()
-        body += data + f'\r\n--{boundary}--\r\n'.encode()
-        return call('POST', '/api/planning/imports/excel/preview', body, token, expected,
+        body += data + b'\r\n'
+        for key, value in (fields or {}).items():
+            body += f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{value}\r\n'.encode()
+        body += f'--{boundary}--\r\n'.encode()
+        return call('POST', '/api/planning/imports/excel/' + action, body, token, expected,
                     content_type='multipart/form-data; boundary=' + boundary)
 
     dispatcher = call('POST', '/api/auth/login',
@@ -119,7 +133,26 @@ def main():
     updated = call('GET', '/api/catalog/snapshot', token=dispatcher)
     imported_groups = [group for group in updated['groups'] if group['name'] in ('ВИ-31', 'ВИ-32')]
     assert len(imported_groups) == 2 and all(group['studentCount'] is None for group in imported_groups)
-    print('Excel: validation, explicit shared lesson, source workbook, common catalog and separate draft passed.')
+    custom = workbook(custom_layout=True)
+    upload(custom, dispatcher, 400)
+    inspected = upload(custom, dispatcher, action='inspect')
+    assert inspected['sheets'] == ['Заметки', 'Выгрузка']
+    fields = {'sheet': 'Выгрузка', 'headerRow': '3'}
+    headers = upload(custom, dispatcher, action='inspect', fields=fields)
+    assert headers['columns']['A'] == 'День' and headers['columns']['D'] == 'Учебная группа'
+    mapping = {'Дата': 'A', 'Начало': 'B', 'Конец': 'C', 'Группа': 'D', 'Дисциплина': 'F',
+               'Подгруппа': 'E', 'Код общей пары': 'J'}
+    upload(custom, dispatcher, 400, fields={**fields, 'mapping': json.dumps(dict(mapping, Начало='A'))})
+    mapped = upload(custom, dispatcher, fields={**fields, 'mapping': json.dumps(mapping)})
+    assert mapped['report']['lessons'] == 2 and mapped['metadata']['sourceSheet'] == 'Выгрузка'
+    mapped_rows = call('GET', '/api/planning/imports/' + mapped['id'] + '/lessons', token=dispatcher)['lessons']
+    assert mapped_rows[0]['sourceIndices'] == [4, 5] and mapped_rows[0]['source']['rows'][0]['cells']['D · Учебная группа'] == 'ВИ-31'
+    with ZipFile(BytesIO(call('GET', '/api/planning/imports/' + mapped['id'] + '/archive', token=dispatcher, raw=True))) as archive:
+        assert archive.read('schedule.xlsx') == custom
+        assert json.loads(archive.read('excel-mapping.json')) == {'sheet': 'Выгрузка', 'headerRow': 3, 'columns': mapping}
+    alternative = upload(custom, dispatcher, fields={**fields, 'mapping': json.dumps({k: v for k, v in mapping.items() if k != 'Код общей пары'})})
+    assert alternative['id'] != mapped['id'] and alternative['report']['lessons'] == 3
+    print('Excel: validation, explicit shared lesson, source workbook, common catalog, separate draft and custom mapping passed.')
 
 
 if __name__ == '__main__':

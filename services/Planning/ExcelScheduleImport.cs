@@ -5,25 +5,21 @@ using System.Text.Json;
 
 static class ExcelScheduleImport
 {
-    internal const string Format = "excel-schedule";
     private static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
     private record ScheduleRow(ExcelScheduleSheet.Row Row, string Code, string Group, int Subgroup, LessonFields Fields);
     private record LessonFields(DateOnly Date, TimeOnly Start, TimeOnly End, string Subject, string Kind,
         string Teacher, string Room, string? Week, int Number, bool Replacement);
 
-    internal static bool IsExcel(ImportDocument document) =>
-        document.Metadata.TryGetProperty("sourceFormat", out var format) && format.GetString() == Format;
-
-    internal static (ImportDocument Document, byte[] Archive) Parse(byte[] bytes, string fileName, CancellationToken ct)
+    internal static (ImportDocument Document, byte[] Archive) Parse(byte[] bytes, string fileName, CancellationToken ct, ExcelScheduleSheet.Options? options = null)
     {
-        var (rows, date1904) = ExcelScheduleSheet.Read(bytes, ct);
+        var sheet = ExcelScheduleSheet.Read(bytes, ct, options);
         var parsed = new List<ScheduleRow>();
         var errors = new List<string>();
-        foreach (var row in rows)
+        foreach (var row in sheet.Rows)
         {
             if (errors.Count >= 20) break;
             ct.ThrowIfCancellationRequested();
-            try { parsed.Add(ParseRow(row, date1904)); }
+            try { parsed.Add(ParseRow(row, sheet.Date1904)); }
             catch (InvalidDataException ex) { errors.Add(ex.Message); }
         }
         if (errors.Count > 0) throw new InvalidDataException(string.Join("\n", errors));
@@ -46,8 +42,8 @@ static class ExcelScheduleImport
                 participants.GroupBy(p => p.SourceGroupId).Any(group => group.Count() > 1 && group.Any(p => p.Subgroup == 0)))
                 throw new InvalidDataException($"Строки {string.Join(", ", lineNumbers.Take(10))}: в общей паре повторяется группа или подгруппа.");
             var source = JsonSerializer.SerializeToElement(new {
-                sheet = "Расписание", rows = set.Select(row => new {
-                    row = row.Row.Number, subgroup = row.Subgroup, cells = row.Row.Cells.ToDictionary(cell => cell.Key, cell => cell.Value.Value)
+                sheet = sheet.Name, rows = set.Select(row => new {
+                    row = row.Row.Number, subgroup = row.Subgroup, cells = row.Row.SourceCells.ToDictionary(cell => cell.Key, cell => cell.Value.Value)
                 }), lessonType = new { code = f.Kind == "Не определён" ? null : f.Kind, label = f.Kind },
                 teacherIds = Array.Empty<int>(), replacement = new { status = f.Replacement ? "replaced" : "none" },
                 sharedLesson = new { status = participants.Length > 1 ? "sourceConfirmed" : "single" }
@@ -61,7 +57,7 @@ static class ExcelScheduleImport
         }
         var datasetId = Convert.ToHexString(SHA256.HashData(bytes));
         var metadata = JsonSerializer.SerializeToElement(new {
-            sourceFormat = Format, sourceFile = fileName, academicYear = (string?)null, datasetId, timezone = "Europe/Moscow",
+            sourceFormat = DgtuImport.ExcelSourceFormat, sourceFile = fileName, sourceSheet = sheet.Name, headerRow = sheet.HeaderRow, academicYear = (string?)null, datasetId, timezone = "Europe/Moscow",
             dateRange = new { from = lessons.Min(lesson => lesson.Date), to = lessons.Max(lesson => lesson.Date) }
         }, DgtuImport.Json);
         var missingTeacher = parsed.Count(row => row.Fields.Teacher.Length == 0);
@@ -70,6 +66,11 @@ static class ExcelScheduleImport
         if (missingTeacher > 0) warnings.Add($"Строк без преподавателя: {missingTeacher}. Уточните назначения.");
         if (missingRoom > 0) warnings.Add($"Строк без аудитории: {missingRoom}. Уточните назначения.");
         var archive = new Dictionary<string, byte[]> { ["schedule.xlsx"] = bytes };
+        if (options is not null)
+            archive["excel-mapping.json"] = JsonSerializer.SerializeToUtf8Bytes(new {
+                sheet = sheet.Name, headerRow = sheet.HeaderRow, columns = options.Mapping?.OrderBy(pair => pair.Key, StringComparer.Ordinal)
+                    .ToDictionary(pair => pair.Key, pair => pair.Value)
+            }, DgtuImport.Json);
         void AddCatalog(string kind, IEnumerable<string> names, string label)
         {
             var items = names.Where(name => name.Length > 0).Distinct().Order(StringComparer.Ordinal)

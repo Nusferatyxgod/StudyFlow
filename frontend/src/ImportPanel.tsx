@@ -2,6 +2,7 @@ import { lessonKindLabel } from './lessonKind'
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, errorMessage } from './api'
+import ExcelScheduleForm from './ExcelScheduleForm'
 import CatalogImportPanel from './CatalogImportPanel'
 import type { Data, Session } from './CatalogPanel'
 
@@ -14,7 +15,7 @@ type Summary = { id: string; name: string; state: string; version: number }
 type Block = { id: string; key: string; date: string; startsAt: string; endsAt: string; reason: string }
 type Slot = { startsAt: string; endsAt: string }
 type Calculation = { id: string; sourceVersion: number; placed: Lesson[]; unplaced: { id: number; reason: string }[]; notice: string }
-type View = Summary & { validationWarnings?: string[]; removedLessons: number; hash: string; metadata: { academicYear: string | null; sourceFormat?: string; sourceFile?: string; referenceCounts?: Record<string, number>; dateRange: { from: string | null; to: string | null } }; groups: { id: number; name: string }[]; report: Report; availability: Block[]; workload: { notice: string; invalidTimes: number; teachers: { teacher: string; subject: string; kind: string; lessons: number; minutes: number }[]; groups: { group: string; subgroup: number; lessons: number; minutes: number }[] } }
+type View = Summary & { validationWarnings?: string[]; removedLessons: number; hash: string; metadata: { academicYear: string | null; sourceFormat?: string; sourceFile?: string; sourceSheet?: string; referenceCounts?: Record<string, number>; dateRange: { from: string | null; to: string | null } }; groups: { id: number; name: string }[]; report: Report; availability: Block[]; workload: { notice: string; invalidTimes: number; teachers: { teacher: string; subject: string; kind: string; lessons: number; minutes: number }[]; groups: { group: string; subgroup: number; lessons: number; minutes: number }[] } }
 type Page = { version: number; total: number; lessons: Lesson[] }
 type PublishedLesson = { day: string; startsAt: string; endsAt: string; subject: string; teacher: string; room: string; kind?: string; weekType?: string; replacementStatus?: string; participants?: { group: string; subgroup: number }[] }
 type PublicationPlan = { id: string; sourceVersion: number; baseRevision: number; added: number; changed: number; removed: number; unchanged: number; changesTruncated: boolean; lessonIds: number[] | null; notice: string; changes: { action: string; before: PublishedLesson | null; after: PublishedLesson | null }[] }
@@ -30,7 +31,6 @@ function download(blob: Blob, filename: string) {
 export default function ImportPanel({ session, data, onCatalogApplied }: { session: Session; data: Data; onCatalogApplied: () => void }) {
   const [list, setList] = useState<Summary[]>([])
   const [view, setView] = useState<View | null>(null)
-  const [excelFile, setExcelFile] = useState<File | null>(null)
   const [folderFiles, setFolderFiles] = useState<File[]>([])
   const [name, setName] = useState('')
   const [page, setPage] = useState(1)
@@ -99,12 +99,7 @@ export default function ImportPanel({ session, data, onCatalogApplied }: { sessi
     setGroup(''); setFrom(''); setTo(''); setPage(1); setMappingPage(1); setCandidatePage(1)
     void action(() => api<View>('/api/planning/imports/json/preview', { method: 'POST', body }, session.token), 'JSON проверены. Просмотрите сопоставления и подтвердите отдельный черновик. Расписание не опубликовано.')
   }
-  function previewExcel(event: FormEvent) {
-    event.preventDefault()
-    if (!excelFile) return
-    if (excelFile.size > 16 * 1024 * 1024) { setError('Книга Excel должна занимать до 16 МиБ.'); return }
-    const body = new FormData()
-    body.append('file', excelFile)
+  function previewExcel(body: FormData) {
     setRemoved(false); setGroup(''); setFrom(''); setTo(''); setPage(1); setMappingPage(1); setCandidatePage(1)
     void action(() => api<View>('/api/planning/imports/excel/preview', { method: 'POST', body }, session.token),
       'Расписание из Excel проверено. Просмотрите сопоставления и подтвердите отдельный черновик.')
@@ -175,21 +170,13 @@ export default function ImportPanel({ session, data, onCatalogApplied }: { sessi
       <p>Выберите папку, внутри которой лежат manifest.json, справочники, lessons.json, sources.json, collection-report.json и raw. Выбрано файлов: {folderFiles.length}.</p>
       <button type="submit" disabled={busy || !folderFiles.length}>Предварительный просмотр JSON</button>
     </form>}
-    {canEdit && <details className="card"><summary>Загрузить расписание из Excel</summary>
-      <form onSubmit={previewExcel}>
-        <p>Книга .xlsx, лист «Расписание». В первой строке нужны столбцы «Дата», «Начало», «Конец», «Группа» и «Дисциплина».</p>
-        <p><a href="/schedule-template.xlsx" download>Скачать шаблон Excel</a></p>
-        <p>Для общей пары повторите код в столбце «Код общей пары» у всех участников. Пустая подгруппа означает всю группу.</p>
-        <label>Файл расписания Excel<input type="file" accept=".xlsx" disabled={busy} onChange={event => setExcelFile(event.target.files?.[0] ?? null)} /></label>
-        <button type="submit" disabled={busy || !excelFile}>Предварительный просмотр Excel</button>
-      </form>
-    </details>}
+    {canEdit && <ExcelScheduleForm token={session.token} busy={busy} onPreview={previewExcel} />}
     <label>Сохранённые импорты<select aria-label="Сохранённые импорты" value={view?.id ?? ''} disabled={busy} onChange={e => { if (e.target.value) open(e.target.value) }}>
       <option value="">Выберите импорт</option>{list.map(item => <option key={item.id} value={item.id}>{item.name} · {item.state === 'draft' ? 'Черновик' : 'Предпросмотр'}</option>)}
     </select></label>
     {view && <>
       <h4>{view.name} · {view.state === 'draft' ? 'Отдельный черновик' : 'Предварительный просмотр'}</h4>
-      <p>{isExcel ? view.metadata.sourceFile : `Учебный год ${view.metadata.academicYear}`} · {view.metadata.dateRange.from ?? 'Дата не указана'}–{view.metadata.dateRange.to ?? 'Дата не указана'}</p>
+      <p>{isExcel ? [view.metadata.sourceFile, view.metadata.sourceSheet].filter(Boolean).join(" · ") : `Учебный год ${view.metadata.academicYear}`} · {view.metadata.dateRange.from ?? 'Дата не указана'}–{view.metadata.dateRange.to ?? 'Дата не указана'}</p>
       {view.metadata.referenceCounts && <p>Исходные справочники: групп {view.metadata.referenceCounts.groups}, преподавателей {view.metadata.referenceCounts.teachers}, дисциплин {view.metadata.referenceCounts.subjects}, аудиторий {view.metadata.referenceCounts.rooms}. Полные исходные поля сохранены в наборе; справочники Catalog заполняются отдельно.</p>}
       <p>Исходных строк: {view.report.sourceRows}; занятий: {view.report.lessons}; групп: {view.report.groups}; пустых групп: {view.report.emptyGroups}; строк с подгруппами: {view.report.subgroupRows}; замен: {view.report.replacements}.</p>
       <p>Не сопоставлено: {view.report.unmapped}; неоднозначных сопоставлений: {view.report.ambiguous}; пересечений: {view.report.conflictCount}; кандидатов на общие пары: {view.report.streamCandidates.length}.</p>

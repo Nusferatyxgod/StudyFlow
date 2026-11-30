@@ -67,6 +67,7 @@ routes.MapGet("/publications",async (PlanningStore store,CancellationToken ct)=>
 routes.MapPost("/publish",(PlanningStore store,HttpContext http,CancellationToken ct)=>store.Publish(http,ct));
 routes.MapPost("/publications/{revision:long}/retry",(long revision,PlanningStore store,CancellationToken ct)=>store.Retry(revision,ct));
 routes.MapPost("/imports/preview",()=>Results.Json(new { message="Загрузка ZIP удалена. Выберите папку JSON в планировании." },statusCode:410));
+routes.MapPost("/imports/excel/inspect",(ImportStore store,HttpContext http,CancellationToken ct)=>store.ExcelInspect(http,ct));
 routes.MapPost("/imports/excel/preview",(ImportStore store,HttpContext http,CancellationToken ct)=>store.ExcelPreview(http,ct));
 routes.MapPost("/imports/json/preview",(ImportStore store,HttpContext http,CancellationToken ct)=>store.JsonPreview(http,ct));
 routes.MapGet("/imports",(ImportStore store,CancellationToken ct)=>store.List(ct));

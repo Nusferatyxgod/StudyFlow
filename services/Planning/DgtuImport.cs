@@ -30,6 +30,10 @@ record ImportReport(int SourceRows, int Lessons, int Groups, int EmptyGroups, in
 
 static partial class DgtuImport
 {
+    internal const string ExcelSourceFormat = "excel-schedule";
+    internal static bool IsExcel(ImportDocument document) =>
+        document.Metadata.TryGetProperty("sourceFormat", out var format) && format.GetString() == ExcelSourceFormat;
+
     public const int MaxArchiveBytes = 128 * 1024 * 1024;
     private const long MaxExpandedBytes = 512L * 1024 * 1024;
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -158,7 +162,7 @@ static partial class DgtuImport
         SourceIndices = lessons.SelectMany(x => x.SourceIndices).Distinct().Order().ToArray(),
         SourceRowIds = lessons.SelectMany(x => x.SourceRowIds).Distinct().Order().ToArray()
     };
-    public static StreamCandidate[] Candidates(ImportDocument document) => ExcelScheduleImport.IsExcel(document) ? [] : document.Lessons
+    public static StreamCandidate[] Candidates(ImportDocument document) => IsExcel(document) ? [] : document.Lessons
         .Where(l => !string.IsNullOrWhiteSpace(l.SubjectLabel))
         .GroupBy(Signature).Where(g => g.Count() > 1 && g.SelectMany(x => x.Participants).Select(x => x.Name).Distinct().Count() > 1)
         .Select(g => new StreamCandidate(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join(',', g.Select(x => x.Id).Order())))),
@@ -220,7 +224,7 @@ static partial class DgtuImport
         && TimeOnly.TryParseExact(l.EndsAt, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var end) && start < end;
     public static ImportReport Report(ImportDocument document, Dictionary<string, CatalogItem[]> catalog)
     {
-        var excel = ExcelScheduleImport.IsExcel(document);
+        var excel = IsExcel(document);
         var mappings = Map(document, catalog);
         var lookup = mappings.ToDictionary(x => x.Key);
         var issues = new List<ImportIssue>();

@@ -13,9 +13,14 @@ static class ExcelScheduleSheet
     private static readonly XNamespace Package = "http://schemas.openxmlformats.org/package/2006/relationships";
     private static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
     internal record Cell(string Value, bool Numeric = false, bool Boolean = false);
-    internal record Row(int Number, Dictionary<string, Cell> Cells);
+    internal static readonly string[] Required = ["Дата", "Начало", "Конец", "Группа", "Дисциплина"];
+    internal static readonly string[] Optional = ["Подгруппа", "Вид занятия", "Преподаватель", "Аудитория", "Код общей пары",
+        "Номер пары", "Тип недели", "Замена", "Площадка", "Корпус", "Комментарий"];
+    internal record Options(string Sheet, int HeaderRow, Dictionary<string, string>? Mapping = null);
+    internal record Row(int Number, Dictionary<string, Cell> Cells, Dictionary<string, Cell> SourceCells);
+    internal record Sheet(string[] Sheets, string Name, int HeaderRow, Dictionary<string, string> Columns, Row[] Rows, bool Date1904);
 
-    internal static (Row[] Rows, bool Date1904) Read(byte[] file, CancellationToken ct)
+    internal static Sheet Read(byte[] file, CancellationToken ct, Options? options = null, bool inspect = false)
     {
         if (file.Length is 0 or > MaxBytes) throw new InvalidDataException("Выберите книгу Excel размером до 16 МиБ.");
         using var content = new MemoryStream(file, false);
@@ -34,9 +39,20 @@ static class ExcelScheduleSheet
         }
 
         var book = ReadPart("xl/workbook.xml");
-        var sheet = book.Element(Main + "sheets")?.Elements(Main + "sheet")
-            .SingleOrDefault(row => string.Equals((string?)row.Attribute("name"), "Расписание", StringComparison.OrdinalIgnoreCase))
-            ?? throw new InvalidDataException("В книге нужен лист «Расписание».");
+        var headerRow = options?.HeaderRow ?? 1;
+        if (headerRow is < 1 or > 1000) throw new InvalidDataException("Для строки заголовков укажите номер от 1 до 1000.");
+        var visible = book.Element(Main + "sheets")?.Elements(Main + "sheet")
+            .Where(entry => entry.Attribute("state") is null or { Value: "visible" })
+            .ToArray() ?? [];
+        var sheets = visible.Select(entry => (string?)entry.Attribute("name") ?? "").ToArray();
+        var name = options?.Sheet;
+        if (string.IsNullOrWhiteSpace(name))
+            name = sheets.FirstOrDefault(title => string.Equals(title, "Расписание", StringComparison.OrdinalIgnoreCase))
+                ?? (inspect ? sheets.FirstOrDefault() : null);
+        var sheet = visible.SingleOrDefault(entry => (string?)entry.Attribute("name") == name)
+            ?? throw new InvalidDataException("Выберите видимый лист расписания в книге.");
+        var date1904 = (string?)book.Element(Main + "workbookPr")?.Attribute("date1904") is "1" or "true";
+        if (inspect && string.IsNullOrWhiteSpace(options?.Sheet)) return new(sheets, name!, 0, [], [], date1904);
         var relations = ReadPart("xl/_rels/workbook.xml.rels").Elements(Package + "Relationship").ToArray();
         string PartPath(XElement relation)
         {
@@ -50,16 +66,19 @@ static class ExcelScheduleSheet
         var sheetPart = relations.SingleOrDefault(rel => (string?)rel.Attribute("Id") == (string?)sheet.Attribute(Relationships + "id") &&
             (string?)rel.Attribute("Type") == Relationships.NamespaceName + "/worksheet")
             ?? throw new InvalidDataException("Лист «Расписание» не является таблицей Excel.");
-        if (sheet.Attribute("state") is { Value: not "visible" }) throw new InvalidDataException("Сделайте лист «Расписание» видимым.");
         var stringsPart = relations.SingleOrDefault(rel => (string?)rel.Attribute("Type") == Relationships.NamespaceName + "/sharedStrings");
         string Text(XElement? node) => node is null ? "" : string.Concat(node.Elements(Main + "t").Concat(
             node.Elements(Main + "r").SelectMany(run => run.Elements(Main + "t"))).Select(value => value.Value));
         var strings = stringsPart is null ? [] : ReadPart(PartPath(stringsPart)).Elements(Main + "si").Select(Text).ToArray();
         var worksheet = ReadPart(PartPath(sheetPart));
-        if (worksheet.Element(Main + "mergeCells")?.Elements().Any() == true)
-            throw new InvalidDataException("На листе «Расписание» разъедините объединённые ячейки.");
+        if (!inspect && worksheet.Element(Main + "mergeCells")?.Elements().Any(merge => {
+                var last = ((string?)merge.Attribute("ref") ?? "").Split(':')[^1];
+                return !int.TryParse(last.AsSpan(last.TakeWhile(char.IsAsciiLetterUpper).Count()), NumberStyles.None, Invariant, out var number) || number >= headerRow;
+            }) == true)
+            throw new InvalidDataException("Разъедините объединённые ячейки в строке заголовков и ниже.");
         var rows = new List<Row>();
         var headers = new Dictionary<string, string>(StringComparer.Ordinal);
+        Dictionary<string, string>? fields = null;
         int previousRow = 0;
         foreach (var row in worksheet.Element(Main + "sheetData")?.Elements(Main + "row") ?? [])
         {
@@ -68,6 +87,8 @@ static class ExcelScheduleSheet
                 number <= previousRow || number > 1_048_576)
                 throw new InvalidDataException("Некорректный номер строки листа «Расписание».");
             previousRow = number;
+            if (number < headerRow) continue;
+            if (inspect && number > headerRow) break;
             var cells = new Dictionary<string, Cell>(StringComparer.Ordinal);
             foreach (var node in row.Elements(Main + "c"))
             {
@@ -94,27 +115,49 @@ static class ExcelScheduleSheet
             }
             if (cells.Count == 0) continue;
             if (cells.Count > 64) throw new InvalidDataException($"Строка {number}: допустимо не более 64 столбцов.");
-            if (number == 1)
+            if (number == headerRow)
             {
-                var titles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach (var (column, cell) in cells)
-                {
-                    var heading = cell.Value.Trim();
-                    if (!titles.Add(heading)) throw new InvalidDataException($"Строка 1: повтор заголовка «{heading}».");
-                    headers.Add(column, heading);
-                }
-                if (new[] { "Дата", "Начало", "Конец", "Группа", "Дисциплина" }.Except(titles, StringComparer.OrdinalIgnoreCase).ToArray() is { Length: > 0 } missing)
-                    throw new InvalidDataException($"Строка 1: отсутствуют столбцы {string.Join(", ", missing)}.");
+                foreach (var (column, cell) in cells) headers.Add(column, cell.Value.Trim());
+                if (inspect) break;
+                fields = MapColumns(headers, options?.Mapping, headerRow);
                 continue;
             }
-            if (headers.Count == 0) throw new InvalidDataException("Укажите заголовки таблицы в первой строке листа.");
+            if (fields is null) throw new InvalidDataException($"Строка {headerRow}: укажите заголовки таблицы.");
             if (rows.Count >= MaxRows) throw new InvalidDataException("Допустимо до 10 000 заполненных строк расписания.");
-            if (cells.Keys.Any(column => !headers.ContainsKey(column)))
+            if (options?.Mapping is null && cells.Keys.Any(column => !headers.ContainsKey(column)))
                 throw new InvalidDataException($"Строка {number}: заполнен столбец без заголовка.");
-            rows.Add(new(number, cells.ToDictionary(cell => headers[cell.Key], cell => cell.Value, StringComparer.OrdinalIgnoreCase)));
+            var mapped = cells.Where(cell => fields.ContainsKey(cell.Key))
+                .ToDictionary(cell => fields[cell.Key], cell => cell.Value, StringComparer.OrdinalIgnoreCase);
+            if (options?.Mapping is not null && mapped.Count == 0) continue;
+            var original = cells.ToDictionary(cell =>
+                options?.Mapping is null ? headers[cell.Key] : headers.TryGetValue(cell.Key, out var title) ? $"{cell.Key} · {title}" : cell.Key,
+                cell => cell.Value);
+            rows.Add(new(number, mapped, original));
         }
-        if (rows.Count == 0) throw new InvalidDataException("Добавьте хотя бы одну строку расписания после заголовков.");
-        return (rows.ToArray(), (string?)book.Element(Main + "workbookPr")?.Attribute("date1904") is "1" or "true");
+        if (!inspect && rows.Count == 0) throw new InvalidDataException("Добавьте хотя бы одну строку расписания после заголовков.");
+        return new(sheets, name!, headerRow, headers, rows.ToArray(), date1904);
+    }
+
+    private static Dictionary<string, string> MapColumns(Dictionary<string, string> titles, Dictionary<string, string>? mapping, int headerRow)
+    {
+        if (mapping is null)
+        {
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var title in titles.Values)
+                if (!seen.Add(title)) throw new InvalidDataException($"Строка {headerRow}: повтор заголовка «{title}».");
+            var missing = Required.Except(seen, StringComparer.OrdinalIgnoreCase).ToArray();
+            if (missing.Length > 0) throw new InvalidDataException($"Строка {headerRow}: отсутствуют столбцы {string.Join(", ", missing)}.");
+            return titles;
+        }
+        var fields = new Dictionary<string, string>(StringComparer.Ordinal);
+        var valid = Required.Concat(Optional).ToHashSet(StringComparer.Ordinal);
+        if (mapping.Count > valid.Count) throw new InvalidDataException("Указано слишком много полей сопоставления.");
+        foreach (var (field, column) in mapping)
+            if (!valid.Contains(field) || column is null || !titles.ContainsKey(column) || !fields.TryAdd(column, field))
+                throw new InvalidDataException("Проверьте сопоставление. Каждый столбец книги можно выбрать только для одного поля расписания.");
+        var absent = Required.Except(mapping.Keys).ToArray();
+        if (absent.Length > 0) throw new InvalidDataException($"Укажите столбцы для обязательных полей: {string.Join(", ", absent)}.");
+        return fields;
     }
 
     internal static DateOnly? Date(Cell cell, bool date1904)
