@@ -16,6 +16,7 @@ if (args.Contains("--job-store"))
 }
 OccupancyIndexChecks.Run();
 CalculationValidationChecks.Run();
+WeekDiagnosisChecks.Run();
 PartitionedCalculationChecks.Run();
 CalculationJobChecks.Pure();
 // Независимый полный перебор маленьких синтетических задач для проверки CP-SAT.

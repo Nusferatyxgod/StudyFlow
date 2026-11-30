@@ -88,6 +88,13 @@ form input, form select { margin-bottom: .75rem; }select { max-width: 100%; }fie
 .week-overview-metrics dd { margin: 3px 0 0; font-weight: 700; }
 .week-overview-entries { list-style: none; margin: 0; padding: 0; }
 .week-overview-entries li { border-top: 1px solid #eef1f6; padding: 10px 0; }
+.week-diagnosis { margin-top: 10px; padding: 10px 12px; border: 1px solid #ead3b8; border-radius: 8px; background: #fff9ef; }
+.week-diagnosis summary { color: #753e1c; font-weight: 600; cursor: pointer; }
+.week-diagnosis dl { margin: 8px 0; }
+.week-diagnosis dt { font-weight: 600; }
+.week-diagnosis dd { margin: 4px 0 10px; }
+.week-diagnosis ul { list-style: disc; padding-inline-start: 22px; }
+.week-diagnosis li { display: list-item; border: 0; padding: 4px 0; }
 .result-save { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; border-top: 1px solid #e0e6f0; margin-top: 20px; padding-top: 20px; }.result-save p { color: #718096; font-size: 13px; margin: 0; max-width: 600px; }.result-save button { color: #fff; background: #424b9a; border-color: #424b9a; }
 @media (max-width: 700px) { .calculation-result { padding: 17px; }.result-intro { flex-direction: column; } }
 

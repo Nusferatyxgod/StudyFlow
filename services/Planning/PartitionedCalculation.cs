@@ -139,7 +139,7 @@ static class PartitionedCalculation
                 initialGaps = (int?)null, resultGaps = (int?)null, initialStartMinutes = (int?)null, resultStartMinutes = (int?)null },
             partitionReport, calendarId = snapshot.CalendarId, calendarVersion = snapshot.CalendarVersion,
             workloadVersions = snapshot.WorkloadVersions, placed = snapshot.Placed, unplaced,
-            weekCoverage = CalculationWeekCoverage.Build(input, current, unplaced), warnings = snapshot.Warnings,
+            weekCoverage = CalculationWeekCoverage.Build(input, current, unplaced, ct), warnings = snapshot.Warnings,
             alreadyScheduled = input.Workloads.Select(w => new { workloadId = w.Id, count = input.Assigned.GetValueOrDefault(w.Id), target = w.Input.LessonCount }),
             notice = "Расчёт по частям с общей занятостью ресурсов. Полный результат можно отдельно сохранить в черновик после повторной проверки актуальных данных. Публикация не выполняется."
         });

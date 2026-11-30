@@ -1,6 +1,15 @@
 import { useMemo, useState } from 'react'
 
-type Week = { weekStart: string; label: string | null; planned: number; assigned: number; placed: number; reason: string | null }
+type Candidate = { date: string; startsAt: string; endsAt: string; teacherId: number; roomId: number; capacityUnchecked: boolean }
+type Diagnosis = { checked: number; limitReached: boolean; setupIssue: string | null;
+  rejections: { kind: string; count: number; example: Candidate; detail: string }[];
+  suggestions: { candidate: Candidate; warnings: string[] }[] }
+type Week = { weekStart: string; label: string | null; planned: number; assigned: number; placed: number; reason: string | null; diagnosis?: Diagnosis }
+type CatalogName = (kind: 'subjects' | 'groups' | 'teachers' | 'rooms', id: number) => string
+const rejectionLabels: Record<string, string> = {
+  groupUnavailable: 'Недоступна группа или подгруппа', teacherUnavailable: 'Недоступен преподаватель',
+  roomUnavailable: 'Недоступна аудитория', occupied: 'Пересечение с другой парой',
+}
 export type WorkloadWeekCoverage = {
   workloadId: number
   subjectId: number
@@ -16,7 +25,7 @@ function remaining(week: Pick<Week, 'planned' | 'assigned' | 'placed'>) {
 
 export default function CalculationWeekOverview({ coverage, name, onShow }: {
   coverage: WorkloadWeekCoverage[]
-  name: (kind: 'subjects' | 'groups', id: number) => string
+  name: CatalogName
   onShow: (selection: WeekSelection) => void
 }) {
   const [selectedWeek, setSelectedWeek] = useState('')
@@ -27,7 +36,7 @@ export default function CalculationWeekOverview({ coverage, name, onShow }: {
       for (const week of workload.weeks) {
         let entry = byWeek.get(week.weekStart)
         if (!entry) {
-          entry = { totals: { ...week, planned: 0, assigned: 0, placed: 0, reason: null }, entries: [] }
+          entry = { totals: { ...week, planned: 0, assigned: 0, placed: 0, reason: null, diagnosis: undefined }, entries: [] }
           byWeek.set(week.weekStart, entry)
         }
         entry.totals.planned += week.planned
@@ -84,7 +93,8 @@ export default function CalculationWeekOverview({ coverage, name, onShow }: {
           <div><strong>{name('subjects', workload.subjectId)} · {workload.kind}</strong>
             <p>Нагрузка №{workload.workloadId} · {workload.participants.map(p => name('groups', p.groupId) + (p.subgroup ? `, подгруппа ${p.subgroup}` : '')).join(' · ')}</p>
             <p>План {week.planned * 2} ч. · в черновиках {week.assigned * 2} ч. · в расчёте {week.placed * 2} ч. · осталось {remaining(week) * 2} ч.</p>
-            {week.reason && <p className="week-overview-deficit">{week.reason}</p>}
+            {week.reason && week.reason !== week.diagnosis?.setupIssue && <p className="week-overview-deficit">{week.reason}</p>}
+            {week.diagnosis && <WeekDiagnosis diagnosis={week.diagnosis} name={name} workloadId={workload.workloadId} />}
           </div>
           {week.placed > 0 && <button type="button" aria-label={`Показать пары нагрузки №${workload.workloadId}`}
             onClick={() => onShow({ weekStart: totals.weekStart, workloadIds: [workload.workloadId] })}>Пары нагрузки</button>}
@@ -97,4 +107,32 @@ export default function CalculationWeekOverview({ coverage, name, onShow }: {
       </div>}
     </div>
   </section>
+}
+
+function WeekDiagnosis({ diagnosis, name, workloadId }: { diagnosis: Diagnosis; name: CatalogName; workloadId: number }) {
+  function describe(item: Candidate) {
+    return `${item.date} · ${item.startsAt.slice(0, 5)}–${item.endsAt.slice(0, 5)} · ${name('teachers', item.teacherId)} · ${name('rooms', item.roomId)}`
+  }
+
+  return <details className="week-diagnosis">
+    <summary>Диагностика нагрузки №{workloadId}</summary>
+    {diagnosis.setupIssue
+      ? <p>{diagnosis.setupIssue}</p>
+      : <p>Проверено сочетаний интервала, преподавателя и аудитории: {diagnosis.checked}.{diagnosis.limitReached && ' Достигнут предел проверки, часть вариантов осталась непроверенной.'}</p>}
+    {!!diagnosis.rejections.length && <dl>
+      {diagnosis.rejections.map(rejection => <div key={rejection.kind}>
+        <dt>{rejectionLabels[rejection.kind] ?? rejection.kind} · {rejection.count}</dt>
+        <dd>{describe(rejection.example)}<br />{rejection.detail}</dd>
+      </div>)}
+    </dl>}
+    {!!diagnosis.suggestions.length && <>
+      <strong>Свободные варианты для одной пары</strong>
+      <p>Каждый вариант проверен отдельно по снимку результата. Перед ручным сохранением проверьте актуальную занятость.</p>
+      <ul>{diagnosis.suggestions.map(({ candidate, warnings }) => <li key={`${candidate.date}-${candidate.startsAt}`}>
+        {describe(candidate)}
+        {candidate.capacityUnchecked && <p>Вместимость не подтверждена.</p>}
+        {!!warnings.length && <p>{warnings.join(' ')}</p>}
+      </li>)}</ul>
+    </>}
+  </details>
 }

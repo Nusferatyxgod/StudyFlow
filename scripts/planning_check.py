@@ -254,7 +254,9 @@ assert partial['weekCoverage'] == [{
     'participants': target_input['participants'], 'weeks': [
         {'weekStart': '2026-10-05', 'label': None, 'planned': 1, 'assigned': 0, 'placed': 1, 'reason': None},
         {'weekStart': '2026-10-12', 'label': None, 'planned': 2, 'assigned': 0, 'placed': 0,
-         'reason': 'В этой неделе нет подходящих интервалов в календаре.'}
+         'reason': 'В этой неделе нет подходящих интервалов в календаре.',
+         'diagnosis': {'checked': 0, 'limitReached': False,
+                       'setupIssue': 'В этой неделе нет подходящих интервалов в календаре.', 'rejections': [], 'suggestions': []}}
     ]
 }], partial
 request('POST', f"/api/planning/workload-calculation/{partial['calculationId']}/apply", token=dispatcher, expected=409)

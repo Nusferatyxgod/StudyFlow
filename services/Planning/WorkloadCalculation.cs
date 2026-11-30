@@ -365,7 +365,7 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
         ct.ThrowIfCancellationRequested();
         progress?.Invoke(new("saving", Placed: finalPlaced.Count));
         finalUnplaced = DescribeUnplacedWeeks(prepared, finalPlaced, finalUnplaced).ToList();
-        var weekCoverage = includeWeekCoverage ? CalculationWeekCoverage.Build(prepared, finalPlaced, finalUnplaced) : [];
+        var weekCoverage = includeWeekCoverage ? CalculationWeekCoverage.Build(prepared, finalPlaced, finalUnplaced, ct) : [];
         var snapshot = new WorkloadCalculationSnapshot(calendar.Id, calendar.Version, workloads.Select(w => new WorkloadVersion(w.Id, w.Version)).ToArray(), finalPlaced.ToArray(), finalUnplaced.ToArray(), finalWarnings.ToArray(), workloads.ToDictionary(w => w.Id, w => assigned.GetValueOrDefault(w.Id)));
         return new(snapshot, new { calculationId, searchMethod, spreadAcrossDays = request.SpreadAcrossDays, spreadGroupDays = request.SpreadGroupDays, minimizeGroupGaps = request.MinimizeGroupGaps, preferEarlier = request.PreferEarlier, allowUnverifiedCapacity = request.AllowUnverifiedCapacity,
             searchReport = new { attempted = searchAttempted, limitReached = searchLimitReached, diagnostics, initialPlaced, resultPlaced = finalPlaced.Count,
