@@ -71,6 +71,7 @@ jobs:
             output/playwright/planning-overview.png
             output/playwright/calendar-form.png
             output/playwright/workload-form.png
+            output/playwright/weekly-workload.png
             output/playwright/study-plan-preview.png
             output/playwright/observed-hours-preview.png
             output/playwright/workload-duplicate-warning.png

@@ -52,6 +52,7 @@ sealed class CalendarStore(NpgsqlDataSource source)
     }
     internal static bool AllowsWeek(CalendarInput calendar, WorkloadInput workload, DateOnly date)
     {
+        if (workload.WeeklyLimit(WorkloadCalculation.WeekStart(date)) == 0) return false;
         if (workload.WeekLabels is not { Length: > 0 }) return true;
         var label = WeekLabel(calendar, date);
         return label is not null && workload.WeekLabels.Contains(label, StringComparer.OrdinalIgnoreCase);

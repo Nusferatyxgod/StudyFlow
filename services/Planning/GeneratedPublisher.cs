@@ -149,8 +149,9 @@ sealed class GeneratedPublisher(NpgsqlDataSource source, CatalogClient catalog, 
                         return Results.Conflict(new { message = $"Занятие нагрузки №{lesson.WorkloadId} не соответствует текущим нагрузке или календарю. Исправьте черновик или выполните новый расчёт." });
                 }
                 var counts = await WorkloadCalculation.AssignedCounts(connection, tx, workloadIds, ct);
-                var weeks = await WorkloadCalculation.AssignedWeeks(connection, tx, workloadData.Where(x => x.Value.MaxPerWeek is not null).Select(x => x.Key).ToArray(), ct);
-                if (workloadData.Any(x => counts.GetValueOrDefault(x.Key) > x.Value.LessonCount || x.Value.MaxPerWeek is {} max && weeks.Any(w => w.Key.WorkloadId == x.Key && w.Value > max)))
+                var weeks = await WorkloadCalculation.AssignedWeeks(connection, tx, workloadData.Where(x => x.Value.HasWeeklyLimit).Select(x => x.Key).ToArray(), ct);
+                if (workloadData.Any(x => counts.GetValueOrDefault(x.Key) > x.Value.LessonCount) ||
+                    weeks.Any(w => w.Value > workloadData[w.Key.WorkloadId].WeeklyLimit(w.Key.Week)))
                     return Results.Conflict(new { message = "Размещённый объём превышает текущую нагрузку или её недельный предел. Исправьте черновики." });
                 var current = await published.Read(ct);
                 if (current.Revision != plan.BaseRevision) return Results.Conflict(new { message = "Публичное расписание изменилось. Подготовьте новый просмотр." });

@@ -64,6 +64,11 @@ def prepare(args):
             'teacherIds': [teacher], 'from': args.start.isoformat(), 'to': args.end.isoformat(),
             'lessonCount': len(events), 'durationMinutes': duration, 'equipmentIds': [],
         }})
+        if args.weekly_targets:
+            counts = Counter(week_start(event[0]) for event in events)
+            workloads[-1]['input']['weekTargets'] = [
+                {'weekStart': week, 'lessonCount': count} for week, count in sorted(counts.items())
+            ]
         original.extend({'workloadId': workload_id, 'number': i, 'date': day, 'startsAt': start,
                          'endsAt': end, 'roomId': rooms[room], 'teacherId': teacher, 'participants': participant_list}
                         for i, (day, start, end, room) in enumerate(sorted(events), 1))
@@ -98,7 +103,7 @@ def prepare(args):
         'workloads': workloads, 'assigned': {}, 'assignedDays': [], 'weeks': [],
         'slots': [{'date': d, 'start': s, 'end': e} for d, s, e in slots], 'occupied': occupied, 'blocks': [],
     }
-    stats = {'from': start, 'to': end, 'facultyId': args.faculty, 'groupPattern': args.groups,
+    stats = {'weeklyTargets': args.weekly_targets, 'from': start, 'to': end, 'facultyId': args.faculty, 'groupPattern': args.groups,
              'windowRows': len(rows), 'selectedRows': selected_rows, 'targetRows': sum(len(x['participants']) for x in original),
              'fixedEvents': len(fixed), 'relevantFixedEvents': len(occupied), 'groups': len(target_groups),
              'teachers': len(teachers), 'rooms': len(rooms), 'slots': len(slots), 'workloads': len(workloads),
@@ -107,6 +112,11 @@ def prepare(args):
     write(args.input, input_data)
     write(args.baseline, {'stats': stats, 'original': original})
     print(json.dumps(stats, ensure_ascii=False))
+
+
+def week_start(value):
+    day = date.fromisoformat(value)
+    return (day - timedelta(days=day.weekday())).isoformat()
 
 
 def minutes(value):
@@ -174,6 +184,14 @@ def verify(args):
             raise ValueError(f'Пара нарушает условия стенда: {lesson}')
         schedule[lesson['workloadId']].append(lesson['number'])
     missing = {w['workloadId']: w['count'] for w in unplaced}
+    expected_weeks = {(key, week['weekStart']): week['lessonCount']
+                      for key, workload in workloads.items() for week in workload.get('weekTargets', [])}
+    actual_weeks = Counter((lesson['workloadId'], week_start(lesson['date'])) for lesson in placed
+                           if workloads[lesson['workloadId']].get('weekTargets'))
+    missed_weeks = {(item['workloadId'], week['weekStart']): week['count']
+                    for item in unplaced for week in (item.get('weeks') or [])}
+    if actual_weeks + Counter(missed_weeks) != Counter(expected_weeks):
+        raise ValueError('Нарушено сохранение нагрузки конкретных недель или неверен отчёт остатка.')
     if len(missing) != len(unplaced) or missing.keys() - workloads.keys() or any(n <= 0 for n in missing.values()):
         raise ValueError('Некорректный список неразмещённых занятий.')
     for key, workload in workloads.items():
@@ -187,7 +205,8 @@ def verify(args):
     summary |= {'method': result['searchMethod'], 'limitReached': result['searchReport']['limitReached'],
                 'partitionReport': result.get('partitionReport'), 'placed': len(placed), 'unplaced': sum(missing.values()),
                 'baselineOverlaps': conflicts(baseline['original'], data['occupied']), 'resultOverlaps': actual_conflicts,
-                'baselineDistribution': distribution(baseline['original']), 'resultDistribution': distribution(placed)}
+                'baselineDistribution': distribution(baseline['original']), 'resultDistribution': distribution(placed),
+                'workloadWeeks': len(expected_weeks), 'unfilledWorkloadWeeks': len(missed_weeks)}
     print(json.dumps(summary, ensure_ascii=False))
 
 
@@ -200,6 +219,7 @@ def main():
     build.add_argument('--groups', required=True, help='Регулярное выражение для полного имени группы.')
     build.add_argument('--start', type=date.fromisoformat, required=True)
     build.add_argument('--end', type=date.fromisoformat, required=True)
+    build.add_argument('--weekly-targets', action='store_true', help='Взять недельный объём из снимка.')
     build.add_argument('--minimize-gaps', action='store_true')
     build.add_argument('--spread-workload', action='store_true')
     build.add_argument('--spread-group-days', action='store_true')

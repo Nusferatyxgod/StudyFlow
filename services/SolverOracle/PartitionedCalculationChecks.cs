@@ -31,6 +31,20 @@ static class PartitionedCalculationChecks
         Check(exhausted.Snapshot.Placed.Length == 100 && exhausted.Snapshot.Unplaced.Sum(x => x.Count) == 151, "Истечение бюджета потеряло исходный checkpoint");
         Check(JsonSerializer.SerializeToElement(exhausted.Response, CalculationJobs.Json).GetProperty("partitionReport").GetProperty("budgetExhausted").GetBoolean(), "Нет признака исчерпания бюджета");
 
+        var targets = input.Slots.GroupBy(slot => WorkloadCalculation.WeekStart(slot.Date))
+            .Select(week => new WorkloadWeekTarget(week.Key, week.Count())).ToArray();
+        var targetInput = input with {
+            Workloads = [input.Workloads[0] with { Input = input.Workloads[0].Input with { WeekTargets = targets } }]
+        };
+        var targeted = PartitionedCalculation.Calculate(targetInput, Guid.NewGuid(), CancellationToken.None, solverSeconds: 30, resume: restored);
+        Check(targeted.Snapshot.Placed.Length == 251 && targeted.Snapshot.Unplaced.Length == 0 &&
+            CalculationValidation.Validate(targetInput, targeted.Snapshot.Placed, CancellationToken.None) is null,
+            "Возобновление большого расчёта нарушило явные недельные объёмы");
+        var partial = PartitionedCalculation.Calculate(targetInput, Guid.NewGuid(), CancellationToken.None, solverSeconds: 0, resume: restored);
+        var missing = partial.Snapshot.Unplaced.Single().Weeks;
+        Check(missing is not null && missing.Sum(week => week.Count) == 151 && missing[0].WeekStart > targets[0].WeekStart,
+            "Недельный отчёт не учитывает сохранённые пары и результат до остановки");
+
         var conflict = AcrossParts();
         var checkpoints = new List<int>();
         var repaired = PartitionedCalculation.Calculate(conflict, Guid.NewGuid(), CancellationToken.None, solverSeconds: 30, checkpoint: p => checkpoints.Add(p.Lessons.Length));

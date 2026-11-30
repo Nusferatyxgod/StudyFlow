@@ -5,7 +5,8 @@ using NpgsqlTypes;
 record WorkloadCalculationInput(int CalendarId, int[] WorkloadIds, bool SpreadAcrossDays = false, bool SpreadGroupDays = false, bool MinimizeGroupGaps = false, bool PreferEarlier = false, bool AllowUnverifiedCapacity = false);
 record CalculatedLesson(int WorkloadId, int Number, int SubjectId, string Kind, WorkloadParticipant[] Participants,
     int TeacherId, int RoomId, DateOnly Date, TimeOnly StartsAt, TimeOnly EndsAt, int[] EquipmentIds, string? WeekLabel = null, bool CapacityUnchecked = false);
-record UnplacedWorkload(int WorkloadId, int Count, string Reason);
+record UnplacedWeek(DateOnly WeekStart, int Count, string Reason);
+record UnplacedWorkload(int WorkloadId, int Count, string Reason, UnplacedWeek[]? Weeks = null);
 record WorkloadVersion(int Id, int Version);
 record WorkloadCalculationSnapshot(int CalendarId, int CalendarVersion, WorkloadVersion[] WorkloadVersions,
     CalculatedLesson[] Placed, UnplacedWorkload[] Unplaced, string[] Warnings, Dictionary<int, int>? AssignedCounts = null);
@@ -60,6 +61,33 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
                 "Первый проход остановлен по пределу поиска; оставшиеся варианты проверены не полностью."))
             .ToList();
     }
+    internal static UnplacedWorkload[] DescribeUnplacedWeeks(PreparedCalculation input,
+        IEnumerable<CalculatedLesson> placed, IEnumerable<UnplacedWorkload> unplaced)
+    {
+        var workloads = input.Workloads.ToDictionary(w => w.Id, w => w.Input);
+        var weeks = input.Weeks.ToDictionary(w => (w.WorkloadId, w.Week), w => w.Count);
+        foreach (var lesson in placed)
+        {
+            var key = (lesson.WorkloadId, WeekStart(lesson.Date));
+            weeks[key] = weeks.GetValueOrDefault(key) + 1;
+        }
+        var slots = input.Slots.ToLookup(slot => WeekStart(slot.Date));
+        return unplaced.Select(item =>
+        {
+            var workload = workloads[item.WorkloadId];
+            if (workload.WeekTargets is not { } targets) return item;
+            var missing = targets.Select(target =>
+            {
+                var count = target.LessonCount - weeks.GetValueOrDefault((item.WorkloadId, target.WeekStart));
+                var compatible = slots[target.WeekStart].Any(slot => slot.Date >= workload.From && slot.Date <= workload.To &&
+                    CalendarStore.AllowsWeek(input.Calendar.Input, workload, slot.Date) && (slot.End - slot.Start).TotalMinutes >= workload.DurationMinutes);
+                return new UnplacedWeek(target.WeekStart, count, compatible ? item.Reason : "В этой неделе нет подходящих интервалов в календаре.");
+            }).Where(week => week.Count > 0).ToArray();
+            // Внутри части целевой объём может быть временно уменьшен.
+            return missing.Sum(week => week.Count) == item.Count ? item with { Weeks = missing } : item;
+        }).ToArray();
+    }
+
     public async Task<IResult> Preview(WorkloadCalculationInput request, HttpContext http, CancellationToken ct, Action<CalculationProgress>? progress = null)
     {
         var (input, error) = await Capture(request, http, ct, progress);
@@ -102,9 +130,11 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
         if (workloads.Count != request.WorkloadIds.Length) return (null, Results.BadRequest(new { message = "Одна из записей нагрузки удалена. Обновите список." }));
         var assigned = await AssignedCounts(connection, tx, request.WorkloadIds, ct);
         var assignedDays = request.SpreadAcrossDays ? await AssignedDays(connection, tx, request.WorkloadIds, ct) : [];
-        var weeks = await AssignedWeeks(connection, tx, workloads.Where(w => w.Input.MaxPerWeek is not null).Select(w => w.Id).ToArray(), ct);
+        var weeks = await AssignedWeeks(connection, tx, workloads.Where(w => w.Input.HasWeeklyLimit).Select(w => w.Id).ToArray(), ct);
         if (workloads.Any(w => assigned.GetValueOrDefault(w.Id) > w.Input.LessonCount))
             return (null, Results.Conflict(new { message = "В черновиках уже больше занятий, чем указано в изменённой нагрузке. Сначала исправьте нагрузку или черновики." }));
+        if (workloads.Any(w => w.Input.WeekTargets is not null && weeks.Any(week => week.Key.WorkloadId == w.Id && week.Value > w.Input.WeeklyLimit(week.Key.Week))))
+            return (null, Results.Conflict(new { message = "В черновиках уже есть пары сверх заданного объёма конкретной недели. Сначала исправьте нагрузку или черновики." }));
         if (workloads.Sum(w => w.Input.LessonCount - assigned.GetValueOrDefault(w.Id)) > (large ? 10000 : 200)) return (null, Results.BadRequest(new { message = $"В одном расчёте допустимо не более {(large ? 10000 : 200)} ещё не размещённых занятий." }));
         var slots = new List<(DateOnly Date, TimeOnly Start, TimeOnly End)>();
         for (var day = calendar.Input.From; day <= calendar.Input.To; day = day.AddDays(1))
@@ -191,7 +221,7 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
                 var weeklyLimit = false;
                 foreach (var slot in matching)
                 {
-                    if (input.MaxPerWeek is {} max && weeks.GetValueOrDefault((workload.Id, WeekStart(slot.Date))) + placed.Count(p => p.WorkloadId == workload.Id && WeekStart(p.Date) == WeekStart(slot.Date)) >= max)
+                    if (input.WeeklyLimit(WeekStart(slot.Date)) is {} max && weeks.GetValueOrDefault((workload.Id, WeekStart(slot.Date))) + placed.Count(p => p.WorkloadId == workload.Id && WeekStart(p.Date) == WeekStart(slot.Date)) >= max)
                     { weeklyLimit = true; continue; }
                     foreach (var teacher in teachers)
                     {
@@ -334,6 +364,7 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
         }
         ct.ThrowIfCancellationRequested();
         progress?.Invoke(new("saving", Placed: finalPlaced.Count));
+        finalUnplaced = DescribeUnplacedWeeks(prepared, finalPlaced, finalUnplaced).ToList();
         var snapshot = new WorkloadCalculationSnapshot(calendar.Id, calendar.Version, workloads.Select(w => new WorkloadVersion(w.Id, w.Version)).ToArray(), finalPlaced.ToArray(), finalUnplaced.ToArray(), finalWarnings.ToArray(), workloads.ToDictionary(w => w.Id, w => assigned.GetValueOrDefault(w.Id)));
         return new(snapshot, new { calculationId, searchMethod, spreadAcrossDays = request.SpreadAcrossDays, spreadGroupDays = request.SpreadGroupDays, minimizeGroupGaps = request.MinimizeGroupGaps, preferEarlier = request.PreferEarlier, allowUnverifiedCapacity = request.AllowUnverifiedCapacity,
             searchReport = new { attempted = searchAttempted, limitReached = searchLimitReached, diagnostics, initialPlaced, resultPlaced = finalPlaced.Count,
@@ -370,23 +401,28 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
             if (await cmd.ExecuteScalarAsync(ct) is not int version || version != snapshot.CalendarVersion)
                 return Results.Conflict(new { message = "Календарь изменился. Выполните расчёт снова." });
         }
-        var workloads = new Dictionary<int, (int Version, int Count, int? MaxPerWeek)>();
+        var workloads = new Dictionary<int, (int Version, WorkloadInput Input)>();
         await using (var cmd = new NpgsqlCommand("SELECT id,version,payload::text FROM planning_workload WHERE id=ANY($1)", connection, tx))
         {
             cmd.Parameters.AddWithValue(snapshot.WorkloadVersions.Select(w => w.Id).ToArray());
             await using var reader = await cmd.ExecuteReaderAsync(ct);
             while (await reader.ReadAsync(ct))
-            { var item = JsonSerializer.Deserialize<WorkloadInput>(reader.GetString(2), Json)!; workloads.Add(reader.GetInt32(0), (reader.GetInt32(1), item.LessonCount, item.MaxPerWeek)); }
+            { var item = JsonSerializer.Deserialize<WorkloadInput>(reader.GetString(2), Json)!; workloads.Add(reader.GetInt32(0), (reader.GetInt32(1), item)); }
             if (snapshot.WorkloadVersions.Any(w => !workloads.TryGetValue(w.Id, out var v) || v.Version != w.Version))
                 return Results.Conflict(new { message = "Учебная нагрузка изменилась. Выполните расчёт снова." });
         }
         var assigned = await AssignedCounts(connection, tx, snapshot.WorkloadVersions.Select(w => w.Id).ToArray(), ct);
         if (snapshot.AssignedCounts is null || snapshot.WorkloadVersions.Any(w => !snapshot.AssignedCounts.TryGetValue(w.Id, out var expected) || assigned.GetValueOrDefault(w.Id) != expected))
             return Results.Conflict(new { message = "За это время часть нагрузки уже размещена или удалена. Выполните расчёт снова." });
-        if (snapshot.Placed.GroupBy(l => l.WorkloadId).Any(g => !workloads.TryGetValue(g.Key, out var source) || assigned.GetValueOrDefault(g.Key) + g.Count() > source.Count))
+        if (snapshot.Placed.GroupBy(l => l.WorkloadId).Any(g => !workloads.TryGetValue(g.Key, out var source) || assigned.GetValueOrDefault(g.Key) + g.Count() > source.Input.LessonCount))
             return Results.Conflict(new { message = "За это время часть нагрузки уже размещена. Выполните расчёт снова." });
-        var weeks = await AssignedWeeks(connection, tx, workloads.Where(w => w.Value.MaxPerWeek is not null).Select(w => w.Key).ToArray(), ct);
-        if (snapshot.Placed.GroupBy(l => (l.WorkloadId, Week: WeekStart(l.Date))).Any(g => workloads[g.Key.WorkloadId].MaxPerWeek is {} max && weeks.GetValueOrDefault(g.Key) + g.Count() > max))
+        var weeks = await AssignedWeeks(connection, tx, workloads.Where(w => w.Value.Input.HasWeeklyLimit).Select(w => w.Key).ToArray(), ct);
+        foreach (var lesson in snapshot.Placed)
+        {
+            var key = (lesson.WorkloadId, WeekStart(lesson.Date));
+            weeks[key] = weeks.GetValueOrDefault(key) + 1;
+        }
+        if (weeks.Any(week => week.Value > workloads[week.Key.WorkloadId].Input.WeeklyLimit(week.Key.Week)))
             return Results.Conflict(new { message = "Изменился недельный объём нагрузки. Выполните расчёт снова." });
         var dates = snapshot.Placed.Select(p => p.Date.ToString("yyyy-MM-dd")).Distinct().ToArray();
         var occupied = new OccupancyIndex(await occupancy.Read(connection, tx, data, dates, null, null, ct));
@@ -474,7 +510,7 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
             }
             if ((await AssignedCounts(connection, tx, [workloadId], ct)).GetValueOrDefault(workloadId) >= workload.LessonCount)
                 return Results.Conflict(new { message = "Заданный объём нагрузки уже размещён. Удалите лишнее занятие перед восстановлением." });
-            if (workload.MaxPerWeek is {} max && (await AssignedWeeks(connection, tx, [workloadId], ct)).GetValueOrDefault((workloadId, WeekStart(selected.Date))) >= max)
+            if (workload.WeeklyLimit(WeekStart(selected.Date)) is {} max && (await AssignedWeeks(connection, tx, [workloadId], ct)).GetValueOrDefault((workloadId, WeekStart(selected.Date))) >= max)
                 return Results.Conflict(new { message = "Для этой нагрузки уже достигнут максимум занятий в неделю." });
             if (GeneratedPublisher.Validate(selected, data!) is {} invalid) return Results.Conflict(new { message = invalid });
             var input = new StudyFlow.Shared.LessonInput(selected.Participants[0].GroupId, selected.TeacherId, selected.SubjectId, selected.RoomId, selected.Date, selected.StartsAt, selected.EndsAt, selected.EquipmentIds);
@@ -538,7 +574,7 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
             (change.EndsAt - change.StartsAt).TotalMinutes != workload.DurationMinutes || !CalendarStore.AllowsWeek(calendar, workload, change.Date) || !calendar.Slots.Any(s => s.Weekday == weekday && s.StartsAt <= change.StartsAt && s.EndsAt >= change.EndsAt) ||
             !workload.TeacherIds.Contains(change.TeacherId))
             return Results.Conflict(new { message = "Дата, длительность, интервал или преподаватель не соответствуют исходным календарю и нагрузке." });
-        if (workload.MaxPerWeek is {} maximum)
+        if (workload.WeeklyLimit(WeekStart(change.Date)) is {} maximum)
         {
             var week = WeekStart(change.Date);
             var count = (await AssignedWeeks(connection, tx, [workloadId], ct)).GetValueOrDefault((workloadId, week));

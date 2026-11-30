@@ -7,9 +7,16 @@ import type { WorkloadOrigin } from './StudyPlanPreview'
 import ObservedHoursPreview from './ObservedHoursPreview'
 
 type Participant = { groupId: number; subgroup: number }
-type Input = { kind: string; subjectId: number; participants: Participant[]; teacherIds: number[]; from: string; to: string; lessonCount: number; durationMinutes: number; equipmentIds: number[]; maxPerWeek: number | null; weekLabels: string[] | null; origin?: WorkloadOrigin | null }
+type WeekTarget = { weekStart: string; lessonCount: number }
+type Input = { kind: string; subjectId: number; participants: Participant[]; teacherIds: number[]; from: string; to: string; lessonCount: number; durationMinutes: number; equipmentIds: number[]; maxPerWeek: number | null; weekLabels: string[] | null; weekTargets?: WeekTarget[] | null; origin?: WorkloadOrigin | null }
 type Item = { id: number; version: number; input: Input; assignedCount: number }
 const blank = (): Input => ({ kind: '', subjectId: 0, participants: [], teacherIds: [], from: '', to: '', lessonCount: 0, durationMinutes: 0, equipmentIds: [], maxPerWeek: null, weekLabels: [] })
+
+function mondayOf(isoDate: string) {
+  const date = new Date(isoDate + 'T00:00:00Z')
+  date.setUTCDate(date.getUTCDate() - (date.getUTCDay() + 6) % 7)
+  return date
+}
 
 export default function WorkloadPanel({ session, data, loadingCatalog, draftRevision }: { session: Session; data: Data; loadingCatalog: boolean; draftRevision: number }) {
   const [items, setItems] = useState<Item[]>([])
@@ -51,11 +58,47 @@ export default function WorkloadPanel({ session, data, loadingCatalog, draftRevi
     setInput(current => ({ ...current, lessonCount: count }))
     setAcademicHours(Number.isSafeInteger(count) && count >= 1 && count <= 1000 ? String(count * 2) : '')
   }
+  const weekTargets = input.weekTargets ?? []
+  const weeklyCount = weekTargets.reduce((sum, week) => sum + week.lessonCount, 0)
+  const validPeriod = input.from >= '2000-01-01' && input.to <= '2100-12-31' &&
+    input.from <= input.to && input.from.length === 10 && input.to.length === 10
+  const firstWeek = validPeriod ? mondayOf(input.from).toISOString().slice(0, 10) : ''
+  const invalidWeeks = weekTargets.length > 0 && (!validPeriod || weeklyCount !== input.lessonCount ||
+    new Set(weekTargets.map(week => week.weekStart)).size !== weekTargets.length ||
+    weekTargets.some(week => week.weekStart.length !== 10 || week.weekStart < firstWeek || week.weekStart > input.to ||
+      mondayOf(week.weekStart).toISOString().slice(0, 10) !== week.weekStart ||
+      !Number.isInteger(week.lessonCount) || week.lessonCount < 1 || week.lessonCount > (input.maxPerWeek ?? 1000)))
+
+  function changeWeek(index: number, updated: Partial<WeekTarget>) {
+    setInput(current => ({ ...current, weekTargets: weekTargets.map((week, i) => i === index ? { ...week, ...updated } : week) }))
+  }
+
+  function distributeWeeks() {
+    const start = mondayOf(input.from)
+    const end = mondayOf(input.to)
+    const count = Math.round((end.getTime() - start.getTime()) / (7 * 24 * 60 * 60 * 1000)) + 1
+    if (count < 1 || count > 110) {
+      setError('Для равномерного распределения задайте период до 110 недель.')
+      return
+    }
+    const base = Math.floor(input.lessonCount / count)
+    const extra = input.lessonCount % count
+    // При малой нагрузке дополнительные пары распределяются по всему периоду.
+    const targets = Array.from({ length: count }, (_, index) => {
+      const week = { weekStart: start.toISOString().slice(0, 10),
+        lessonCount: base + Math.ceil((index + 1) * extra / count) - Math.ceil(index * extra / count) }
+      start.setUTCDate(start.getUTCDate() + 7)
+      return week
+    }).filter(week => week.lessonCount > 0)
+    setError('')
+    setInput(current => ({ ...current, weekTargets: targets }))
+  }
+
   async function save(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); if (invalidHours) return
+    event.preventDefault(); if (invalidHours || invalidWeeks) return
     setError(''); setMessage(''); setBusy(true)
     try {
-      await api(`/api/planning/workload${editing ? `/${editing.id}` : ''}`, { method: editing ? 'PUT' : 'POST', body: JSON.stringify({ version: editing?.version ?? 0, input: { ...input, weekLabels: weekLabels.split(',').map(x => x.trim()).filter(Boolean) } }) }, session.token)
+      await api(`/api/planning/workload${editing ? `/${editing.id}` : ''}`, { method: editing ? 'PUT' : 'POST', body: JSON.stringify({ version: editing?.version ?? 0, input: { ...input, weekTargets: weekTargets.length ? weekTargets : null, weekLabels: weekLabels.split(',').map(x => x.trim()).filter(Boolean) } }) }, session.token)
       reset(); setMessage('Нагрузка сохранена. Занятия ещё не созданы.'); reload()
     } catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
   }
@@ -94,6 +137,9 @@ export default function WorkloadPanel({ session, data, loadingCatalog, draftRevi
       <p>Сохранено в рассчитанных черновиках: {item.assignedCount} из {item.input.lessonCount}; осталось: {Math.max(0, item.input.lessonCount - item.assignedCount)}.</p>
       {item.assignedCount > item.input.lessonCount && <p role="alert">В черновиках больше занятий, чем указано в нагрузке. Исправьте нагрузку или черновики.</p>}
       <p>Максимум в неделю: {item.input.maxPerWeek ?? 'не задан'}</p>
+      {!!item.input.weekTargets?.length && <details><summary>Недельная нагрузка · {item.input.weekTargets.length} недель</summary>
+        <ul>{item.input.weekTargets.map(week => <li key={week.weekStart}>С {week.weekStart} · {week.lessonCount * 2} уч. ч.</li>)}</ul>
+      </details>}
       <p>Разрешённые типы недель: {(item.input.weekLabels ?? []).join(', ') || 'все'}</p>
       <p>Участники: {item.input.participants.map(p => `${name('groups', p.groupId)}${p.subgroup ? `, подгруппа ${p.subgroup}` : ', вся группа'}`).join('; ')}</p>
       <p>Допустимые преподаватели: {item.input.teacherIds.map(id => name('teachers', id)).join(', ') || 'не указаны'}</p>
@@ -121,6 +167,20 @@ export default function WorkloadPanel({ session, data, loadingCatalog, draftRevi
       <label htmlFor="workload-weekly">Максимум занятий в неделю (пусто — без ограничения)</label><input id="workload-weekly" type="number" min={1} max={50} value={input.maxPerWeek ?? ''} onChange={e => setInput({ ...input, maxPerWeek: e.target.value === '' ? null : Number(e.target.value) })} /><p>Неделя считается с понедельника по воскресенье. Верхняя и нижняя недели не определяются автоматически.</p>
       <label htmlFor="workload-week-labels">Разрешённые типы недель через запятую (пусто — все)</label><input id="workload-week-labels" value={weekLabels} onChange={e => setWeekLabels(e.target.value)} /><p>Названия должны совпадать с явной разметкой календаря. Неразмеченные недели при заданных типах не используются.</p>
       </fieldset>
+      <fieldset className="calendar-section"><legend>Недельная нагрузка <span className="calendar-optional">необязательно</span></legend>
+        <p>Укажите понедельники нужных недель и часы по каждой. При заполненном плане пары ставятся только в указанные недели.</p>
+        {weekTargets.map((week, index) => <div className="workload-week-row" key={index}>
+          <label>Понедельник недели {index + 1}<input type="date" required min={firstWeek || undefined} max={input.to || undefined} value={week.weekStart} onChange={e => changeWeek(index, { weekStart: e.target.value })} /></label>
+          <label>Учебные часы недели {index + 1}<input type="number" required min={2} max={(input.maxPerWeek ?? 1000) * 2} step={2} value={week.lessonCount ? week.lessonCount * 2 : ''} onChange={e => changeWeek(index, { lessonCount: Number(e.target.value) / 2 })} /></label>
+          <button type="button" aria-label={`Убрать неделю ${index + 1}`} onClick={() => setInput({ ...input, weekTargets: weekTargets.filter((_, i) => i !== index) })}>Убрать</button>
+        </div>)}
+        <div className="actions">
+          <button type="button" disabled={weekTargets.length >= 110} onClick={() => setInput({ ...input, weekTargets: [...weekTargets, { weekStart: '', lessonCount: 0 }] })}>Добавить неделю</button>
+          <button type="button" disabled={weekTargets.length > 0 || !validPeriod || !input.lessonCount || invalidHours} onClick={distributeWeeks}>Распределить часы по периоду</button>
+        </div>
+        {!!weekTargets.length && <p>Распределено {weeklyCount * 2} из {input.lessonCount * 2} уч. ч.</p>}
+        {invalidWeeks && <p role="alert">Проверьте даты понедельников, недельный максимум и сумму учебных часов.</p>}
+      </fieldset>
       <fieldset className="calendar-section"><legend>Группы и подгруппы</legend><p>Отметьте участников общей пары; 0 означает всю группу. Выбранные группы сохраняются при поиске и переходе между страницами.</p>
         {!!input.participants.length && <div><p>Выбрано групп: {input.participants.length}</p>{input.participants.filter(p => data.groups.some(g => g.id === p.groupId)).map(p => <div key={p.groupId}><label>Подгруппа {name('groups', p.groupId)}<input type="number" min={0} max={100} value={p.subgroup} onChange={e => setInput({ ...input, participants: input.participants.map(item => item.groupId === p.groupId ? { ...item, subgroup: Number(e.target.value) } : item) })} /></label><button type="button" onClick={() => setInput({ ...input, participants: input.participants.filter(item => item.groupId !== p.groupId) })}>Убрать группу {name('groups', p.groupId)}</button></div>)}</div>}
         <label htmlFor="workload-group-search">Поиск группы для нагрузки</label><input id="workload-group-search" value={groupSearch} onChange={e => { setGroupSearch(e.target.value); setGroupPage(1) }} /><p>Найдено групп: {matchingGroups.length}; страница {visibleGroupPage} из {groupPages}.</p>
@@ -137,7 +197,7 @@ export default function WorkloadPanel({ session, data, loadingCatalog, draftRevi
       {input.participants.filter(p => !data.groups.some(g => g.id === p.groupId)).map(p => <p key={p.groupId} role="alert">Группа №{p.groupId} удалена. <button type="button" onClick={() => setInput({ ...input, participants: input.participants.filter(x => x.groupId !== p.groupId) })}>Убрать группу №{p.groupId}</button></p>)}
       {input.teacherIds.filter(id => !teachers.some(t => t.id === id)).map(id => <p key={id} role="alert">Преподаватель {name('teachers', id)} удалён или не закреплён за дисциплиной. <button type="button" onClick={() => toggle('teacherIds', id)}>Убрать преподавателя №{id}</button></p>)}
       {input.equipmentIds.filter(id => !data.equipment.some(x => x.id === id)).map(id => <p key={id} role="alert">Оборудование №{id} удалено. <button type="button" onClick={() => toggle('equipmentIds', id)}>Убрать оборудование №{id}</button></p>)}
-      <div className="calendar-save"><p>{input.participants.length ? 'Сохранение нагрузки не публикует расписание.' : 'Для сохранения выберите хотя бы одну группу.'}</p><div className="actions"><button type="submit" disabled={!input.participants.length || invalidHours}>Сохранить нагрузку</button>{editing && <button type="button" onClick={reset}>Отменить изменение нагрузки</button>}</div></div>
+      <div className="calendar-save"><p>{input.participants.length ? 'Сохранение нагрузки не публикует расписание.' : 'Для сохранения выберите хотя бы одну группу.'}</p><div className="actions"><button type="submit" disabled={!input.participants.length || invalidHours || invalidWeeks}>Сохранить нагрузку</button>{editing && <button type="button" onClick={reset}>Отменить изменение нагрузки</button>}</div></div>
     </fieldset></form>}
   </details>
 }

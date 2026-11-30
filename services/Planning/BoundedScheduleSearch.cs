@@ -44,7 +44,7 @@ static class BoundedScheduleSearch
             foreach (var slot in slots.Where(s => s.Date >= input.From && s.Date <= input.To && CalendarStore.AllowsWeek(calendar, input, s.Date) && (s.End - s.Start).TotalMinutes >= input.DurationMinutes))
             {
                 ct.ThrowIfCancellationRequested();
-                if (input.MaxPerWeek is {} maximum && weeks.GetValueOrDefault((workload.Id, WorkloadCalculation.WeekStart(slot.Date))) >= maximum) continue;
+                if (input.WeeklyLimit(WorkloadCalculation.WeekStart(slot.Date)) is {} maximum && weeks.GetValueOrDefault((workload.Id, WorkloadCalculation.WeekStart(slot.Date))) >= maximum) continue;
                 var end = slot.Start.AddMinutes(input.DurationMinutes);
                 var dateKey = slot.Date.ToString("yyyy-MM-dd");
                 var availableTeachers = new List<TeacherChoice>();
@@ -180,14 +180,14 @@ static class BoundedScheduleSearch
                     occupiedDays.Add(used);
                 }
             }
-            if (option.Workload.Input.MaxPerWeek is {} max)
+            if (option.Workload.Input.HasWeeklyLimit)
             {
                 foreach (var week in option.Candidates.Select(c => WorkloadCalculation.WeekStart(c.Lesson.Date)).Distinct())
                 {
                     var selected = Enumerable.Range(0, option.Candidates.Length)
                         .Where(j => WorkloadCalculation.WeekStart(option.Candidates[j].Lesson.Date) == week)
                         .Select(j => variables[i][j]).ToArray();
-                    model.Add(LinearExpr.Sum(selected) <= Math.Max(0, max - weeks.GetValueOrDefault((option.Workload.Id, week))));
+                    model.Add(LinearExpr.Sum(selected) <= Math.Max(0, option.Workload.Input.WeeklyLimit(week)!.Value - weeks.GetValueOrDefault((option.Workload.Id, week))));
                 }
             }
         }

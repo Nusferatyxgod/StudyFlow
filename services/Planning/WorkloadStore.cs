@@ -6,9 +6,16 @@ record WorkloadParticipant(int GroupId, int Subgroup);
 record WorkloadOrigin(string SourceUrl, string SourceSha256, string SourceRowId, string SourceValuesJson, string SourceCellsJson,
     string HourField, string SourceHours, int SuggestedPairs, string? SourceGroupName = null, string? SourceGroupId = null, string? SourceAcademicYear = null,
     string? SourceKind = null);
+record WorkloadWeekTarget(DateOnly WeekStart, int LessonCount);
 record WorkloadInput(string Kind, int SubjectId, WorkloadParticipant[] Participants, int[] TeacherIds,
     DateOnly From, DateOnly To, int LessonCount, int DurationMinutes, int[] EquipmentIds, int? MaxPerWeek = null, string[]? WeekLabels = null,
-    WorkloadOrigin? Origin = null);
+    WorkloadOrigin? Origin = null, WorkloadWeekTarget[]? WeekTargets = null)
+{
+    internal bool HasWeeklyLimit => MaxPerWeek is not null || WeekTargets is not null;
+
+    internal int? WeeklyLimit(DateOnly weekStart) =>
+        WeekTargets is null ? MaxPerWeek : WeekTargets.FirstOrDefault(target => target.WeekStart == weekStart)?.LessonCount ?? 0;
+}
 record WorkloadChange(int Version, WorkloadInput Input);
 record WorkloadItem(int Id, int Version, WorkloadInput Input);
 
@@ -53,12 +60,21 @@ sealed class WorkloadStore(NpgsqlDataSource source, CatalogClient catalog)
                 origin.SourceGroupName is { Length: > 200 } || origin.SourceGroupId is { Length: > 100 } || origin.SourceAcademicYear is { Length: > 100 }) ||
             input.Participants.GroupBy(p => p.GroupId).Any(g => g.Count() > 1 && g.Any(p => p.Subgroup == 0)))
             return Results.BadRequest(new { message = "Проверьте вид занятия, период, объём, длительность, участников и выбранные ресурсы." });
+        if (input.WeekTargets is { } targets &&
+            (targets.Length is < 1 or > 110 ||
+             targets.Any(target => target is null || target.WeekStart.DayOfWeek != DayOfWeek.Monday ||
+                 target.WeekStart < WorkloadCalculation.WeekStart(input.From) || target.WeekStart > input.To ||
+                 target.LessonCount is < 1 or > 1000 || target.LessonCount > input.MaxPerWeek) ||
+             targets.Select(target => target.WeekStart).Distinct().Count() != targets.Length ||
+             targets.Sum(target => target.LessonCount) != input.LessonCount))
+            return Results.BadRequest(new { message = "Укажите уникальные понедельники внутри периода. Сумма пар по неделям должна совпадать с объёмом нагрузки, а число пар каждой недели — укладываться в её максимум, если он указан." });
         var data = await catalog.ReadAsync(http, ct);
         if (!data["subjects"].Any(x => x.Id == input.SubjectId) || input.Participants.Any(p => !data["groups"].Any(g => g.Id == p.GroupId)) ||
             input.TeacherIds.Any(t => !data["teachers"].Any(x => x.Id == t && x.SubjectIds.Contains(input.SubjectId))) ||
             input.EquipmentIds.Any(e => !data["equipment"].Any(x => x.Id == e)))
             return Results.Conflict(new { message = "Запись справочника не найдена или преподаватель не закреплён за дисциплиной. Обновите справочники." });
         input = input with { Kind = input.Kind.Trim(), TeacherIds = input.TeacherIds.Order().ToArray(), EquipmentIds = input.EquipmentIds.Order().ToArray(), WeekLabels = input.WeekLabels?.Select(x => x.Trim()).Order(StringComparer.OrdinalIgnoreCase).ToArray() };
+        input = input with { WeekTargets = input.WeekTargets?.OrderBy(target => target.WeekStart).ToArray() };
         await using var connection = await source.OpenConnectionAsync(ct);
         await using var tx = await connection.BeginTransactionAsync(ct);
         await PlanningStore.Lock(connection, tx, ct);

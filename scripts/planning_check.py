@@ -233,6 +233,40 @@ request('PUT',weekly_path+'/1',{**weekly_edit,'version':2},dispatcher)
 request('PUT',weekly_path+'/2/restore',{'version':3},dispatcher,409)
 request('DELETE',f"/api/planning/generated-drafts/{weekly_draft['id']}",token=dispatcher,expected=204)
 request('DELETE',f"/api/planning/workload/{weekly_work['id']}?version=1",token=dispatcher,expected=204)
+# Явные объёмы двух недель, неполный календарь и исправление рассчитанной пары.
+targets = [{'weekStart': '2026-10-05', 'lessonCount': 1}, {'weekStart': '2026-10-12', 'lessonCount': 2}]
+target_input = {**weekly_input, 'lessonCount': 3, 'maxPerWeek': None, 'weekTargets': targets}
+for invalid in ({**target_input, 'maxPerWeek': 1}, {**target_input, 'lessonCount': 4},
+                {**target_input, 'weekTargets': [targets[0], {**targets[1], 'weekStart': '2026-10-13'}]},
+                {**target_input, 'weekTargets': [targets[0], {**targets[1], 'weekStart': '2026-10-05'}]}):
+    request('POST', '/api/planning/workload', {'version': 0, 'input': invalid}, dispatcher, 400)
+target_work = request('POST', '/api/planning/workload', {'version': 0, 'input': target_input}, dispatcher)
+assert target_work['input']['weekTargets'] == targets
+short_calendar = request('POST', '/api/planning/calendars', {'version': 0, 'input': {
+    **weekly_calendar['input'], 'name': 'Нет слотов второй недели', 'excludedDates': ['2026-10-12', '2026-10-13']}}, dispatcher)
+target_request = {'calendarId': short_calendar['id'], 'workloadIds': [target_work['id']]}
+partial = request('POST', '/api/planning/workload-calculation/preview', target_request, dispatcher)
+assert [p['date'] for p in partial['placed']] == ['2026-10-05'], partial
+assert partial['unplaced'][0]['weeks'] == [
+    {'weekStart': '2026-10-12', 'count': 2, 'reason': 'В этой неделе нет подходящих интервалов в календаре.'}], partial
+request('POST', f"/api/planning/workload-calculation/{partial['calculationId']}/apply", token=dispatcher, expected=409)
+target_request['calendarId'] = weekly_calendar['id']
+complete = request('POST', '/api/planning/workload-calculation/preview', target_request, dispatcher)
+assert not complete['unplaced'] and [p['date'] for p in complete['placed']] == ['2026-10-05', '2026-10-12', '2026-10-13'], complete
+target_draft = request('POST', f"/api/planning/workload-calculation/{complete['calculationId']}/apply", token=dispatcher)
+target_root = f"/api/planning/generated-drafts/{target_draft['id']}"
+first_target = f"{target_root}/lessons/{target_work['id']}/1"
+request('PUT', first_target, weekly_edit, dispatcher, 409)
+request('PUT', first_target, {**weekly_edit, 'date': '2026-10-06'}, dispatcher)
+request('DELETE', first_target + '?version=2', token=dispatcher)
+request('PUT', first_target + '/restore', {'version': 3}, dispatcher)
+revision = request('POST', target_root + '/publication-preview', token=dispatcher)
+request('PUT', f"/api/planning/workload/{target_work['id']}", {'version': 1, 'input': {
+    **target_input, 'weekTargets': [{**targets[0], 'lessonCount': 2}, {**targets[1], 'lessonCount': 1}]}}, dispatcher)
+request('POST', f"{target_root}/publication-plans/{revision['id']}/confirm", token=dispatcher, expected=409)
+request('DELETE', target_root, token=dispatcher, expected=204)
+request('DELETE', f"/api/planning/workload/{target_work['id']}?version=2", token=dispatcher, expected=204)
+request('DELETE', f"/api/planning/calendars/{short_calendar['id']}?version=1", token=dispatcher, expected=204)
 unlimited=request('POST','/api/planning/workload',{'version':0,'input':{**weekly_input,'maxPerWeek':None}},dispatcher)
 unlimited_plan=request('POST','/api/planning/workload-calculation/preview',{'calendarId':weekly_calendar['id'],'workloadIds':[unlimited['id']]},dispatcher)
 assert [x['date'] for x in unlimited_plan['placed']]==['2026-10-05','2026-10-06'],unlimited_plan

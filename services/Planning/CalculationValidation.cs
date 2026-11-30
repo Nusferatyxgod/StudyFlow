@@ -76,7 +76,7 @@ static class CalculationValidation
                 return $"Дата или время занятия нагрузки №{lesson.WorkloadId} не соответствует календарю и нагрузке.";
             var week = (lesson.WorkloadId, WorkloadCalculation.WeekStart(lesson.Date));
             var weekCount = weeks.GetValueOrDefault(week) + 1;
-            if (source.MaxPerWeek is { } maximum && weekCount > maximum)
+            if (source.WeeklyLimit(week.Item2) is { } maximum && weekCount > maximum)
                 return $"Превышен недельный предел нагрузки №{lesson.WorkloadId}.";
             weeks[week] = weekCount;
             var relevantBlocks = blocks[("teachers", lesson.TeacherId)].Concat(blocks[("rooms", lesson.RoomId)])

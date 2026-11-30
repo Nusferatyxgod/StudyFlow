@@ -120,11 +120,11 @@ static class PartitionedCalculation
         if (budgetExhausted) warnings.Add("Достигнут общий предел времени расчёта по частям; сохранён целостный найденный вариант. Его можно продолжить.");
         warnings.Add("Расчёт выполнен по частям с ограниченным совместным пересчётом; оптимальность и отсутствие других решений не гарантируются.");
         var counts = current.GroupBy(l => l.WorkloadId).ToDictionary(g => g.Key, g => g.Count());
-        var unplaced = input.Workloads.Select(w => new UnplacedWorkload(w.Id,
+        var unplaced = WorkloadCalculation.DescribeUnplacedWeeks(input, current, input.Workloads.Select(w => new UnplacedWorkload(w.Id,
             w.Input.LessonCount - input.Assigned.GetValueOrDefault(w.Id) - counts.GetValueOrDefault(w.Id),
             budgetExhausted ? "Общий предел времени достигнут до размещения всей нагрузки." :
                 "Ограниченный расчёт по частям не разместил все занятия; это не доказывает отсутствие допустимого решения."))
-            .Where(w => w.Count > 0).ToArray();
+            .Where(w => w.Count > 0));
         var snapshot = new WorkloadCalculationSnapshot(input.Calendar.Id, input.Calendar.Version,
             input.Workloads.Select(w => new WorkloadVersion(w.Id, w.Version)).ToArray(), current, unplaced, warnings.ToArray(),
             input.Workloads.ToDictionary(w => w.Id, w => input.Assigned.GetValueOrDefault(w.Id)));
