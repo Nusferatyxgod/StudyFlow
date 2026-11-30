@@ -3,7 +3,7 @@ import type { FormEvent } from 'react'
 import { api, ApiError, errorMessage } from './api'
 import PlanningPanel from './PlanningPanel'
 import type { CalculationNavigation } from './WorkloadCalculationPanel'
-import type { CatalogTarget } from './CalculationReadinessPanel'
+import type { CatalogTarget } from './readiness'
 import { lessonKindLabel } from './lessonKind'
 
 type Kind = 'rooms' | 'groups' | 'teachers' | 'subjects' | 'equipment'

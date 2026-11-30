@@ -5,7 +5,7 @@ import type { CalculationProgress, ProgressLesson } from './api'
 import type { Data, Session } from './CatalogPanel'
 import BackgroundCalculationPanel from './BackgroundCalculationPanel'
 import CalculationReadinessPanel from './CalculationReadinessPanel'
-import type { CatalogTarget } from './CalculationReadinessPanel'
+import type { CatalogTarget } from './readiness'
 import CalculationComparison from './CalculationComparison'
 import type { CalculationBaseline } from './CalculationComparison'
 import CalculationWeekOverview from './CalculationWeekOverview'
@@ -264,7 +264,7 @@ export default function WorkloadCalculationPanel({ session, data, onDraftChanged
       <label className="check"><input type="checkbox" checked={allowUnverifiedCapacity} onChange={e => { setAllowUnverifiedCapacity(e.target.checked); setDisplayed(null) }} />Показать предварительные варианты с непроверенной вместимостью</label><p>Если численность группы или вместимость аудитории неизвестна, такие пары будут явно отмечены. При равном числе размещённых пар поиск предпочитает варианты с проверенной вместимостью. Непроверенные пары нельзя сохранить или опубликовать: сначала уточните справочники и повторите расчёт. Известное превышение вместимости по-прежнему исключается.</p>
       <CalculationReadinessPanel key={[refresh, calendarId, allowUnverifiedCapacity, selected.join(',')].join(':')}
         token={session.token} calendarId={calendarId} workloadIds={selected} allowUnverifiedCapacity={allowUnverifiedCapacity}
-        subjectName={id => name('subjects', id)} headingRef={readinessHeading} onEditWorkload={onEditWorkload} onEditCalendar={onEditCalendar}
+        name={name} headingRef={readinessHeading} onEditWorkload={onEditWorkload} onEditCalendar={onEditCalendar}
         onOpenCatalog={onOpenCatalog} />
       {navigationError && <p role="alert">{navigationError}</p>}
       <button type="button" disabled={!calendarId || !selected.length || selected.length > 50 || remaining > 200} onClick={() => void calculate(request)}>Рассчитать предварительно</button>

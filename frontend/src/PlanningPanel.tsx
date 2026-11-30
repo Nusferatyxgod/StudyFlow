@@ -8,7 +8,7 @@ import UnavailabilityPanel from './UnavailabilityPanel'
 import CalendarPanel from './CalendarPanel'
 import WorkloadCalculationPanel from './WorkloadCalculationPanel'
 import type { CalculationNavigation } from './WorkloadCalculationPanel'
-import type { CatalogTarget } from './CalculationReadinessPanel'
+import type { CatalogTarget } from './readiness'
 type Input = { groupId: number; teacherId: number; subjectId: number; roomId: number; date: string; startsAt: string; endsAt: string; equipmentIds: number[] }
 type Lesson = { id: number; input: Input }
 type Publication = { revision: number; delivered: boolean; createdAt: string }
