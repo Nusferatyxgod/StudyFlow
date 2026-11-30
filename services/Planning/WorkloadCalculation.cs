@@ -411,6 +411,8 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
             notice = "Предварительный расчёт без гарантии оптимума; при неполном результате применяется ограниченный решатель CP-SAT. Вместимость подгрупп проверяется по численности полных групп. Результат не публикуется; полный результат можно отдельно сохранить в черновик." });
     }
 
+    private static IResult StaleCalculation(string message) => Results.Conflict(new { code = "calculation_stale", message });
+
     public async Task<IResult> Apply(Guid id, HttpContext http, CancellationToken ct)
     {
         var data = await catalog.ReadAsync(http, ct);
@@ -434,7 +436,7 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
         {
             cmd.Parameters.AddWithValue(snapshot.CalendarId);
             if (await cmd.ExecuteScalarAsync(ct) is not int version || version != snapshot.CalendarVersion)
-                return Results.Conflict(new { message = "Календарь изменился. Выполните расчёт снова." });
+                return StaleCalculation("Календарь изменился. Выполните расчёт снова.");
         }
         var workloads = new Dictionary<int, (int Version, WorkloadInput Input)>();
         await using (var cmd = new NpgsqlCommand("SELECT id,version,payload::text FROM planning_workload WHERE id=ANY($1)", connection, tx))
@@ -444,13 +446,13 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
             while (await reader.ReadAsync(ct))
             { var item = JsonSerializer.Deserialize<WorkloadInput>(reader.GetString(2), Json)!; workloads.Add(reader.GetInt32(0), (reader.GetInt32(1), item)); }
             if (snapshot.WorkloadVersions.Any(w => !workloads.TryGetValue(w.Id, out var v) || v.Version != w.Version))
-                return Results.Conflict(new { message = "Учебная нагрузка изменилась. Выполните расчёт снова." });
+                return StaleCalculation("Учебная нагрузка изменилась. Выполните расчёт снова.");
         }
         var assigned = await AssignedCounts(connection, tx, snapshot.WorkloadVersions.Select(w => w.Id).ToArray(), ct);
         if (snapshot.AssignedCounts is null || snapshot.WorkloadVersions.Any(w => !snapshot.AssignedCounts.TryGetValue(w.Id, out var expected) || assigned.GetValueOrDefault(w.Id) != expected))
-            return Results.Conflict(new { message = "За это время часть нагрузки уже размещена или удалена. Выполните расчёт снова." });
+            return StaleCalculation("За это время часть нагрузки уже размещена или удалена. Выполните расчёт снова.");
         if (snapshot.Placed.GroupBy(l => l.WorkloadId).Any(g => !workloads.TryGetValue(g.Key, out var source) || assigned.GetValueOrDefault(g.Key) + g.Count() > source.Input.LessonCount))
-            return Results.Conflict(new { message = "За это время часть нагрузки уже размещена. Выполните расчёт снова." });
+            return StaleCalculation("За это время часть нагрузки уже размещена. Выполните расчёт снова.");
         var weeks = await AssignedWeeks(connection, tx, workloads.Where(w => w.Value.Input.HasWeeklyLimit).Select(w => w.Key).ToArray(), ct);
         foreach (var lesson in snapshot.Placed)
         {
@@ -458,7 +460,7 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
             weeks[key] = weeks.GetValueOrDefault(key) + 1;
         }
         if (weeks.Any(week => week.Value > workloads[week.Key.WorkloadId].Input.WeeklyLimit(week.Key.Week)))
-            return Results.Conflict(new { message = "Изменился недельный объём нагрузки. Выполните расчёт снова." });
+            return StaleCalculation("Изменился недельный объём нагрузки. Выполните расчёт снова.");
         var dates = snapshot.Placed.Select(p => p.Date.ToString("yyyy-MM-dd")).Distinct().ToArray();
         var occupied = new OccupancyIndex(await occupancy.Read(connection, tx, data, dates, null, null, ct));
         var blocks = (await UnavailabilityStore.Read(connection, tx, ct)).ToLookup(b => (b.Input.Kind, b.Input.ResourceId));
@@ -473,17 +475,17 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
             if (!data["subjects"].Any(s => s.Id == lesson.SubjectId) || teacher is null || !teacher.SubjectIds.Contains(lesson.SubjectId) || room is null ||
                 groups.Any(g => g?.StudentCount is null) || room.Capacity is null || groups.DistinctBy(g => g!.Id).Sum(g => g!.StudentCount!.Value) > room.Capacity ||
                 lesson.EquipmentIds.Any(e => !data["equipment"].Any(x => x.Id == e)) || lesson.EquipmentIds.Length > 0 && (!room.EquipmentKnown || lesson.EquipmentIds.Any(e => !room.EquipmentIds.Contains(e))))
-                return Results.Conflict(new { message = $"Справочники изменились для нагрузки №{lesson.WorkloadId}. Выполните расчёт снова." });
+                return StaleCalculation($"Справочники изменились для нагрузки №{lesson.WorkloadId}. Выполните расчёт снова.");
             var input = new StudyFlow.Shared.LessonInput(lesson.Participants[0].GroupId, lesson.TeacherId, lesson.SubjectId, lesson.RoomId, lesson.Date, lesson.StartsAt, lesson.EndsAt, lesson.EquipmentIds);
             var relevantBlocks = blocks[("teachers", lesson.TeacherId)].Concat(blocks[("rooms", lesson.RoomId)])
                 .Concat(lesson.Participants.Select(p => p.GroupId).Distinct().SelectMany(id => blocks[("groups", id)])).ToArray();
-            if (UnavailabilityStore.Conflict(input, relevantBlocks, lesson.Participants) is {} blocked) return Results.Conflict(new { message = $"Нагрузка №{lesson.WorkloadId}: {blocked}" });
+            if (UnavailabilityStore.Conflict(input, relevantBlocks, lesson.Participants) is {} blocked) return StaleCalculation($"Нагрузка №{lesson.WorkloadId}: {blocked}");
             var candidate = ToOccupancy("результат расчёта", checkedCount + 1, lesson);
             var neighbours = occupied.Neighbours(candidate);
             comparisons += neighbours.Length + relevantBlocks.Length;
             if (comparisons > 5000000) return Results.Conflict(new { message = "Слишком много проверок занятости. Сократите набор нагрузки и выполните расчёт снова." });
             var result = ScheduleOccupancy.Validate(candidate, null, neighbours);
-            if (result.Error is {} error) return Results.Conflict(new { message = $"Нагрузка №{lesson.WorkloadId}: {error}" });
+            if (result.Error is {} error) return StaleCalculation($"Нагрузка №{lesson.WorkloadId}: {error}");
             warnings.UnionWith(result.Warnings);
             occupied.Add(candidate); checkedCount++;
         }

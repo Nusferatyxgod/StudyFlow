@@ -1,6 +1,6 @@
 import { useEffect, useImperativeHandle, useRef, useState } from 'react'
 import type { FormEvent, Ref } from 'react'
-import { api, calculationStream, errorMessage } from './api'
+import { api, ApiError, calculationStream, errorMessage } from './api'
 import type { CalculationProgress, ProgressLesson } from './api'
 import type { Data, Session } from './CatalogPanel'
 import BackgroundCalculationPanel from './BackgroundCalculationPanel'
@@ -51,8 +51,12 @@ export default function WorkloadCalculationPanel({ session, data, onDraftChanged
   const [preferEarlier, setPreferEarlier] = useState(false)
   const [allowUnverifiedCapacity, setAllowUnverifiedCapacity] = useState(false)
   const [selected, setSelected] = useState<number[]>([])
-  const [displayed, setDisplayed] = useState<{ result: Result; source: ResultSource; original?: CalculationBaseline } | null>(null)
+  const [displayed, setDisplayed] = useState<{
+    result: Result; source: ResultSource; original?: CalculationBaseline
+    saveError?: { message: string; stale: boolean }
+  } | null>(null)
   const result = displayed?.result ?? null
+  const saveError = displayed?.saveError
   const [queuedAgain, setQueuedAgain] = useState<string | null>(null)
   const [rerunError, setRerunError] = useState('')
   const request = { calendarId, workloadIds: selected, spreadAcrossDays, spreadGroupDays, minimizeGroupGaps, preferEarlier, allowUnverifiedCapacity }
@@ -60,6 +64,8 @@ export default function WorkloadCalculationPanel({ session, data, onDraftChanged
   const [resultPage, setResultPage] = useState(1)
   const [selectedResultWeek, setSelectedResultWeek] = useState<(WeekSelection & { calculationId: string }) | null>(null)
   const lessonsHeading = useRef<HTMLHeadingElement | null>(null)
+  const resultHeading = useRef<HTMLHeadingElement>(null)
+  const saveErrorPanel = useRef<HTMLElement>(null)
   const details = useRef<HTMLDetailsElement>(null)
   const readinessHeading = useRef<HTMLHeadingElement>(null)
   const activeWeek = selectedResultWeek && result?.calculationId === selectedResultWeek.calculationId ? selectedResultWeek : null
@@ -67,6 +73,9 @@ export default function WorkloadCalculationPanel({ session, data, onDraftChanged
   const [recentPlacements, setRecentPlacements] = useState<{ pass: number; lesson: ProgressLesson }[]>([])
   const activeCalculation = useRef<AbortController | null>(null)
   useEffect(() => () => activeCalculation.current?.abort(), [])
+  useEffect(() => { if (saveError) saveErrorPanel.current?.focus() }, [saveError])
+  const originalResult = displayed?.original
+  useEffect(() => { if (originalResult) resultHeading.current?.focus() }, [originalResult])
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -148,12 +157,16 @@ export default function WorkloadCalculationPanel({ session, data, onDraftChanged
     } catch (e) { setRerunError(errorMessage(e)) } finally { setBusy(false) }
   }
   async function apply() {
-    if (!result) return
+    if (!result || busy || saveError?.stale) return
     setBusy(true); setError(''); setMessage('')
     try {
       const saved = await api<{ message: string; warnings: string[] }>(`/api/planning/workload-calculation/${result.calculationId}/apply`, { method: 'POST' }, session.token)
       setMessage([saved.message, ...saved.warnings].join(' ')); setDisplayed(null); setLoading(true); setRefresh(x => x + 1); onDraftChanged()
-    } catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
+    } catch (e) {
+      const stale = e instanceof ApiError && e.status === 409 && e.code === 'calculation_stale'
+      setDisplayed(current => current?.result.calculationId === result.calculationId
+        ? { ...current, saveError: { message: errorMessage(e), stale } } : current)
+    } finally { setBusy(false) }
   }
   async function removeDraft() {
     if (!deleting) return
@@ -273,14 +286,14 @@ export default function WorkloadCalculationPanel({ session, data, onDraftChanged
       request={request} recentJobId={queuedAgain}
       onResult={(value, jobId, hasBaseline) => { setDisplayed({ result: value, source: { kind: 'background', jobId, hasBaseline } }); setQueuedAgain(null); setRerunError(''); setResultGroup(0); setResultPage(1); setSelectedResultWeek(null); setCalculationProgress({ phase: 'complete' }); setMessage('Открыт сохранённый итог фонового расчёта.'); setError('') }} />
     {calculationProgress && (calculationProgress.phase !== 'complete' || result) && <section className="calculation-progress" aria-label="Ход расчёта"><h3>Ход расчёта</h3><ol className="calculation-stages" aria-label="Этапы составления">{calculationStages.map((stage, index) => <li key={stage.label} className={`calculation-stage${stage.phases.includes(calculationProgress.phase) ? ' is-current' : ''}`} aria-current={stage.phases.includes(calculationProgress.phase) ? 'step' : undefined}><span>{index + 1}</span><strong>{stage.label}</strong></li>)}</ol><p role="status"><strong>{phaseLabels[calculationProgress.phase] ?? 'Выполняем расчёт'}</strong>{calculationProgress.current != null && calculationProgress.total != null && ` · нагрузка ${calculationProgress.current} из ${calculationProgress.total}`}{calculationProgress.pass != null && ` · проход ${calculationProgress.pass}`}{calculationProgress.placed != null && ` · размещено: ${calculationProgress.placed}`}</p><p>Показаны реальные этапы сервера. Время и окончательный результат заранее неизвестны.</p>{recentPlacements.length > 0 && <div className="calculation-trace"><h4>Последние пробные размещения</h4><p>Это события последовательного поиска. Следующий проход или решатель могут изменить пары; итог находится ниже.</p><ol>{recentPlacements.map(({ pass, lesson }, index) => <li key={`${pass}-${lesson.workloadId}-${lesson.number}-${index}`}>{lesson.capacityUnchecked && <p>Вместимость не проверена</p>}<div className="trace-time">{lesson.date} · {lesson.startsAt.slice(0, 5)}–{lesson.endsAt.slice(0, 5)} <span>· проход {pass}</span></div><div className="trace-links"><span><small>Дисциплина</small><strong>{name('subjects', lesson.subjectId)} · {lesson.kind}</strong></span><span><small>Группы</small><strong>{lesson.participants.map(p => `${name('groups', p.groupId)}${p.subgroup ? `, подгруппа ${p.subgroup}` : ''}`).join('; ')}</strong></span><span><small>Преподаватель</small><strong>{name('teachers', lesson.teacherId)}</strong></span><span><small>Аудитория</small><strong>{name('rooms', lesson.roomId)}</strong></span></div></li>)}</ol></div>}{busy && !['complete', 'failed', 'cancelled'].includes(calculationProgress.phase) && <button type="button" onClick={() => activeCalculation.current?.abort()}>Отменить расчёт</button>}</section>}
-    {result && <div className="calculation-result"><div className="result-intro"><div><p className="section-kicker">ПРЕДВАРИТЕЛЬНЫЙ ПРОСМОТР</p><h3>Предварительный результат</h3><p>Проверьте предложенные занятия перед сохранением.</p></div><span className="calendar-badge">Расписание не опубликовано</span></div><p className="result-counts" role="status">Размещено: {result.placed.length}; не размещено: {result.unplaced.reduce((sum, item) => sum + item.count, 0)}.</p><p className="calculation-notice">{result.notice}</p>
-      {canEdit && <div className="actions" id="calculation-rerun">
+    {result && <div className="calculation-result"><div className="result-intro"><div><p className="section-kicker">ПРЕДВАРИТЕЛЬНЫЙ ПРОСМОТР</p><h3 ref={resultHeading} tabIndex={-1}>Предварительный результат</h3><p>Проверьте предложенные занятия перед сохранением.</p></div><span className="calendar-badge">Расписание не опубликовано</span></div><p className="result-counts" role="status">Размещено: {result.placed.length}; не размещено: {result.unplaced.reduce((sum, item) => sum + item.count, 0)}.</p><p className="calculation-notice">{result.notice}</p>
+      {canEdit && !saveError?.stale && <div className="actions" id="calculation-rerun">
         <button type="button" disabled={busy} onClick={() => void rerun()}>Повторить с теми же параметрами</button>
         {queuedAgain && <p role="status">Новая задача поставлена в очередь. <a href="#background-calculation">Перейти к фоновым расчётам</a></p>}
       </div>}
       {busy && calculationProgress && !['complete', 'failed', 'cancelled'].includes(calculationProgress.phase) &&
         <p role="status">Пока идёт повторный расчёт, здесь показан предыдущий результат.</p>}
-      {rerunError && <p role="alert">{rerunError}</p>}
+      {rerunError && !saveError?.stale && <p role="alert">{rerunError}</p>}
       {displayed && (displayed.original || (displayed.source.kind === 'background' && displayed.source.hasBaseline)) &&
         <CalculationComparison key={`comparison-${result.calculationId}`} original={displayed.original}
           jobId={displayed.source.kind === 'background' ? displayed.source.jobId : undefined} current={result} token={session.token} name={name} />}
@@ -315,7 +328,14 @@ export default function WorkloadCalculationPanel({ session, data, onDraftChanged
         <p>Неделя с {activeWeek.weekStart}{activeWeek.workloadIds.length === 1 && ` · нагрузка №${activeWeek.workloadIds[0]}`}</p>
         <button type="button" onClick={() => { setSelectedResultWeek(null); setResultPage(1) }}>Показать все недели</button>
       </div>}<label htmlFor="result-group">Показать занятия группы</label><select id="result-group" value={resultGroup} onChange={e => { setResultGroup(Number(e.target.value)); setResultPage(1) }}><option value={0}>Все группы</option>{resultGroups.map(id => <option key={id} value={id}>{name('groups', id)}</option>)}</select><p role="status">Показано занятий: {visibleResult.length} из {result.placed.length}. Выбор меняет только просмотр; в черновик сохраняется весь результат.</p>{resultPages > 1 && <><p role="status">Страница результата: {visibleResultPage} из {resultPages}; на странице занятий: {pagedResult.length}.</p><div className="actions"><button type="button" disabled={visibleResultPage <= 1} onClick={() => setResultPage(visibleResultPage - 1)}>Предыдущие занятия результата</button><button type="button" disabled={visibleResultPage >= resultPages} onClick={() => setResultPage(visibleResultPage + 1)}>Следующие занятия результата</button></div></>}</div><div className="result-days">{resultDays.map(day => <section className="result-day" key={day.date} aria-label={`Занятия на ${day.date}`}><div className="result-day-heading"><h5>{dayLabel(day.date)}</h5><span>Занятий: {day.lessons.length}</span></div><ul className="result-lessons">{day.lessons.map(item => <li className="result-lesson" key={`${item.workloadId}-${item.number}`}><div className="result-time">{item.startsAt.slice(0, 5)}–{item.endsAt.slice(0, 5)}</div><div><strong>{name('subjects', item.subjectId)}</strong><p>{item.kind} · тип недели: {item.weekLabel ?? 'не указан'}</p>{item.capacityUnchecked && <p><strong>Вместимость не проверена</strong></p>}<p><span className="result-label">Группы:</span> {item.participants.map(p => `${name('groups', p.groupId)}${p.subgroup ? `, подгруппа ${p.subgroup}` : ''}`).join('; ')}</p><p><span className="result-label">Преподаватель:</span> {name('teachers', item.teacherId)} · <span className="result-label">Аудитория:</span> {name('rooms', item.roomId)}</p></div></li>)}</ul></section>)}</div></>}
-      {canEdit && result.placed.length > 0 && !result.unplaced.length && !result.placed.some(item => item.capacityUnchecked) && <div className="result-save"><p>Занятия будут сохранены в отдельный черновик. Публикация выполняется позже и требует подтверждения.</p><button disabled={busy} onClick={() => void apply()}>Сохранить результат в черновик</button></div>}
+      {saveError && <section ref={saveErrorPanel} tabIndex={-1} aria-label="Ошибка сохранения расчёта" className="card result-save-error">
+        <h4>Черновик не сохранён</h4>
+        <p role="alert">{saveError.message}</p>
+        {saveError.stale && <button type="button" disabled={busy} onClick={() => void rerun()}>Пересчитать с актуальными данными</button>}
+        {saveError.stale && queuedAgain && <p role="status">Новая задача поставлена в очередь. <a href="#background-calculation">Перейти к фоновым расчётам</a></p>}
+        {saveError.stale && rerunError && <p role="alert">{rerunError}</p>}
+      </section>}
+      {canEdit && !saveError?.stale && result.placed.length > 0 && !result.unplaced.length && !result.placed.some(item => item.capacityUnchecked) && <div className="result-save"><p>Занятия будут сохранены в отдельный черновик. Публикация выполняется позже и требует подтверждения.</p><button disabled={busy} onClick={() => void apply()}>Сохранить результат в черновик</button></div>}
     </div>}
     <h3>Черновики расчёта</h3>{!drafts.length && <p>Сохранённых черновиков пока нет.</p>}
     {!!drafts.length && <><label htmlFor="generated-search">Поиск занятий в черновиках</label><input id="generated-search" value={draftSearch} onChange={e => { setDraftSearch(e.target.value); setDraftPages({}); setRemovedPages({}) }} /><p>Поиск действует на активные и удалённые пары; выбор для публикации сохраняется.</p></>}

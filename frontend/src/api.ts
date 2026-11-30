@@ -1,6 +1,7 @@
 export class ApiError extends Error {
   status: number
-  constructor(status: number, message: string) { super(message); this.status = status }
+  code?: string
+  constructor(status: number, message: string, code?: string) { super(message); this.status = status; this.code = code }
 }
 export async function api<T>(url: string, options: RequestInit = {}, token?: string): Promise<T> {
   const headers = new Headers(options.headers)
@@ -8,8 +9,8 @@ export async function api<T>(url: string, options: RequestInit = {}, token?: str
   if (token) headers.set('Authorization', `Bearer ${token}`)
   const response = await fetch(url, { ...options, headers })
   if (!response.ok) {
-    const body = await response.json().catch(() => ({})) as { message?: string }
-    throw new ApiError(response.status, body.message ?? ({ 401: 'Сеанс завершён. Войдите снова.', 403: 'Недостаточно прав.', 429: 'Слишком много попыток входа. Подождите минуту.' }[response.status] ?? 'Не удалось выполнить запрос. Попробуйте ещё раз.'))
+    const body = await response.json().catch(() => ({})) as { message?: string; code?: string }
+    throw new ApiError(response.status, body.message ?? ({ 401: 'Сеанс завершён. Войдите снова.', 403: 'Недостаточно прав.', 429: 'Слишком много попыток входа. Подождите минуту.' }[response.status] ?? 'Не удалось выполнить запрос. Попробуйте ещё раз.'), body.code)
   }
   return response.status === 204 ? undefined as T : response.json() as Promise<T>
 }
