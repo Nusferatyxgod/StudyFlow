@@ -1,3 +1,5 @@
+using System.Numerics;
+
 // Оценка по всем известным подгруппам; 0 означает всю группу.
 record GroupGapContext(Dictionary<int, int[]> Subgroups, HashSet<(int GroupId, int Subgroup, DateOnly Date, TimeOnly Start)> Existing);
 static class GroupGapEvaluation
@@ -49,4 +51,60 @@ static class GroupGapEvaluation
         }
         return total;
     }
+}
+
+// Индекс занятых интервалов по группе, подгруппе и дате.
+sealed class GroupGapIndex
+{
+    private readonly Dictionary<DateOnly, (TimeOnly Start, TimeOnly End)[]> slotsByDate;
+    private readonly Dictionary<(int Group, int Subgroup, DateOnly Date), BigInteger> occupied = [];
+
+    internal GroupGapIndex(IEnumerable<(DateOnly Date, TimeOnly Start, TimeOnly End)> slots, GroupGapContext context)
+    {
+        slotsByDate = slots.GroupBy(s => s.Date).ToDictionary(day => day.Key,
+            day => day.OrderBy(s => s.Start).Select(s => (s.Start, s.End)).ToArray());
+        foreach (var day in context.Existing.GroupBy(s => (s.GroupId, s.Subgroup, s.Date)))
+        {
+            var starts = day.Select(s => s.Start).ToHashSet();
+            var slotsOfDay = slotsByDate[day.Key.Date];
+            BigInteger mask = 0;
+            for (var i = 0; i < slotsOfDay.Length; i++)
+                if (starts.Contains(slotsOfDay[i].Start)) mask |= BigInteger.One << i;
+            occupied[day.Key] = mask;
+        }
+    }
+
+    internal BigInteger Cover(DateOnly date, TimeOnly start, TimeOnly end)
+    {
+        BigInteger mask = 0;
+        var slots = slotsByDate[date];
+        for (var i = 0; i < slots.Length; i++)
+            if (start < slots[i].End && slots[i].Start < end) mask |= BigInteger.One << i;
+        return mask;
+    }
+
+    internal (int WindowDelta, int ActiveTracks) Score((int Group, int Subgroup)[] participants, DateOnly date, BigInteger added)
+    {
+        var delta = 0;
+        var activeTracks = 0;
+        foreach (var participant in participants)
+        {
+            var before = occupied.GetValueOrDefault((participant.Group, participant.Subgroup, date));
+            delta += Count(before | added) - Count(before);
+            if (!before.IsZero) activeTracks++;
+        }
+        return (delta, activeTracks);
+    }
+
+    internal void Add((int Group, int Subgroup)[] participants, DateOnly date, BigInteger added)
+    {
+        foreach (var participant in participants)
+        {
+            var key = (participant.Group, participant.Subgroup, date);
+            occupied[key] = occupied.GetValueOrDefault(key) | added;
+        }
+    }
+
+    private static int Count(BigInteger mask) => mask.IsZero ? 0 :
+        (int)mask.GetBitLength() - (int)BigInteger.TrailingZeroCount(mask) - (int)BigInteger.PopCount(mask);
 }

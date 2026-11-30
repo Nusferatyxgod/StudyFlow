@@ -5,6 +5,7 @@ static class PartitionedCalculationChecks
     public static void Run()
     {
         CheckSequentialDaySpread();
+        CheckGroupGapIndex();
         var input = LongWorkload();
         var completed = PartitionedCalculation.Calculate(input, Guid.NewGuid(), CancellationToken.None, solverSeconds: 30);
         Check(completed.Snapshot.Placed.Length == 251 && completed.Snapshot.Unplaced.Length == 0, "Большая одиночная нагрузка не разделена полностью");
@@ -107,6 +108,45 @@ static class PartitionedCalculationChecks
             "Первый проход должен предпочесть свободный новый день и допустить повтор, когда новых дней не осталось");
         Check(FirstPassDates(false).SequenceEqual([monday, monday, wednesday]),
             "Без пожелания о распределении первый проход должен сохранять порядок календаря");
+    }
+
+    private static void CheckGroupGapIndex()
+    {
+        var date = new DateOnly(2039, 1, 3);
+        var slots = Enumerable.Range(0, 70).Select(index => (
+            Date: date, Start: new TimeOnly(8, 0).AddMinutes(5 * index),
+            End: new TimeOnly(8, 0).AddMinutes(5 * (index + 1)))).ToArray();
+        var context = new GroupGapContext(new() { [1] = [1, 2] },
+            [(1, 1, date, slots[0].Start), (1, 1, date, slots[^1].Start), (1, 2, date, slots[1].Start)]);
+        var index = new GroupGapIndex(slots, context);
+        var overlaps = index.Cover(date, slots[1].Start.AddMinutes(2), slots[2].Start.AddMinutes(2));
+        Check(index.Score([(1, 1)], date, overlaps) == (-2, 1) && index.Score([(1, 2)], date, overlaps) == (0, 1),
+            "Окна считаются по подгруппам, включая частично занятые интервалы и дни с более чем 64 интервалами");
+        index.Add([(1, 1)], date, overlaps);
+        Check(index.Score([(1, 1)], date, overlaps) == (0, 1), "Следующая пара должна учитывать уже закрытые окна");
+
+        var input = LongWorkload();
+        var nextDay = date.AddDays(1);
+        var workload = input.Workloads.Single();
+        input = input with
+        {
+            Request = input.Request with { MinimizeGroupGaps = true },
+            Calendar = input.Calendar with { Input = input.Calendar.Input with { To = nextDay } },
+            Workloads = [workload with { Input = workload.Input with { To = nextDay, LessonCount = 1 } }],
+            Assigned = [], AssignedDays = [], Weeks = [],
+            Occupied = [input.Occupied[1]],
+            Slots = [
+                new(date, new(9, 0), new(10, 30)),
+                new(nextDay, new(9, 0), new(10, 30)),
+                new(nextDay, new(10, 45), new(12, 15))
+            ]
+        };
+        var joined = WorkloadCalculation.Calculate(input, Guid.NewGuid(), CancellationToken.None).Snapshot.Placed.Single();
+        Check(joined.Date == nextDay && joined.StartsAt == new TimeOnly(10, 45),
+            "При одинаковом числе окон новая пара должна примыкать к существующей");
+        var distributed = WorkloadCalculation.Calculate(input with { Request = input.Request with { SpreadGroupDays = true } },
+            Guid.NewGuid(), CancellationToken.None).Snapshot.Placed.Single();
+        Check(distributed.Date == date, "Пожелание распределить дни группы должно отключать предпочтение занятого дня");
     }
 
     private static PreparedCalculation LongWorkload()

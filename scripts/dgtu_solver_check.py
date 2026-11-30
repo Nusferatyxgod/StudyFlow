@@ -3,6 +3,7 @@
 import argparse
 from collections import Counter, defaultdict
 from datetime import date, timedelta
+from itertools import chain
 import json
 from pathlib import Path
 import re
@@ -162,8 +163,57 @@ def conflicts(events, fixed):
 
 def distribution(events):
     workload_days = Counter((event['workloadId'], event['date']) for event in events)
+    group_days = Counter((group, event['date']) for event in events
+                         for group in {p['groupId'] for p in event['participants']})
     return {'pairsByMonth': dict(sorted(Counter(event['date'][:7] for event in events).items())),
-            'repeatPairsOnSameDay': sum(count - 1 for count in workload_days.values())}
+            'repeatPairsOnSameDay': sum(count - 1 for count in workload_days.values()),
+            'groupDays': len(group_days), 'singlePairGroupDays': sum(count == 1 for count in group_days.values())}
+
+
+def group_windows(data, original, placed):
+    calendar = defaultdict(list)
+    for slot in data['slots']:
+        calendar[slot['date']].append((minutes(slot['start']), minutes(slot['end'])))
+    for slots in calendar.values():
+        slots.sort()
+    selected = [w['input']['participants'] for w in data['workloads']]
+    subgroups = {p['groupId']: set() for p in chain.from_iterable(selected)}
+
+    def participants(event):
+        if 'groups' not in event:
+            return [(p['groupId'], p['subgroup']) for p in event['participants']]
+        return [(int(key.split(':')[-1]), group['subgroup']) for group in event['groups']
+                for key in group['keys'] if key.startswith('groups:id:')]
+
+    fixed = [(event, participants(event)) for event in data['occupied'] if event['groups']]
+    planned_members = ((p['groupId'], p['subgroup']) for p in chain.from_iterable(selected))
+    fixed_members = chain.from_iterable(members for _, members in fixed)
+    for group, subgroup in chain(planned_members, fixed_members):
+        if group in subgroups and subgroup > 0:
+            subgroups[group].add(subgroup)
+
+    def fill(busy, rows):
+        for event, members in rows:
+            day, start, end = event['date'], minutes(event['startsAt']), minutes(event['endsAt'])
+            overlaps = {i for i, (left, right) in enumerate(calendar[day]) if start < right and left < end}
+            if not overlaps:
+                continue
+            for group, subgroup in members:
+                if group in subgroups:
+                    for track in ([subgroup] if subgroup else subgroups[group] or [0]):
+                        busy[group, track, day].update(overlaps)
+
+    def compare(events):
+        busy = defaultdict(set, {key: set(indices) for key, indices in existing.items()})
+        fill(busy, ((event, participants(event)) for event in events))
+        return count(busy)
+
+    def count(busy):
+        return sum(max(indices) - min(indices) + 1 - len(indices) for indices in busy.values())
+
+    existing = defaultdict(set)
+    fill(existing, fixed)
+    return {'externalOnly': count(existing), 'originalWithExternal': compare(original), 'resultWithExternal': compare(placed)}
 
 
 def verify(args):
@@ -214,6 +264,7 @@ def verify(args):
                 'partitionReport': result.get('partitionReport'), 'placed': len(placed), 'unplaced': sum(missing.values()),
                 'baselineOverlaps': conflicts(baseline['original'], data['occupied']), 'resultOverlaps': actual_conflicts,
                 'baselineDistribution': distribution(baseline['original']), 'resultDistribution': distribution(placed),
+                'groupWindows': group_windows(data, baseline['original'], placed),
                 'workloadWeeks': len(expected_weeks), 'unfilledWorkloadWeeks': len(missed_weeks),
                 'weekCoverageVerified': coverage is not None}
     print(json.dumps(summary, ensure_ascii=False))

@@ -190,6 +190,7 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
         {
         var placed = new List<CalculatedLesson>();
         var placedOccupancy = new OccupancyIndex(occupied);
+        var gapIndex = request.MinimizeGroupGaps && pass == 0 ? new GroupGapIndex(slots, gapContext) : null;
         var unplaced = new List<UnplacedWorkload>();
         var warnings = new HashSet<string>();
         var retryUseful = false;
@@ -217,11 +218,25 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
             var usedDays = new HashSet<DateOnly>();
             var placedByWeek = new Dictionary<DateOnly, int>();
             bool DayIsUsed(DateOnly day) => usedDays.Contains(day) || assignedDays.Contains((workload.Id, day));
-            var orderedSlots = request.SpreadAcrossDays && pass == 0
+            var spread = request.SpreadAcrossDays && pass == 0;
+            var orderedSlots = spread
                 ? matching.Where(s => !DayIsUsed(s.Date)).Concat(matching.Where(s => DayIsUsed(s.Date)))
                 : matching.AsEnumerable();
+            var gapParticipants = gapIndex is null ? [] : GroupGapEvaluation.Expand(gapContext, input.Participants.Select(p => (p.GroupId, p.Subgroup))).ToArray();
+            if (gapIndex is not null)
+            {
+                var covered = matching.ToDictionary(s => s, s => gapIndex.Cover(s.Date, s.Start, s.Start.AddMinutes(input.DurationMinutes)));
+                orderedSlots = matching.OrderBy(s => spread && DayIsUsed(s.Date))
+                    .ThenBy(s =>
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        var score = gapIndex.Score(gapParticipants, s.Date, covered[s]);
+                        return (score.WindowDelta, request.SpreadGroupDays ? 0 : -score.ActiveTracks);
+                    });
+            }
             for (var number = 1; number <= remaining; number++)
             {
+                ct.ThrowIfCancellationRequested();
                 CalculatedLesson? chosen = null;
                 string? firstUnavailable = null, firstConflict = null;
                 var weeklyLimit = false;
@@ -289,6 +304,7 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
                 }
                 placed.Add(chosen);
                 usedDays.Add(chosen.Date);
+                gapIndex?.Add(gapParticipants, chosen.Date, gapIndex.Cover(chosen.Date, chosen.StartsAt, chosen.EndsAt));
                 var placedWeek = WeekStart(chosen.Date);
                 placedByWeek[placedWeek] = placedByWeek.GetValueOrDefault(placedWeek) + 1;
                 progress?.Invoke(new("sequential_placed", processed, workloads.Count, placed.Count, pass + 1, chosen));

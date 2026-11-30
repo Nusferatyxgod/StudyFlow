@@ -139,8 +139,8 @@ spread_work=request('POST','/api/planning/workload',{'version':0,'input':spread_
 base=request('POST','/api/planning/workload-calculation/preview',{'calendarId':spread_calendar['id'],'workloadIds':[spread_work['id']]},dispatcher)
 assert len(base['placed'])==2 and len({x['date'] for x in base['placed']})==1,base
 spread=request('POST','/api/planning/workload-calculation/preview',{'calendarId':spread_calendar['id'],'workloadIds':[spread_work['id']],'spreadAcrossDays':True},dispatcher)
-assert spread['searchMethod']=='cp-sat' and len(spread['placed'])==2 and len({x['date'] for x in spread['placed']})==2,spread
-assert {k:v for k,v in spread['searchReport'].items() if k!='diagnostics'}=={'attempted':True,'limitReached':False,'initialPlaced':2,'resultPlaced':2,'initialNewDays':1,'resultNewDays':2,'initialGroupDays':None,'resultGroupDays':None,'initialGaps':None,'resultGaps':None,'initialStartMinutes':None,'resultStartMinutes':None},spread['searchReport']
+assert spread['searchMethod']=='sequential' and len(spread['placed'])==2 and len({x['date'] for x in spread['placed']})==2,spread
+assert {k:v for k,v in spread['searchReport'].items() if k!='diagnostics'}=={'attempted':True,'limitReached':False,'initialPlaced':2,'resultPlaced':2,'initialNewDays':2,'resultNewDays':2,'initialGroupDays':None,'resultGroupDays':None,'initialGaps':None,'resultGaps':None,'initialStartMinutes':None,'resultStartMinutes':None},spread['searchReport']
 assert spread['searchReport']['diagnostics']['outcome']=='optimal' and spread['searchReport']['diagnostics']['candidatesChecked'] >= spread['searchReport']['diagnostics']['candidatesAccepted'] >= 2,spread['searchReport']
 # Разные нагрузки одной группы: без предпочтения два занятия попадают на один день.
 second_group_work=request('POST','/api/planning/workload',{'version':0,'input':{**spread_input,'lessonCount':1}},dispatcher)
@@ -183,8 +183,8 @@ existing_update=request('PUT',f"/api/planning/workload/{existing_work['id']}",{'
 existing_base=request('POST','/api/planning/workload-calculation/preview',{'calendarId':spread_calendar['id'],'workloadIds':[existing_work['id']]},dispatcher)
 assert len(existing_base['placed'])==1 and existing_base['placed'][0]['date']=='2028-03-06',existing_base
 existing_spread=request('POST','/api/planning/workload-calculation/preview',{'calendarId':spread_calendar['id'],'workloadIds':[existing_work['id']],'spreadAcrossDays':True},dispatcher)
-assert existing_spread['searchMethod']=='cp-sat' and len(existing_spread['placed'])==1 and existing_spread['placed'][0]['date']=='2028-03-07',existing_spread
-assert existing_spread['searchReport']['initialNewDays']==0 and existing_spread['searchReport']['resultNewDays']==1,existing_spread['searchReport']
+assert existing_spread['searchMethod']=='sequential' and len(existing_spread['placed'])==1 and existing_spread['placed'][0]['date']=='2028-03-07',existing_spread
+assert existing_spread['searchReport']['initialNewDays']==1 and existing_spread['searchReport']['resultNewDays']==1,existing_spread['searchReport']
 existing_second=request('POST',f"/api/planning/workload-calculation/{existing_spread['calculationId']}/apply",token=dispatcher)
 request('DELETE',f"/api/planning/generated-drafts/{existing_second['id']}",token=dispatcher,expected=204)
 request('DELETE',f"/api/planning/generated-drafts/{existing_draft['id']}",token=dispatcher,expected=204)
@@ -195,8 +195,8 @@ gap_calendar=request('POST','/api/planning/calendars',{'version':0,'input':{'nam
 gap_manual=request('POST','/api/planning/lessons',{'groupId':groups[0],'teacherId':teachers[0],'subjectId':subject,'roomId':rooms[0],'date':'2028-03-06','startsAt':'13:00','endsAt':'14:30','equipmentIds':[equipment]},dispatcher)
 gap_work=request('POST','/api/planning/workload',{'version':0,'input':{**flexible_input,'from':'2028-03-06','to':'2028-03-06','lessonCount':1}},dispatcher)
 gap_result=request('POST','/api/planning/workload-calculation/preview',{'calendarId':gap_calendar['id'],'workloadIds':[gap_work['id']],'minimizeGroupGaps':True},dispatcher)
-assert gap_result['searchMethod']=='cp-sat' and gap_result['placed'][0]['startsAt'].startswith('10:45'),gap_result
-assert gap_result['searchReport']['initialGaps']==1 and gap_result['searchReport']['resultGaps']==0,gap_result
+assert gap_result['searchMethod']=='sequential' and gap_result['placed'][0]['startsAt'].startswith('10:45'),gap_result
+assert gap_result['searchReport']['initialGaps']==0 and gap_result['searchReport']['resultGaps']==0,gap_result
 request('DELETE',f"/api/planning/lessons/{gap_manual['id']}",token=dispatcher,expected=204)
 request('DELETE',f"/api/planning/workload/{gap_work['id']}?version=1",token=dispatcher,expected=204)
 # Занятие второй подгруппы не закрывает окно у первой.
@@ -211,8 +211,8 @@ sg_second_calc=request('POST','/api/planning/workload-calculation/preview',{'cal
 sg_second_draft=request('POST',f"/api/planning/workload-calculation/{sg_second_calc['calculationId']}/apply",token=dispatcher)
 sg_new=request('POST','/api/planning/workload',{'version':0,'input':sg_input},dispatcher)
 sg_result=request('POST','/api/planning/workload-calculation/preview',{'calendarId':gap_calendar['id'],'workloadIds':[sg_new['id']],'minimizeGroupGaps':True},dispatcher)
-assert sg_result['searchMethod']=='cp-sat' and sg_result['placed'][0]['startsAt'].startswith('10:45'),sg_result
-assert sg_result['searchReport']['initialGaps']==1 and sg_result['searchReport']['resultGaps']==0,sg_result
+assert sg_result['searchMethod']=='sequential' and sg_result['placed'][0]['startsAt'].startswith('10:45'),sg_result
+assert sg_result['searchReport']['initialGaps']==0 and sg_result['searchReport']['resultGaps']==0,sg_result
 sg_new_draft=request('POST',f"/api/planning/workload-calculation/{sg_result['calculationId']}/apply",token=dispatcher)
 for draft in (sg_new_draft,sg_second_draft,sg_first_draft): request('DELETE',f"/api/planning/generated-drafts/{draft['id']}",token=dispatcher,expected=204)
 for row in (sg_first,sg_second,sg_new): request('DELETE',f"/api/planning/workload/{row['id']}?version=1",token=dispatcher,expected=204)
