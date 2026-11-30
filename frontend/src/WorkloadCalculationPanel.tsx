@@ -4,6 +4,8 @@ import { api, calculationStream, errorMessage } from './api'
 import type { CalculationProgress, ProgressLesson } from './api'
 import type { Data, Session } from './CatalogPanel'
 import BackgroundCalculationPanel from './BackgroundCalculationPanel'
+import CalculationComparison from './CalculationComparison'
+import type { CalculationBaseline } from './CalculationComparison'
 import CalculationWeekOverview from './CalculationWeekOverview'
 import type { WeekSelection, WorkloadWeekCoverage } from './CalculationWeekOverview'
 import { mondayOf } from './academicWeek'
@@ -12,7 +14,7 @@ type Calendar = { id: number; version: number; input: { name: string; from: stri
 type Workload = { id: number; version: number; assignedCount: number; input: { subjectId: number; kind: string; lessonCount: number; teacherIds: number[]; participants: { groupId: number; subgroup: number }[] } }
 type Lesson = { workloadId: number; number: number; subjectId: number; kind: string; participants: { groupId: number; subgroup: number }[]; teacherId: number; roomId: number; date: string; startsAt: string; endsAt: string; weekLabel?: string | null; capacityUnchecked?: boolean }
 export type CalculationRequest = { calendarId: number; workloadIds: number[]; spreadAcrossDays: boolean; spreadGroupDays: boolean; minimizeGroupGaps: boolean; preferEarlier: boolean; allowUnverifiedCapacity: boolean }
-type ResultSource = { kind: 'preview'; request: CalculationRequest } | { kind: 'background'; jobId: string }
+type ResultSource = { kind: 'preview'; request: CalculationRequest } | { kind: 'background'; jobId: string; hasBaseline: boolean }
 export type Result = { calculationId: string; searchMethod: 'sequential' | 'cp-sat' | 'checkpoint' | 'partitioned'; spreadAcrossDays: boolean; spreadGroupDays: boolean; minimizeGroupGaps: boolean; preferEarlier: boolean; searchReport: { attempted: boolean; limitReached: boolean; diagnostics: { earlyChecks: number; candidatesChecked: number; candidatesAccepted: number; outcome: string } | null; initialPlaced: number | null; resultPlaced: number; initialNewDays: number | null; resultNewDays: number | null; initialGroupDays: number | null; resultGroupDays: number | null; initialGaps: number | null; resultGaps: number | null; initialStartMinutes: number | null; resultStartMinutes: number | null } | null; partitionReport?: { parts: number; repairAttempts: number; repairImprovements: number; elapsedMs: number; budgetExhausted: boolean }; placed: Lesson[]; weekCoverage?: WorkloadWeekCoverage[]; unplaced: { workloadId: number; count: number; reason: string; weeks?: { weekStart: string; count: number; reason: string }[] | null }[]; alreadyScheduled: { workloadId: number; count: number; target: number }[]; warnings: string[]; notice: string }
 type GeneratedDraft = { id: string; version: number; createdAt: string; lessons: Lesson[]; removedLessons: Lesson[] }
 type Edit = { draftId: string; workloadId: number; number: number; version: number; date: string; startsAt: string; endsAt: string; teacherId: number; roomId: number }
@@ -35,7 +37,7 @@ export default function WorkloadCalculationPanel({ session, data, onDraftChanged
   const [preferEarlier, setPreferEarlier] = useState(false)
   const [allowUnverifiedCapacity, setAllowUnverifiedCapacity] = useState(false)
   const [selected, setSelected] = useState<number[]>([])
-  const [displayed, setDisplayed] = useState<{ result: Result; source: ResultSource } | null>(null)
+  const [displayed, setDisplayed] = useState<{ result: Result; source: ResultSource; original?: CalculationBaseline } | null>(null)
   const result = displayed?.result ?? null
   const [queuedAgain, setQueuedAgain] = useState<string | null>(null)
   const [rerunError, setRerunError] = useState('')
@@ -87,7 +89,7 @@ export default function WorkloadCalculationPanel({ session, data, onDraftChanged
         }
       })
       if (controller.signal.aborted) throw new DOMException('Расчёт отменён', 'AbortError')
-      setDisplayed({ result: calculated, source: { kind: 'preview', request: parameters } })
+      setDisplayed({ result: calculated, source: { kind: 'preview', request: parameters }, original: keepResult ? result ?? undefined : undefined })
       setResultGroup(0); setResultPage(1); setSelectedResultWeek(null); setCalculationProgress({ phase: 'complete' })
     } catch (e) {
       if (controller.signal.aborted) { setCalculationProgress({ phase: 'cancelled' }); setMessage('Расчёт отменён. Черновик и публикация не изменены.') }
@@ -107,7 +109,7 @@ export default function WorkloadCalculationPanel({ session, data, onDraftChanged
     }
     setBusy(true); setError(''); setMessage(''); setQueuedAgain(null); setRerunError('')
     try {
-      const { id } = await api<{ id: string }>(`/api/planning/calculation-jobs/${source.jobId}/rerun`, { method: 'POST' }, session.token)
+      const { id } = await api<{ id: string }>(`/api/planning/calculation-jobs/${source.jobId}/rerun?expectedCalculationId=${displayed.result.calculationId}`, { method: 'POST' }, session.token)
       setQueuedAgain(id)
     } catch (e) { setRerunError(errorMessage(e)) } finally { setBusy(false) }
   }
@@ -230,7 +232,7 @@ export default function WorkloadCalculationPanel({ session, data, onDraftChanged
     </fieldset>
     <BackgroundCalculationPanel name={name} remaining={remaining} resultDisabled={busy} token={session.token} canEdit={canEdit} disabled={busy || loading || !calendarId || !selected.length || selected.length > 1000 || remaining > 10000}
       request={request} recentJobId={queuedAgain}
-      onResult={(value, jobId) => { setDisplayed({ result: value, source: { kind: 'background', jobId } }); setQueuedAgain(null); setRerunError(''); setResultGroup(0); setResultPage(1); setSelectedResultWeek(null); setCalculationProgress({ phase: 'complete' }); setMessage('Открыт сохранённый итог фонового расчёта.'); setError('') }} />
+      onResult={(value, jobId, hasBaseline) => { setDisplayed({ result: value, source: { kind: 'background', jobId, hasBaseline } }); setQueuedAgain(null); setRerunError(''); setResultGroup(0); setResultPage(1); setSelectedResultWeek(null); setCalculationProgress({ phase: 'complete' }); setMessage('Открыт сохранённый итог фонового расчёта.'); setError('') }} />
     {calculationProgress && (calculationProgress.phase !== 'complete' || result) && <section className="calculation-progress" aria-label="Ход расчёта"><h3>Ход расчёта</h3><ol className="calculation-stages" aria-label="Этапы составления">{calculationStages.map((stage, index) => <li key={stage.label} className={`calculation-stage${stage.phases.includes(calculationProgress.phase) ? ' is-current' : ''}`} aria-current={stage.phases.includes(calculationProgress.phase) ? 'step' : undefined}><span>{index + 1}</span><strong>{stage.label}</strong></li>)}</ol><p role="status"><strong>{phaseLabels[calculationProgress.phase] ?? 'Выполняем расчёт'}</strong>{calculationProgress.current != null && calculationProgress.total != null && ` · нагрузка ${calculationProgress.current} из ${calculationProgress.total}`}{calculationProgress.pass != null && ` · проход ${calculationProgress.pass}`}{calculationProgress.placed != null && ` · размещено: ${calculationProgress.placed}`}</p><p>Показаны реальные этапы сервера. Время и окончательный результат заранее неизвестны.</p>{recentPlacements.length > 0 && <div className="calculation-trace"><h4>Последние пробные размещения</h4><p>Это события последовательного поиска. Следующий проход или решатель могут изменить пары; итог находится ниже.</p><ol>{recentPlacements.map(({ pass, lesson }, index) => <li key={`${pass}-${lesson.workloadId}-${lesson.number}-${index}`}>{lesson.capacityUnchecked && <p>Вместимость не проверена</p>}<div className="trace-time">{lesson.date} · {lesson.startsAt.slice(0, 5)}–{lesson.endsAt.slice(0, 5)} <span>· проход {pass}</span></div><div className="trace-links"><span><small>Дисциплина</small><strong>{name('subjects', lesson.subjectId)} · {lesson.kind}</strong></span><span><small>Группы</small><strong>{lesson.participants.map(p => `${name('groups', p.groupId)}${p.subgroup ? `, подгруппа ${p.subgroup}` : ''}`).join('; ')}</strong></span><span><small>Преподаватель</small><strong>{name('teachers', lesson.teacherId)}</strong></span><span><small>Аудитория</small><strong>{name('rooms', lesson.roomId)}</strong></span></div></li>)}</ol></div>}{busy && !['complete', 'failed', 'cancelled'].includes(calculationProgress.phase) && <button type="button" onClick={() => activeCalculation.current?.abort()}>Отменить расчёт</button>}</section>}
     {result && <div className="calculation-result"><div className="result-intro"><div><p className="section-kicker">ПРЕДВАРИТЕЛЬНЫЙ ПРОСМОТР</p><h3>Предварительный результат</h3><p>Проверьте предложенные занятия перед сохранением.</p></div><span className="calendar-badge">Расписание не опубликовано</span></div><p className="result-counts" role="status">Размещено: {result.placed.length}; не размещено: {result.unplaced.reduce((sum, item) => sum + item.count, 0)}.</p><p className="calculation-notice">{result.notice}</p>
       {canEdit && <div className="actions" id="calculation-rerun">
@@ -240,6 +242,9 @@ export default function WorkloadCalculationPanel({ session, data, onDraftChanged
       {busy && calculationProgress && !['complete', 'failed', 'cancelled'].includes(calculationProgress.phase) &&
         <p role="status">Пока идёт повторный расчёт, здесь показан предыдущий результат.</p>}
       {rerunError && <p role="alert">{rerunError}</p>}
+      {displayed && (displayed.original || (displayed.source.kind === 'background' && displayed.source.hasBaseline)) &&
+        <CalculationComparison key={result.calculationId} original={displayed.original}
+          jobId={displayed.source.kind === 'background' ? displayed.source.jobId : undefined} current={result} token={session.token} name={name} />}
       {result.searchMethod === 'partitioned' && <section className="card" aria-label="Расчёт по частям"><h4>Расчёт по частям</h4>
         <p>Части рассчитаны с общей проверкой занятости преподавателей, аудиторий и групп.</p>
         {result.partitionReport ? <><p>Частей: {result.partitionReport.parts}; попыток совместного пересчёта: {result.partitionReport.repairAttempts}; улучшений при согласовании: {result.partitionReport.repairImprovements}.</p><p>Время попытки: {(result.partitionReport.elapsedMs / 1000).toFixed(1)} с.</p>{result.partitionReport.budgetExhausted && <p>Общий бюджет попытки исчерпан. Сохранён лучший найденный вариант; неполную задачу можно продолжить.</p>}</> : <p>Подробный отчёт о частях недоступен.</p>}

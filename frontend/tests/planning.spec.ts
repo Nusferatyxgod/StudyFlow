@@ -204,6 +204,8 @@ test('Ручное занятие, конфликт, публикация и п�
   await page.getByRole('button', { name: 'Повторить с теми же параметрами' }).click()
   expect((await repeatedRequest).postDataJSON()).toEqual(originalParameters)
   await expect(page.getByText('Предварительный расчёт завершён', { exact: true })).toBeVisible()
+  const comparison = page.getByRole('region', { name: 'Сравнение с исходным расчётом' })
+  await expect(comparison.getByText('Назначения по времени, участникам, преподавателям и аудиториям совпадают.')).toBeVisible()
   await expect(page.locator('.result-day')).toHaveCount(12)
   await page.route('**/api/planning/workload-calculation/preview-stream', route => route.fulfill({
     status: 503, json: { message: 'Занятость временно недоступна.' }

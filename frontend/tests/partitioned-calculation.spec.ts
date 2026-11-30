@@ -60,7 +60,7 @@ test('Расчёт 201 пары по частям и постраничный п
   await expect(panel.getByText('Страница сохранённого варианта: 2 из 5; на странице занятий: 50.')).toBeVisible()
   await panel.scrollIntoViewIfNeeded()
   await panel.screenshot({ path: '../output/playwright/partitioned-calculation.png' })
-  const replayResponse = page.waitForResponse(r => r.url().endsWith(`/${id}/rerun`) && r.request().method() === 'POST')
+  const replayResponse = page.waitForResponse(r => new URL(r.url()).pathname.endsWith(`/${id}/rerun`) && r.request().method() === 'POST')
   await page.getByRole('button', { name: 'Повторить с теми же параметрами' }).click()
   const replay = await replayResponse
   expect(replay.status()).toBe(202)

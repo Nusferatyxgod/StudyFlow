@@ -95,6 +95,12 @@ form input, form select { margin-bottom: .75rem; }select { max-width: 100%; }fie
 .week-diagnosis dd { margin: 4px 0 10px; }
 .week-diagnosis ul { list-style: disc; padding-inline-start: 22px; }
 .week-diagnosis li { display: list-item; border: 0; padding: 4px 0; }
+.comparison-table { max-height: 18rem; overflow: auto; margin-block: 12px; }
+.comparison-table table { width: 100%; border-collapse: collapse; text-align: left; }
+.comparison-table caption { text-align: left; font-weight: 700; padding-block: 8px; }
+.comparison-table th, .comparison-table td { padding: 8px 10px; border-bottom: 1px solid #e3e8f0; }
+.comparison-table thead { background: #edf2fb; color: #314571; }
+.comparison-assignments { margin-top: 12px; }
 .result-save { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; border-top: 1px solid #e0e6f0; margin-top: 20px; padding-top: 20px; }.result-save p { color: #718096; font-size: 13px; margin: 0; max-width: 600px; }.result-save button { color: #fff; background: #424b9a; border-color: #424b9a; }
 @media (max-width: 700px) { .calculation-result { padding: 17px; }.result-intro { flex-direction: column; } }
 

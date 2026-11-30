@@ -8,7 +8,7 @@ record ClaimedCalculation(Guid Id, Guid Token, PreparedCalculation Input, int So
 sealed class CalculationJobs(NpgsqlDataSource source, WorkloadCalculation calculation)
 {
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
-    public async Task<IResult> Create(CalculationJobInput request, HttpContext http, CancellationToken ct)
+    public async Task<IResult> Create(CalculationJobInput request, HttpContext http, CancellationToken ct, Guid? baselineCalculationId = null)
     {
         if (request.Calculation is null || request.SolverSeconds is < 5 or > 1800)
             return Results.BadRequest(new { message = "Укажите расчёт и предел работы решателя от 5 до 1800 секунд." });
@@ -16,21 +16,23 @@ sealed class CalculationJobs(NpgsqlDataSource source, WorkloadCalculation calcul
         if (error is not null) return error;
         var id = Guid.NewGuid();
         await using var cmd = source.CreateCommand("""
-            INSERT INTO calculation_jobs(id,status,input,solver_seconds,total) VALUES ($1,'queued',$2,$3,$4)
+            INSERT INTO calculation_jobs(id,status,input,solver_seconds,total,baseline_calculation_id) VALUES ($1,'queued',$2,$3,$4,$5)
             """);
         cmd.Parameters.AddWithValue(id);
         cmd.Parameters.AddWithValue(NpgsqlDbType.Jsonb, JsonSerializer.Serialize(input, Json));
         cmd.Parameters.AddWithValue(request.SolverSeconds);
         cmd.Parameters.AddWithValue(input!.Workloads.Sum(w => w.Input.LessonCount - input.Assigned.GetValueOrDefault(w.Id)));
+        cmd.Parameters.AddWithValue(NpgsqlDbType.Uuid, (object?)baselineCalculationId ?? DBNull.Value);
         await cmd.ExecuteNonQueryAsync(ct);
         return Results.Accepted($"/api/planning/calculation-jobs/{id}", new { id });
     }
 
-    public async Task<IResult> Rerun(Guid id, HttpContext http, CancellationToken ct)
+    public async Task<IResult> Rerun(Guid id, Guid? expectedCalculationId, HttpContext http, CancellationToken ct)
     {
         CalculationJobInput request;
+        Guid baseline;
         await using (var cmd = source.CreateCommand("""
-            SELECT (input->'request')::text,solver_seconds FROM calculation_jobs WHERE id=$1 AND status='completed'
+            SELECT (input->'request')::text,solver_seconds,calculation_id FROM calculation_jobs WHERE id=$1 AND status='completed'
             """))
         {
             cmd.Parameters.AddWithValue(id);
@@ -39,15 +41,20 @@ sealed class CalculationJobs(NpgsqlDataSource source, WorkloadCalculation calcul
                 return Results.NotFound(new { message = "Завершённая задача не найдена. Обновите список фоновых расчётов." });
             if (reader.IsDBNull(0) || JsonSerializer.Deserialize<WorkloadCalculationInput>(reader.GetString(0), Json) is not { } calculationRequest)
                 return Results.Conflict(new { message = "В исходной задаче отсутствуют параметры расчёта." });
+            if (reader.IsDBNull(2))
+                return Results.Conflict(new { message = "Исходный результат отсутствует." });
+            baseline = reader.GetGuid(2);
+            if (expectedCalculationId is { } expected && expected != baseline)
+                return Results.Conflict(new { message = "Исходный результат обновился. Откройте его заново перед повтором." });
             request = new(calculationRequest, reader.GetInt32(1));
         }
-        return await Create(request, http, ct);
+        return await Create(request, http, ct, baseline);
     }
 
     public async Task<IResult> List(Guid? id, CancellationToken ct)
     {
         await using var cmd = source.CreateCommand("""
-            SELECT id,status,phase,placed,total,solver_seconds,attempts,elapsed_ms,created_at,updated_at,error,calculation_id
+            SELECT id,status,phase,placed,total,solver_seconds,attempts,elapsed_ms,created_at,updated_at,error,calculation_id,baseline_calculation_id IS NOT NULL
             FROM calculation_jobs WHERE ($1::uuid IS NULL OR id=$1) ORDER BY created_at DESC LIMIT 30
             """);
         cmd.Parameters.AddWithValue(NpgsqlDbType.Uuid, (object?)id ?? DBNull.Value);
@@ -56,7 +63,7 @@ sealed class CalculationJobs(NpgsqlDataSource source, WorkloadCalculation calcul
         while (await reader.ReadAsync(ct)) rows.Add(new {
             id = reader.GetGuid(0), status = reader.GetString(1), phase = reader.GetString(2), placed = reader.GetInt32(3), total = reader.GetInt32(4),
             solverSeconds = reader.GetInt32(5), attempts = reader.GetInt32(6), elapsedMs = reader.GetInt64(7), createdAt = reader.GetDateTime(8), updatedAt = reader.GetDateTime(9),
-            error = reader.IsDBNull(10) ? null : reader.GetString(10), calculationId = reader.IsDBNull(11) ? (Guid?)null : reader.GetGuid(11)
+            error = reader.IsDBNull(10) ? null : reader.GetString(10), calculationId = reader.IsDBNull(11) ? (Guid?)null : reader.GetGuid(11), hasBaseline = reader.GetBoolean(12)
         });
         return id is null ? Results.Ok(rows) : rows.Count == 0 ? Results.NotFound() : Results.Ok(rows[0]);
     }
@@ -69,6 +76,18 @@ sealed class CalculationJobs(NpgsqlDataSource source, WorkloadCalculation calcul
         cmd.Parameters.AddWithValue(id);
         var value = await cmd.ExecuteScalarAsync(ct);
         return value is string json ? Results.Content(json, "application/json") : Results.NotFound(new { message = "Результат ещё не сохранён." });
+    }
+
+    public async Task<IResult> ReadBaseline(Guid id, CancellationToken ct)
+    {
+        await using var cmd = source.CreateCommand("""
+            SELECT jsonb_build_object('placed', c.payload->'placed', 'unplaced', c.payload->'unplaced')::text
+            FROM calculation_jobs j JOIN workload_calculations c ON c.id=j.baseline_calculation_id
+            WHERE j.id=$1 AND j.status='completed'
+            """);
+        cmd.Parameters.AddWithValue(id);
+        return await cmd.ExecuteScalarAsync(ct) is string json ? Results.Content(json, "application/json")
+            : Results.NotFound(new { message = "Исходный вариант для сравнения не найден." });
     }
 
     public async Task<IResult> ChangeState(Guid id, bool resume, CancellationToken ct)

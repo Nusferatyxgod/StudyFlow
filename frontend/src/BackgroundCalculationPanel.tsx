@@ -2,11 +2,11 @@ import { useEffect, useState } from 'react'
 import { api, errorMessage } from './api'
 import type { CalculationRequest, Result } from './WorkloadCalculationPanel'
 
-type Job = { id: string; status: string; phase: string; placed: number; total: number; solverSeconds: number; attempts: number; elapsedMs: number; createdAt: string; error: string | null }
+type Job = { id: string; status: string; phase: string; placed: number; total: number; solverSeconds: number; hasBaseline?: boolean; attempts: number; elapsedMs: number; createdAt: string; error: string | null }
 const states: Record<string, string> = { queued: 'В очереди', running: 'Выполняется', pausing: 'Останавливается', paused: 'Остановлен', completed: 'Завершён', failed: 'Ошибка' }
 
 export default function BackgroundCalculationPanel({ token, canEdit, disabled, resultDisabled, remaining, name, request, recentJobId, onResult }: {
-  token: string; canEdit: boolean; disabled: boolean; resultDisabled: boolean; remaining: number; name: (kind: 'subjects' | 'teachers' | 'rooms', id: number) => string; request: CalculationRequest; recentJobId: string | null; onResult: (result: Result, jobId: string) => void
+  token: string; canEdit: boolean; disabled: boolean; resultDisabled: boolean; remaining: number; name: (kind: 'subjects' | 'teachers' | 'rooms', id: number) => string; request: CalculationRequest; recentJobId: string | null; onResult: (result: Result, jobId: string, hasBaseline: boolean) => void
 }) {
   const [jobs, setJobs] = useState<Job[]>([])
   const [seconds, setSeconds] = useState(60)
@@ -69,7 +69,7 @@ export default function BackgroundCalculationPanel({ token, canEdit, disabled, r
       })}>Посмотреть сохранённый вариант</button>}
       {job.status === 'completed' && <button type="button" disabled={busy || resultDisabled} onClick={() => void action(async () => {
         const result = await api<Result>(`/api/planning/calculation-jobs/${job.id}/result`, {}, token)
-        onResult(result, job.id)
+        onResult(result, job.id, job.hasBaseline === true)
       })}>Открыть итог ниже</button>}
     </li>)}</ul>
     {checkpoint && <details open><summary>Сохранённый вариант · занятий: {checkpoint.lessons.length}</summary>

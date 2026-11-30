@@ -44,9 +44,10 @@ routes.MapPost("/calculation-jobs",(CalculationJobInput input,CalculationJobs jo
 routes.MapGet("/calculation-jobs",(CalculationJobs jobs,CancellationToken ct)=>jobs.List(null,ct));
 routes.MapGet("/calculation-jobs/{id:guid}",(Guid id,CalculationJobs jobs,CancellationToken ct)=>jobs.List(id,ct));
 routes.MapGet("/calculation-jobs/{id:guid}/result",(Guid id,CalculationJobs jobs,CancellationToken ct)=>jobs.ReadResult(id,false,ct));
+routes.MapGet("/calculation-jobs/{id:guid}/baseline",(Guid id,CalculationJobs jobs,CancellationToken ct)=>jobs.ReadBaseline(id,ct));
 routes.MapGet("/calculation-jobs/{id:guid}/checkpoint",(Guid id,CalculationJobs jobs,CancellationToken ct)=>jobs.ReadResult(id,true,ct));
 routes.MapPost("/calculation-jobs/{id:guid}/pause",(Guid id,CalculationJobs jobs,CancellationToken ct)=>jobs.ChangeState(id,false,ct));
-routes.MapPost("/calculation-jobs/{id:guid}/rerun",(Guid id,CalculationJobs jobs,HttpContext http,CancellationToken ct)=>jobs.Rerun(id,http,ct));
+routes.MapPost("/calculation-jobs/{id:guid}/rerun",(Guid id,Guid? expectedCalculationId,CalculationJobs jobs,HttpContext http,CancellationToken ct)=>jobs.Rerun(id,expectedCalculationId,http,ct));
 routes.MapPost("/calculation-jobs/{id:guid}/resume",(Guid id,CalculationJobs jobs,CancellationToken ct)=>jobs.ChangeState(id,true,ct));
 routes.MapPost("/workload-calculation/preview",(WorkloadCalculationInput input,WorkloadCalculation store,HttpContext http,CancellationToken ct)=>store.Preview(input,http,ct));
 routes.MapPost("/workload-calculation/preview-stream",(WorkloadCalculationInput input,WorkloadCalculation store,HttpContext http,ILoggerFactory logs,CancellationToken ct)=>CalculationStream.Run(input,store,http,logs,ct));
