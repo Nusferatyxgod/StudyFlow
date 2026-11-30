@@ -28,6 +28,7 @@ static class PartitionedCalculation
         var parts = 0;
         var repairAttempts = 0;
         var repairImprovements = 0;
+        var compactedPairs = 0;
         var budgetExhausted = false;
         var kernelLimit = false;
         var order = input.Workloads.OrderBy(w => input.Slots.Count(s => s.Date >= w.Input.From && s.Date <= w.Input.To &&
@@ -112,12 +113,26 @@ static class PartitionedCalculation
                     if (current.Length > before) { repairImprovements++; improved = true; }
                 }
             }
+            if (!Expired() && current.Length == remainingTotal && current.Length > 0 &&
+                input.Request.MinimizeGroupGaps && !input.Request.SpreadGroupDays)
+            {
+                progress?.Invoke(new("partition_compaction", Placed: current.Length));
+                var compacted = ScheduleCompaction.Compact(input, current, linked.Token);
+                compactedPairs = compacted.Moves;
+                if (compactedPairs > 0)
+                {
+                    current = Normalize(compacted.Lessons);
+                    checkpoint?.Invoke(new(current, warnings.ToArray()));
+                }
+            }
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested && deadline.IsCancellationRequested)
         { budgetExhausted = true; }
         ct.ThrowIfCancellationRequested();
         budgetExhausted |= Expired();
-        if (budgetExhausted) warnings.Add("Достигнут общий предел времени расчёта по частям; сохранён целостный найденный вариант. Его можно продолжить.");
+        if (budgetExhausted) warnings.Add(current.Length == remainingTotal
+            ? "Вся нагрузка размещена. Общий предел времени ограничил дополнительные перестановки."
+            : "Достигнут общий предел времени расчёта по частям; сохранён целостный найденный вариант. Его можно продолжить.");
         warnings.Add("Расчёт выполнен по частям с ограниченным совместным пересчётом; оптимальность и отсутствие других решений не гарантируются.");
         var counts = current.GroupBy(l => l.WorkloadId).ToDictionary(g => g.Key, g => g.Count());
         var unplaced = WorkloadCalculation.DescribeUnplacedWeeks(input, current, input.Workloads.Select(w => new UnplacedWorkload(w.Id,
@@ -130,7 +145,7 @@ static class PartitionedCalculation
             input.Workloads.Select(w => new WorkloadVersion(w.Id, w.Version)).ToArray(), current, unplaced, warnings.ToArray(),
             input.Workloads.ToDictionary(w => w.Id, w => input.Assigned.GetValueOrDefault(w.Id)), quality);
         checkpoint?.Invoke(new(current, snapshot.Warnings));
-        var partitionReport = new { parts, repairAttempts, repairImprovements, elapsedMs = watch.ElapsedMilliseconds, budgetExhausted };
+        var partitionReport = new { parts, repairAttempts, repairImprovements, compactedPairs, elapsedMs = watch.ElapsedMilliseconds, budgetExhausted };
         return new(snapshot, new {
             calculationId = id, searchMethod = "partitioned", input.Request.SpreadAcrossDays, input.Request.SpreadGroupDays,
             input.Request.MinimizeGroupGaps, input.Request.PreferEarlier, input.Request.AllowUnverifiedCapacity,

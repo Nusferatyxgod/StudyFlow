@@ -6,6 +6,7 @@ static class PartitionedCalculationChecks
     {
         CheckSequentialDaySpread();
         CheckGroupGapIndex();
+        CheckScheduleCompaction();
         var input = LongWorkload();
         var completed = PartitionedCalculation.Calculate(input, Guid.NewGuid(), CancellationToken.None, solverSeconds: 30);
         Check(completed.Snapshot.Placed.Length == 251 && completed.Snapshot.Unplaced.Length == 0, "Большая одиночная нагрузка не разделена полностью");
@@ -163,6 +164,53 @@ static class PartitionedCalculationChecks
             ["teachers"] = [new(1, "Преподаватель", null, null, [], [1])], ["rooms"] = [new(1, "Аудитория", 30, null, [], [])], ["equipment"] = []
         }, new() { [1] = 2 }, [new(1, from), new(1, from.AddDays(1))], [new(1, WorkloadCalculation.WeekStart(from), 2)],
             Enumerable.Range(0, 253).Select(i => new CalculationSlot(from.AddDays(i), new(9, 0), new(10, 30))).ToArray(), previous, []);
+    }
+
+    private static void CheckScheduleCompaction()
+    {
+        var input = LongWorkload();
+        var monday = input.Calendar.Input.From;
+        var tuesday = monday.AddDays(1);
+        var workload = input.Workloads.Single() with
+        {
+            Input = input.Workloads.Single().Input with { To = tuesday, LessonCount = 1, WeekTargets = [new(monday, 1)] }
+        };
+        input = input with
+        {
+            Request = input.Request with { WorkloadIds = [1, 2], MinimizeGroupGaps = true, SpreadAcrossDays = true },
+            Calendar = input.Calendar with { Input = input.Calendar.Input with { To = tuesday } },
+            Workloads = [workload, workload with { Id = 2 }],
+            Assigned = [], AssignedDays = [], Weeks = [], Occupied = [],
+            Slots = [
+                new(monday, new(9, 0), new(10, 30)),
+                new(tuesday, new(9, 0), new(10, 30)),
+                new(tuesday, new(10, 45), new(12, 15)),
+                new(tuesday, new(13, 0), new(14, 30))
+            ]
+        };
+        CalculatedLesson Lesson(int id, DateOnly date) => new(id, 1, 1, "Практика", [new(1, 0)], 1, 1,
+            date, new(9, 0), new(10, 30), []);
+        var initial = new[] { Lesson(1, monday), Lesson(2, tuesday) };
+        var compacted = ScheduleCompaction.Compact(input, initial, CancellationToken.None);
+        Check(compacted.Moves == 1 && compacted.Lessons[0].Date == tuesday && compacted.Lessons[0].StartsAt == new TimeOnly(10, 45) &&
+            CalculationValidation.Validate(input, compacted.Lessons, CancellationToken.None) is null &&
+            CalculationQuality.Measure(input, compacted.Lessons, CancellationToken.None) == new CalculationQuality(0, 0),
+            "Уплотнение должно соединить одиночные дни без окон и сохранить недельный объём");
+        var block = new UnavailabilityItem(1, 1,
+            new("teachers", 1, tuesday.AddDays(-7), new(10, 45), new(12, 15), "Периодический запрет", Until: tuesday, Weekdays: [2]));
+        Check(ScheduleCompaction.Compact(input with { Blocks = [block] }, initial, CancellationToken.None).Moves == 0,
+            "Уплотнение должно учитывать повторяющуюся недоступность и отказ от нового окна");
+        Check(ScheduleCompaction.Compact(input with { Request = input.Request with { PreferEarlier = true } }, initial, CancellationToken.None).Moves == 0,
+            "Уплотнение должно сохранять пожелание раннего начала");
+        var alreadyPlaced = Lesson(1, tuesday) with { StartsAt = new(13, 0), EndsAt = new(14, 30) };
+        var assigned = input with
+        {
+            Workloads = [workload with { Input = workload.Input with { LessonCount = 2, WeekTargets = [new(monday, 2)] } }, input.Workloads[1]],
+            Assigned = new() { [1] = 1 }, AssignedDays = [new(1, tuesday)], Weeks = [new(1, monday, 1)],
+            Occupied = [WorkloadCalculation.ToOccupancy("сохранённая пара", 1, alreadyPlaced)]
+        };
+        Check(ScheduleCompaction.Compact(assigned, initial, CancellationToken.None).Moves == 0,
+            "Уплотнение не должно лишать нагрузку нового дня, если в целевом дне для неё уже сохранена пара");
     }
 
     private static PreparedCalculation AcrossParts()
