@@ -4,6 +4,7 @@ import { api, calculationStream, errorMessage } from './api'
 import type { CalculationProgress, ProgressLesson } from './api'
 import type { Data, Session } from './CatalogPanel'
 import BackgroundCalculationPanel from './BackgroundCalculationPanel'
+import CalculationReadinessPanel from './CalculationReadinessPanel'
 import CalculationComparison from './CalculationComparison'
 import type { CalculationBaseline } from './CalculationComparison'
 import CalculationWeekOverview from './CalculationWeekOverview'
@@ -229,6 +230,9 @@ export default function WorkloadCalculationPanel({ session, data, onDraftChanged
       <label className="check"><input type="checkbox" checked={minimizeGroupGaps} onChange={e => { setMinimizeGroupGaps(e.target.checked); setDisplayed(null) }} />Стараться уменьшить окна групп</label><p>Окно — свободный учебный интервал календаря между занятиями группы. Учитываются найденные существующие пары; короткие перерывы между интервалами окнами не считаются. Известные подгруппы оцениваются отдельно, общие пары учитываются для каждой. Неизвестные подгруппы не добавляются автоматически.</p>
       <label className="check"><input type="checkbox" checked={preferEarlier} onChange={e => { setPreferEarlier(e.target.checked); setDisplayed(null) }} />При прочих равных предпочитать более раннее начало занятий</label><p>Сначала алгоритм старается разместить больше занятий и выполнить остальные выбранные пожелания; при равенстве предпочитает меньшую сумму времени начала новых занятий. Существующие занятия не меняются.</p>
       <label className="check"><input type="checkbox" checked={allowUnverifiedCapacity} onChange={e => { setAllowUnverifiedCapacity(e.target.checked); setDisplayed(null) }} />Показать предварительные варианты с непроверенной вместимостью</label><p>Если численность группы или вместимость аудитории неизвестна, такие пары будут явно отмечены. При равном числе размещённых пар поиск предпочитает варианты с проверенной вместимостью. Непроверенные пары нельзя сохранить или опубликовать: сначала уточните справочники и повторите расчёт. Известное превышение вместимости по-прежнему исключается.</p>
+      <CalculationReadinessPanel key={[refresh, calendarId, allowUnverifiedCapacity, selected.join(',')].join(':')}
+        token={session.token} calendarId={calendarId} workloadIds={selected} allowUnverifiedCapacity={allowUnverifiedCapacity}
+        subjectName={id => name('subjects', id)} />
       <button type="button" disabled={!calendarId || !selected.length || selected.length > 50 || remaining > 200} onClick={() => void calculate(request)}>Рассчитать предварительно</button>
     </fieldset>
     <BackgroundCalculationPanel name={name} remaining={remaining} resultDisabled={busy} token={session.token} canEdit={canEdit} disabled={busy || loading || !calendarId || !selected.length || selected.length > 1000 || remaining > 10000}

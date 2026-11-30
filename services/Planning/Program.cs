@@ -50,6 +50,7 @@ routes.MapPost("/calculation-jobs/{id:guid}/pause",(Guid id,CalculationJobs jobs
 routes.MapPost("/calculation-jobs/{id:guid}/rerun",(Guid id,Guid? expectedCalculationId,CalculationJobs jobs,HttpContext http,CancellationToken ct)=>jobs.Rerun(id,expectedCalculationId,http,ct));
 routes.MapPost("/calculation-jobs/{id:guid}/resume",(Guid id,CalculationJobs jobs,CancellationToken ct)=>jobs.ChangeState(id,true,ct));
 routes.MapPost("/workload-calculation/preview",(WorkloadCalculationInput input,WorkloadCalculation store,HttpContext http,CancellationToken ct)=>store.Preview(input,http,ct));
+routes.MapPost("/workload-calculation/readiness",(WorkloadCalculationInput input,WorkloadCalculation store,HttpContext http,CancellationToken ct)=>store.CheckReadiness(input,http,ct));
 routes.MapPost("/workload-calculation/preview-stream",(WorkloadCalculationInput input,WorkloadCalculation store,HttpContext http,ILoggerFactory logs,CancellationToken ct)=>CalculationStream.Run(input,store,http,logs,ct));
 routes.MapPost("/workload-calculation/{id:guid}/apply",(Guid id,WorkloadCalculation store,HttpContext http,CancellationToken ct)=>store.Apply(id,http,ct));
 routes.MapGet("/generated-drafts",(WorkloadCalculation store,CancellationToken ct)=>store.Drafts(ct));

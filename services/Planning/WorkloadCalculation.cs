@@ -103,7 +103,14 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
         return Results.Ok(computed.Response);
     }
 
-    public async Task<(PreparedCalculation? Input, IResult? Error)> Capture(WorkloadCalculationInput request, HttpContext http, CancellationToken ct, Action<CalculationProgress>? progress = null, bool large = false)
+    public async Task<IResult> CheckReadiness(WorkloadCalculationInput request, HttpContext http, CancellationToken ct)
+    {
+        var (input, error) = await Capture(request, http, ct, large: true, includeOccupancy: false);
+        return error ?? Results.Ok(CalculationReadiness.Check(input!, ct));
+    }
+
+    public async Task<(PreparedCalculation? Input, IResult? Error)> Capture(WorkloadCalculationInput request, HttpContext http, CancellationToken ct,
+        Action<CalculationProgress>? progress = null, bool large = false, bool includeOccupancy = true)
     {
         if (request.CalendarId <= 0 || request.WorkloadIds is null || request.WorkloadIds.Length < 1 || request.WorkloadIds.Length > (large ? 1000 : 50) || request.WorkloadIds.Any(x => x <= 0) || request.WorkloadIds.Distinct().Count() != request.WorkloadIds.Length)
             return (null, Results.BadRequest(new { message = $"Выберите календарь и от 1 до {(large ? 1000 : 50)} разных записей нагрузки." }));
@@ -130,7 +137,7 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
         }
         if (workloads.Count != request.WorkloadIds.Length) return (null, Results.BadRequest(new { message = "Одна из записей нагрузки удалена. Обновите список." }));
         var assigned = await AssignedCounts(connection, tx, request.WorkloadIds, ct);
-        var assignedDays = request.SpreadAcrossDays ? await AssignedDays(connection, tx, request.WorkloadIds, ct) : [];
+        var assignedDays = includeOccupancy && request.SpreadAcrossDays ? await AssignedDays(connection, tx, request.WorkloadIds, ct) : [];
         var weeks = await AssignedWeeks(connection, tx, workloads.Where(w => w.Input.HasWeeklyLimit).Select(w => w.Id).ToArray(), ct);
         if (workloads.Any(w => assigned.GetValueOrDefault(w.Id) > w.Input.LessonCount))
             return (null, Results.Conflict(new { message = "В черновиках уже больше занятий, чем указано в изменённой нагрузке. Сначала исправьте нагрузку или черновики." }));
@@ -145,10 +152,10 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
             slots.AddRange(calendar.Input.Slots.Where(s => s.Weekday == weekday).Select(s => (day, s.StartsAt, s.EndsAt)));
         }
         if (slots.Count > 5000) return (null, Results.BadRequest(new { message = "В календаре более 5000 интервалов. Сократите период или число интервалов." }));
-        var dates = slots.Select(s => s.Date.ToString("yyyy-MM-dd")).Distinct().ToArray();
-        progress?.Invoke(new("occupancy"));
+        var dates = includeOccupancy ? slots.Select(s => s.Date.ToString("yyyy-MM-dd")).Distinct().ToArray() : [];
+        if (includeOccupancy) progress?.Invoke(new("occupancy"));
         var occupied = dates.Length == 0 ? [] : await occupancy.Read(connection, tx, data, dates, null, null, ct);
-        var blocks = await UnavailabilityStore.Read(connection, tx, ct);
+        var blocks = includeOccupancy ? await UnavailabilityStore.Read(connection, tx, ct) : [];
         await tx.CommitAsync(ct);
         return (new(request, calendar, workloads.ToArray(), data, assigned,
             assignedDays.Select(x => new AssignedDay(x.WorkloadId, x.Date)).ToArray(),
@@ -186,7 +193,7 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
         long attempts = 0;
         long earlyChecks = 0;
         long comparisons = 0;
-        int MatchingSlotCount(WorkloadItem w) => slots.Count(s => s.Date >= w.Input.From && s.Date <= w.Input.To && CalendarStore.AllowsWeek(calendar.Input, w.Input, s.Date) && (s.End - s.Start).TotalMinutes >= w.Input.DurationMinutes);
+        int MatchingSlotCount(WorkloadItem w) => slots.Count(s => CalendarStore.AllowsSlot(calendar.Input, w.Input, s.Date, s.Start, s.End));
         for (var pass = 0; pass < 2; pass++)
         {
         var placed = new List<CalculatedLesson>();
@@ -203,19 +210,18 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
             var input = workload.Input;
             var remaining = input.LessonCount - assigned.GetValueOrDefault(workload.Id);
             if (remaining == 0) continue;
-            var groups = input.Participants.Select(p => data["groups"].FirstOrDefault(g => g.Id == p.GroupId)).ToArray();
-            var teachers = data["teachers"].Where(t => input.TeacherIds.Contains(t.Id) && t.SubjectIds.Contains(input.SubjectId)).OrderBy(t => t.Name).ThenBy(t => t.Id).ToArray();
-            var invalid = !data["subjects"].Any(x => x.Id == input.SubjectId) || groups.Any(g => g is null) || input.EquipmentIds.Any(id => !data["equipment"].Any(e => e.Id == id));
+            var resources = WorkloadResources.Resolve(input, data);
+            var (groups, teachers, _, _) = resources;
             var missingSize = groups.Any(g => g?.StudentCount is null);
-            var rooms = data["rooms"].Where(r => CapacityPolicy.Allows(groups, r, request.AllowUnverifiedCapacity, out _) && (input.EquipmentIds.Length == 0 || r.EquipmentKnown && input.EquipmentIds.All(r.EquipmentIds.Contains))).OrderBy(r => { CapacityPolicy.Allows(groups, r, request.AllowUnverifiedCapacity, out var uncheckedCapacity); return uncheckedCapacity; }).ThenBy(r => r.Name).ThenBy(r => r.Id).ToArray();
-            string? reason = invalid ? "Запись справочника удалена; исправьте нагрузку." : input.TeacherIds.Length == 0 ? "Допустимые преподаватели не указаны." :
+            var rooms = resources.MatchRooms(input, data["rooms"], request.AllowUnverifiedCapacity);
+            string? reason = resources.HasMissingReferences ? "Запись справочника удалена; исправьте нагрузку." : input.TeacherIds.Length == 0 ? "Допустимые преподаватели не указаны." :
                 teachers.Length != input.TeacherIds.Length ? "Выбранный преподаватель удалён или больше не закреплён за дисциплиной." : missingSize && !request.AllowUnverifiedCapacity ? "Численность группы неизвестна; вместимость проверить невозможно." :
                 rooms.Length == 0 ? request.AllowUnverifiedCapacity ? "Нет аудитории, подходящей по известной численности и подтверждённым требованиям к оснащению." : "Нет аудитории с подтверждённой вместимостью и необходимым оснащением." : null;
             if (reason is not null) { unplaced.Add(new(workload.Id, remaining, reason)); continue; }
             var earlyBlocks = blocks.Where(b => b.Input.Kind == "groups" && input.Participants.Any(p => p.GroupId == b.Input.ResourceId) ||
                 b.Input.Kind == "teachers" && input.TeacherIds.Contains(b.Input.ResourceId)).ToArray();
             var roomBlocks = blocks.Where(b => b.Input.Kind == "rooms" && rooms.Any(r => r.Id == b.Input.ResourceId)).ToArray();
-            var matching = slots.Where(s => s.Date >= input.From && s.Date <= input.To && CalendarStore.AllowsWeek(calendar.Input, input, s.Date) && (s.End - s.Start).TotalMinutes >= input.DurationMinutes).ToArray();
+            var matching = slots.Where(s => CalendarStore.AllowsSlot(calendar.Input, input, s.Date, s.Start, s.End)).ToArray();
             var usedDays = new HashSet<DateOnly>();
             var placedByWeek = new Dictionary<DateOnly, int>();
             bool DayIsUsed(DateOnly day) => usedDays.Contains(day) || assignedDays.Contains((workload.Id, day));

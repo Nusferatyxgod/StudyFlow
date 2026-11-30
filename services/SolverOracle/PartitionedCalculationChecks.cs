@@ -7,6 +7,7 @@ static class PartitionedCalculationChecks
         CheckSequentialDaySpread();
         CheckGroupGapIndex();
         CheckScheduleCompaction();
+        CheckCalculationReadiness();
         var input = LongWorkload();
         var completed = PartitionedCalculation.Calculate(input, Guid.NewGuid(), CancellationToken.None, solverSeconds: 30);
         Check(completed.Snapshot.Placed.Length == 251 && completed.Snapshot.Unplaced.Length == 0, "Большая одиночная нагрузка не разделена полностью");
@@ -164,6 +165,34 @@ static class PartitionedCalculationChecks
             ["teachers"] = [new(1, "Преподаватель", null, null, [], [1])], ["rooms"] = [new(1, "Аудитория", 30, null, [], [])], ["equipment"] = []
         }, new() { [1] = 2 }, [new(1, from), new(1, from.AddDays(1))], [new(1, WorkloadCalculation.WeekStart(from), 2)],
             Enumerable.Range(0, 253).Select(i => new CalculationSlot(from.AddDays(i), new(9, 0), new(10, 30))).ToArray(), previous, []);
+    }
+
+    private static void CheckCalculationReadiness()
+    {
+        var input = LongWorkload();
+        var first = input.Calendar.Input.From;
+        var original = input.Workloads.Single().Input;
+        var workload = original with { LessonCount = 2, WeekTargets = [new(first, 2)] };
+        var data = input.Data.ToDictionary(entry => entry.Key, entry => entry.Value);
+        data["groups"] = [data["groups"][0] with { StudentCount = null }];
+        input = input with
+        {
+            Workloads = [new(1, 1, workload with { TeacherIds = [] }), new(2, 1, workload)],
+            Request = input.Request with { WorkloadIds = [1, 2] },
+            Data = data, Assigned = new() { [1] = 1 }, AssignedDays = [], Weeks = [new(1, first, 1)],
+            Slots = [input.Slots[0]]
+        };
+        var strict = CalculationReadiness.Check(input, CancellationToken.None);
+        Check(strict.CheckedWorkloads == 2 && strict.PairsToSchedule == 3 && strict.BlockedWorkloads == 2,
+            "Проверка готовности должна учитывать сохранённые пары и обе проблемные записи");
+        var firstIssues = strict.WorkloadsWithIssues.Single(item => item.WorkloadId == 1).Issues;
+        var secondIssues = strict.WorkloadsWithIssues.Single(item => item.WorkloadId == 2).Issues;
+        Check(firstIssues.Select(issue => issue.Code).SequenceEqual(["no_teachers", "unverified_capacity"]) &&
+            secondIssues.Any(issue => issue.Code == "week_slots" && issue.WeekStart == first && issue.Blocking),
+            "Недельный остаток и отсутствующие преподаватели должны диагностироваться независимо");
+        var preview = CalculationReadiness.Check(input with { Request = input.Request with { AllowUnverifiedCapacity = true } }, CancellationToken.None);
+        Check(preview.WorkloadsWithIssues.All(item => item.Issues.Single(issue => issue.Code == "unverified_capacity").Blocking == false) &&
+            preview.BlockedWorkloads == 2, "Предварительный режим меняет только строгость проверки вместимости");
     }
 
     private static void CheckScheduleCompaction()

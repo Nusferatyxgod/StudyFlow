@@ -32,16 +32,15 @@ static class BoundedScheduleSearch
             var input = workload.Input;
             var remaining = input.LessonCount - assigned.GetValueOrDefault(workload.Id);
             if (remaining <= 0) continue;
-            var groups = input.Participants.Select(p => data["groups"].FirstOrDefault(g => g.Id == p.GroupId)).ToArray();
-            var teachers = data["teachers"].Where(t => input.TeacherIds.Contains(t.Id) && t.SubjectIds.Contains(input.SubjectId)).OrderBy(t => t.Name).ThenBy(t => t.Id).ToArray();
-            if (!data["subjects"].Any(s => s.Id == input.SubjectId) || groups.Any(g => g is null) || input.TeacherIds.Length == 0 || teachers.Length != input.TeacherIds.Length ||
-                input.EquipmentIds.Any(id => !data["equipment"].Any(e => e.Id == id))) continue;
-            var rooms = data["rooms"].Where(r => CapacityPolicy.Allows(groups, r, allowUnverifiedCapacity, out _) && (input.EquipmentIds.Length == 0 || r.EquipmentKnown && input.EquipmentIds.All(r.EquipmentIds.Contains))).OrderBy(r => { CapacityPolicy.Allows(groups, r, allowUnverifiedCapacity, out var uncheckedCapacity); return uncheckedCapacity; }).ThenBy(r => r.Name).ThenBy(r => r.Id).ToArray();
+            var eligibleResources = WorkloadResources.Resolve(input, data);
+            var (groups, teachers, _, _) = eligibleResources;
+            if (eligibleResources.HasMissingReferences || input.TeacherIds.Length == 0 || teachers.Length != input.TeacherIds.Length) continue;
+            var rooms = eligibleResources.MatchRooms(input, data["rooms"], allowUnverifiedCapacity);
             var candidates = new List<Candidate>();
             var earlyBlocks = blocks.Where(b => b.Input.Kind == "groups" && input.Participants.Any(p => p.GroupId == b.Input.ResourceId) ||
                 b.Input.Kind == "teachers" && input.TeacherIds.Contains(b.Input.ResourceId)).ToArray();
             var roomBlocks = blocks.Where(b => b.Input.Kind == "rooms" && rooms.Any(r => r.Id == b.Input.ResourceId)).ToArray();
-            foreach (var slot in slots.Where(s => s.Date >= input.From && s.Date <= input.To && CalendarStore.AllowsWeek(calendar, input, s.Date) && (s.End - s.Start).TotalMinutes >= input.DurationMinutes))
+            foreach (var slot in slots.Where(s => CalendarStore.AllowsSlot(calendar, input, s.Date, s.Start, s.End)))
             {
                 ct.ThrowIfCancellationRequested();
                 if (input.WeeklyLimit(WorkloadCalculation.WeekStart(slot.Date)) is {} maximum && weeks.GetValueOrDefault((workload.Id, WorkloadCalculation.WeekStart(slot.Date))) >= maximum) continue;
