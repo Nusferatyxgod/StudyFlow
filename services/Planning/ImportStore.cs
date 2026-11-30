@@ -30,6 +30,19 @@ sealed class ImportStore(NpgsqlDataSource source, CatalogClient catalog, Occupan
         var document = JsonDatasetImport.Parse(files, ct);
         return await SavePreview(JsonDatasetImport.Pack(files), document, http, ct);
     }
+    public async Task<IResult> ExcelPreview(HttpContext http, CancellationToken ct)
+    {
+        if (!http.Request.HasFormContentType) return Results.BadRequest(new { message = "Выберите книгу .xlsx." });
+        var form = await http.Request.ReadFormAsync(ct);
+        var file = form.Files.GetFile("file");
+        if (form.Files.Count != 1 || file is null || file.Length is 0 or > ExcelScheduleSheet.MaxBytes ||
+            !string.Equals(Path.GetExtension(file.FileName), ".xlsx", StringComparison.OrdinalIgnoreCase))
+            return Results.BadRequest(new { message = "Выберите одну книгу .xlsx размером до 16 МиБ." });
+        using var buffer = new MemoryStream();
+        await file.CopyToAsync(buffer, ct);
+        var (document, archive) = ExcelScheduleImport.Parse(buffer.ToArray(), Path.GetFileName(file.FileName.Replace('\\', '/')), ct);
+        return await SavePreview(archive, document, http, ct);
+    }
     private async Task<IResult> SavePreview(byte[] bytes, ImportDocument document, HttpContext http, CancellationToken ct)
     {
         var data = await catalog.ReadAsync(http, ct);
@@ -42,7 +55,9 @@ sealed class ImportStore(NpgsqlDataSource source, CatalogClient catalog, Occupan
         insert.Parameters.AddWithValue(id); insert.Parameters.AddWithValue(hash);
         insert.Parameters.AddWithValue(NpgsqlDbType.Bytea, bytes);
         insert.Parameters.AddWithValue(NpgsqlDbType.Jsonb, JsonSerializer.Serialize(document, Json));
-        insert.Parameters.AddWithValue($"ДГТУ {document.Metadata.GetProperty("academicYear").GetString()}");
+        insert.Parameters.AddWithValue(ExcelScheduleImport.IsExcel(document)
+            ? $"Excel {document.Metadata.GetProperty("dateRange").GetProperty("from").GetString()}"
+            : $"ДГТУ {document.Metadata.GetProperty("academicYear").GetString()}");
         await insert.ExecuteNonQueryAsync(ct);
         await using var read = source.CreateCommand("SELECT id FROM imported_drafts WHERE archive_sha256=$1");
         read.Parameters.AddWithValue(hash);

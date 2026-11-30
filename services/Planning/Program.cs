@@ -20,7 +20,7 @@ var routes=app.MapGroup("/api/planning").AddEndpointFilter<AccessFilter>();
 routes.AddEndpointFilter(async (context,next)=>
 {
     try{return await next(context);}
-    catch(Exception ex) when(context.HttpContext.Request.Path.StartsWithSegments("/api/planning/imports") && ex is InvalidDataException or System.Text.Json.JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
+    catch(Exception ex) when(context.HttpContext.Request.Path.StartsWithSegments("/api/planning/imports") && ex is InvalidDataException or System.Text.Json.JsonException or System.Xml.XmlException or KeyNotFoundException or InvalidOperationException or FormatException)
     {return Results.BadRequest(new {message=ex is InvalidDataException ? ex.Message : "Некорректная структура архива или запроса."});}
     catch(Exception ex) when(ex is HttpRequestException || ex is TaskCanceledException && !context.HttpContext.RequestAborted.IsCancellationRequested)
     {return Results.Json(new {message="Зависимый сервис временно недоступен. Повторите запрос."},statusCode:503);}
@@ -67,6 +67,7 @@ routes.MapGet("/publications",async (PlanningStore store,CancellationToken ct)=>
 routes.MapPost("/publish",(PlanningStore store,HttpContext http,CancellationToken ct)=>store.Publish(http,ct));
 routes.MapPost("/publications/{revision:long}/retry",(long revision,PlanningStore store,CancellationToken ct)=>store.Retry(revision,ct));
 routes.MapPost("/imports/preview",()=>Results.Json(new { message="Загрузка ZIP удалена. Выберите папку JSON в планировании." },statusCode:410));
+routes.MapPost("/imports/excel/preview",(ImportStore store,HttpContext http,CancellationToken ct)=>store.ExcelPreview(http,ct));
 routes.MapPost("/imports/json/preview",(ImportStore store,HttpContext http,CancellationToken ct)=>store.JsonPreview(http,ct));
 routes.MapGet("/imports",(ImportStore store,CancellationToken ct)=>store.List(ct));
 routes.MapGet("/imports/{id:guid}",(Guid id,ImportStore store,HttpContext http,CancellationToken ct)=>store.Get(id,http,ct));
