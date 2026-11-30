@@ -60,7 +60,7 @@ static class PartitionedCalculation
             var secondsLeft = Math.Max(1, (int)Math.Ceiling(solverSeconds - watch.Elapsed.TotalSeconds));
             // Одна сложная часть не получает всё время многосоставной задачи.
             var result = WorkloadCalculation.Calculate(local, id, linked.Token, null, Math.Min(5, secondsLeft), seed,
-                candidate => Accept(fixedLessons, candidate), includeWeekCoverage: false);
+                candidate => Accept(fixedLessons, candidate), includeResultSummary: false);
             Accept(fixedLessons, new(result.Snapshot.Placed, result.Snapshot.Warnings));
             kernelLimit |= JsonSerializer.SerializeToElement(result.Response, CalculationJobs.Json)
                 .GetProperty("searchReport").GetProperty("limitReached").GetBoolean();
@@ -125,9 +125,10 @@ static class PartitionedCalculation
             budgetExhausted ? "Общий предел времени достигнут до размещения всей нагрузки." :
                 "Ограниченный расчёт по частям не разместил все занятия; это не доказывает отсутствие допустимого решения."))
             .Where(w => w.Count > 0));
+        var quality = CalculationQuality.Measure(input, current, ct);
         var snapshot = new WorkloadCalculationSnapshot(input.Calendar.Id, input.Calendar.Version,
             input.Workloads.Select(w => new WorkloadVersion(w.Id, w.Version)).ToArray(), current, unplaced, warnings.ToArray(),
-            input.Workloads.ToDictionary(w => w.Id, w => input.Assigned.GetValueOrDefault(w.Id)));
+            input.Workloads.ToDictionary(w => w.Id, w => input.Assigned.GetValueOrDefault(w.Id)), quality);
         checkpoint?.Invoke(new(current, snapshot.Warnings));
         var partitionReport = new { parts, repairAttempts, repairImprovements, elapsedMs = watch.ElapsedMilliseconds, budgetExhausted };
         return new(snapshot, new {
@@ -137,7 +138,7 @@ static class PartitionedCalculation
                 diagnostics = (SearchDiagnostics?)null, initialPlaced = initial.Length, resultPlaced = current.Length,
                 initialNewDays = (int?)null, resultNewDays = (int?)null, initialGroupDays = (int?)null, resultGroupDays = (int?)null,
                 initialGaps = (int?)null, resultGaps = (int?)null, initialStartMinutes = (int?)null, resultStartMinutes = (int?)null },
-            partitionReport, calendarId = snapshot.CalendarId, calendarVersion = snapshot.CalendarVersion,
+            partitionReport, quality, calendarId = snapshot.CalendarId, calendarVersion = snapshot.CalendarVersion,
             workloadVersions = snapshot.WorkloadVersions, placed = snapshot.Placed, unplaced,
             weekCoverage = CalculationWeekCoverage.Build(input, current, unplaced, ct), warnings = snapshot.Warnings,
             alreadyScheduled = input.Workloads.Select(w => new { workloadId = w.Id, count = input.Assigned.GetValueOrDefault(w.Id), target = w.Input.LessonCount }),

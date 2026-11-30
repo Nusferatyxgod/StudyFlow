@@ -33,18 +33,24 @@ static class GroupGapEvaluation
     internal static IEnumerable<(int Group, int Subgroup)> Expand(GroupGapContext context, IEnumerable<(int Group, int Subgroup)> participants) =>
         participants.SelectMany(p => p.Subgroup == 0 ? context.Subgroups[p.Group].Select(subgroup => (p.Group, subgroup)) : [(p.Group, p.Subgroup)]).Distinct();
 
-    internal static int Count((DateOnly Date, TimeOnly Start, TimeOnly End)[] slots, GroupGapContext context, IEnumerable<CalculatedLesson> lessons)
+    internal static int Count((DateOnly Date, TimeOnly Start, TimeOnly End)[] slots, GroupGapContext context,
+        IEnumerable<CalculatedLesson> lessons, CancellationToken ct = default)
     {
         var busy = new HashSet<(int GroupId, int Subgroup, DateOnly Date, TimeOnly Start)>(context.Existing);
-        foreach (var lesson in lessons)
-        foreach (var (group, subgroup) in Expand(context, lesson.Participants.Select(p => (p.GroupId, p.Subgroup))))
-        foreach (var slot in slots.Where(s => s.Date == lesson.Date && s.Start < lesson.EndsAt && lesson.StartsAt < s.End))
-            busy.Add((group, subgroup, slot.Date, slot.Start));
-        var days = busy.Select(x => (x.GroupId, x.Subgroup, x.Date)).Distinct();
         var byDate = slots.ToLookup(s => s.Date);
+        foreach (var lesson in lessons)
+        {
+            ct.ThrowIfCancellationRequested();
+            var participants = Expand(context, lesson.Participants.Select(p => (p.GroupId, p.Subgroup))).ToArray();
+            foreach (var slot in byDate[lesson.Date].Where(s => s.Start < lesson.EndsAt && lesson.StartsAt < s.End))
+            foreach (var (group, subgroup) in participants)
+                busy.Add((group, subgroup, slot.Date, slot.Start));
+        }
+        var days = busy.Select(x => (x.GroupId, x.Subgroup, x.Date)).Distinct();
         var total = 0;
         foreach (var (group, subgroup, date) in days)
         {
+            ct.ThrowIfCancellationRequested();
             var order = byDate[date].OrderBy(s => s.Start).ToArray();
             var indices = Enumerable.Range(0, order.Length).Where(i => busy.Contains((group, subgroup, date, order[i].Start))).ToArray();
             if (indices.Length > 1) total += indices[^1] - indices[0] + 1 - indices.Length;

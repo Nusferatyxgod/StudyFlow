@@ -4,7 +4,7 @@ import { mondayOf } from './academicWeek'
 import type { Result } from './WorkloadCalculationPanel'
 import type { Data } from './CatalogPanel'
 
-export type CalculationBaseline = Pick<Result, 'placed' | 'unplaced'>
+export type CalculationBaseline = Pick<Result, 'placed' | 'unplaced' | 'quality'>
 type Lesson = Result['placed'][number]
 type Change = { kind: 'added' | 'removed'; lesson: Lesson }
 type WeekTotals = { placed: number; remaining: number }
@@ -101,6 +101,10 @@ export default function CalculationComparison({ original, jobId, token, current,
         <div><dt>Осталось учебных часов</dt><dd>{difference.old.remaining * 2} → {difference.current.remaining * 2}</dd></div>
         <div><dt>Новых назначений</dt><dd>{difference.changes.filter(change => change.kind === 'added').length}</dd></div>
         <div><dt>Прежних назначений исчезло</dt><dd>{difference.changes.filter(change => change.kind === 'removed').length}</dd></div>
+        {baseline?.quality && current.quality && <>
+          <div><dt>Окна между занятиями</dt><dd>{baseline.quality.groupWindows} → {current.quality.groupWindows}</dd></div>
+          <div><dt>Дни с одной предложенной парой</dt><dd>{baseline.quality.singlePairGroupDays} → {current.quality.singlePairGroupDays}</dd></div>
+        </>}
       </dl>
       {(difference.old.withoutWeek > 0 || difference.current.withoutWeek > 0) &&
         <p>Остаток без привязки к неделе: {difference.old.withoutWeek * 2} → {difference.current.withoutWeek * 2} уч. ч. Он учтён в общем итоге.</p>}

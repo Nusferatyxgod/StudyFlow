@@ -259,12 +259,18 @@ def verify(args):
     actual_conflicts = conflicts(placed, data['occupied'])
     if actual_conflicts:
         raise ValueError(f'Выявлены пересечения в результате: {actual_conflicts}')
+    windows = group_windows(data, baseline['original'], placed)
+    result_distribution = distribution(placed)
+    quality = result.get('quality')
+    if quality is not None and quality != {'groupWindows': windows['resultWithExternal'],
+                                           'singlePairGroupDays': result_distribution['singlePairGroupDays']}:
+        raise ValueError('Показатели качества не соответствуют предложенным и существующим парам.')
     summary = baseline['stats'] | {key: outcome[key] for key in ('budgetSeconds', 'elapsedMs', 'peakWorkingSetMiB')}
     summary |= {'method': result['searchMethod'], 'limitReached': result['searchReport']['limitReached'],
                 'partitionReport': result.get('partitionReport'), 'placed': len(placed), 'unplaced': sum(missing.values()),
                 'baselineOverlaps': conflicts(baseline['original'], data['occupied']), 'resultOverlaps': actual_conflicts,
-                'baselineDistribution': distribution(baseline['original']), 'resultDistribution': distribution(placed),
-                'groupWindows': group_windows(data, baseline['original'], placed),
+                'baselineDistribution': distribution(baseline['original']), 'resultDistribution': result_distribution,
+                'groupWindows': windows, 'qualityVerified': quality is not None,
                 'workloadWeeks': len(expected_weeks), 'unfilledWorkloadWeeks': len(missed_weeks),
                 'weekCoverageVerified': coverage is not None}
     print(json.dumps(summary, ensure_ascii=False))

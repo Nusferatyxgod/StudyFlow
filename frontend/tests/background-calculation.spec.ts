@@ -112,6 +112,7 @@ test('Фоновый результат доступен после закрыт
   await comparison.getByRole('button', { name: 'Сравнить варианты' }).click()
   const changedWeek = comparison.getByRole('row').filter({ hasText: '2038-09-06' })
   await expect(changedWeek.getByRole('cell')).toHaveText(['0 → 1', '2 → 0'])
+  await expect(comparison.locator('dl > div').filter({ hasText: 'Дни с одной предложенной парой' }).locator('dd')).toHaveText('0 → 1')
   await comparison.getByText('Изменившиеся назначения', { exact: true }).click()
   await expect(comparison.getByText(/Новое · 2038-09-06 · 09:00–10:30/)).toBeVisible()
   await comparison.screenshot({ path: '../output/playwright/calculation-comparison.png' })

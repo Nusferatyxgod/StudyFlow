@@ -81,7 +81,7 @@ sealed class CalculationJobs(NpgsqlDataSource source, WorkloadCalculation calcul
     public async Task<IResult> ReadBaseline(Guid id, CancellationToken ct)
     {
         await using var cmd = source.CreateCommand("""
-            SELECT jsonb_build_object('placed', c.payload->'placed', 'unplaced', c.payload->'unplaced')::text
+            SELECT jsonb_build_object('placed', c.payload->'placed', 'unplaced', c.payload->'unplaced', 'quality', c.payload->'quality')::text
             FROM calculation_jobs j JOIN workload_calculations c ON c.id=j.baseline_calculation_id
             WHERE j.id=$1 AND j.status='completed'
             """);
