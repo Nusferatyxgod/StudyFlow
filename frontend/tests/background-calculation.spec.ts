@@ -42,6 +42,9 @@ test('Фоновый результат доступен после закрыт
   const created = page.waitForResponse(r => r.url().endsWith('/api/planning/calculation-jobs') && r.request().method() === 'POST')
   await page.getByRole('button', { name: 'Запустить в фоне' }).click()
   const { id } = await (await created).json()
+  // Reload now preserves the session; explicitly sign out to test a true second login.
+  await page.getByRole('button', { name: 'Выйти', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Войти', exact: true })).toBeVisible()
   await open()
   const panel = page.getByRole('region', { name: 'Фоновые расчёты' })
   const row = panel.locator(`[data-job-id="${id}"]`)
