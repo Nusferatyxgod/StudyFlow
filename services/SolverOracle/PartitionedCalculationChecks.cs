@@ -45,6 +45,7 @@ static class PartitionedCalculationChecks
         Check(missing is not null && missing.Sum(week => week.Count) == 151 && missing[0].WeekStart > targets[0].WeekStart,
             "Недельный отчёт не учитывает сохранённые пары и результат до остановки");
 
+        PrioritizeDirectBlockers();
         var conflict = AcrossParts();
         var checkpoints = new List<int>();
         var repaired = PartitionedCalculation.Calculate(conflict, Guid.NewGuid(), CancellationToken.None, solverSeconds: 30, checkpoint: p => checkpoints.Add(p.Lessons.Length));
@@ -66,6 +67,27 @@ static class PartitionedCalculationChecks
                 p.GroupId == q.GroupId && (p.Subgroup == 0 || q.Subgroup == 0 || p.Subgroup == q.Subgroup))), "Объединение частей содержит конфликт");
         }
         Console.WriteLine("Разбиение: 251 пара одной нагрузки, исходные назначения/недели, номера, отмена/продолжение, бюджет и межчастная перестановка 201 нагрузки проверены.");
+    }
+
+    private static void PrioritizeDirectBlockers()
+    {
+        var input = AcrossParts();
+        var target = input.Workloads.Single(w => w.Id == 201);
+        var date = input.Calendar.Input.From;
+        var shortSlots = Enumerable.Range(0, 100).Select(i =>
+            new CalculationSlot(date, TimeOnly.MinValue.AddMinutes(i * 5), TimeOnly.MinValue.AddMinutes((i + 1) * 5))).ToArray();
+        // У этих пар совпадает группа, но ни одна из них не перекрывает
+        // единственный подходящий по длительности интервал этого дня.
+        var distractors = shortSlots.Select((slot, i) => new CalculatedLesson(1, i + 1, 1, "Демо",
+            [new(1, 0)], 1, 2, date, slot.Start, slot.End, [], null, false));
+        var direct = new CalculatedLesson(2, 1, 1, "Демо", [new(2, 0)], 2, 1,
+            date, new(9, 0), new(10, 30), [], null, false);
+        var candidates = input.Slots.Concat(shortSlots).ToLookup(slot => slot.Date);
+        var blockers = PartitionedCalculation.RepairBlockers(input, target, distractors.Append(direct).ToArray(), candidates);
+        Check(blockers.Length == 100 && blockers[0] == direct,
+            "100 совпадений по группе вне подходящего времени вытеснили прямую блокировку аудитории");
+        Check(blockers.Skip(1).All(lesson => lesson.EndsAt <= new TimeOnly(9, 0)),
+            "Косвенные перестановки должны остаться в ограниченном запасе");
     }
 
     private static PreparedCalculation LongWorkload()

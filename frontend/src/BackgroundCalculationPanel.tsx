@@ -1,22 +1,23 @@
 import { useEffect, useState } from 'react'
 import { api, errorMessage } from './api'
-import type { CalculationRequest, Result } from './WorkloadCalculationPanel'
+import type { Result } from './WorkloadCalculationPanel'
 
 type Job = { id: string; status: string; phase: string; placed: number; total: number; solverSeconds: number; hasBaseline?: boolean; attempts: number; elapsedMs: number; createdAt: string; error: string | null }
 const states: Record<string, string> = { queued: 'В очереди', running: 'Выполняется', pausing: 'Останавливается', paused: 'Остановлен', completed: 'Завершён', failed: 'Ошибка' }
 
-export default function BackgroundCalculationPanel({ token, canEdit, disabled, resultDisabled, remaining, name, request, recentJobId, onResult }: {
-  token: string; canEdit: boolean; disabled: boolean; resultDisabled: boolean; remaining: number; name: (kind: 'subjects' | 'teachers' | 'rooms', id: number) => string; request: CalculationRequest; recentJobId: string | null; onResult: (result: Result, jobId: string, hasBaseline: boolean) => void
+export default function BackgroundCalculationPanel({ token, canEdit, disabled, resultDisabled, partitioned, name, seconds, onSecondsChange, onStart, startedJobId, recentJobId, onResult }: {
+  token: string; canEdit: boolean; disabled: boolean; resultDisabled: boolean; partitioned: boolean
+  name: (kind: 'subjects' | 'teachers' | 'rooms', id: number) => string
+  seconds: number; onSecondsChange: (seconds: number) => void; onStart: () => void
+  startedJobId: string | null; recentJobId: string | null; onResult: (result: Result, jobId: string, hasBaseline: boolean) => void
 }) {
   const [jobs, setJobs] = useState<Job[]>([])
-  const [seconds, setSeconds] = useState(60)
   const [busy, setBusy] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [refresh, setRefresh] = useState(0)
   const [checkpoint, setCheckpoint] = useState<{ id: string; lessons: Result['placed']; warnings: string[] } | null>(null)
   const [checkpointPage, setCheckpointPage] = useState(1)
-  const partitioned = request.workloadIds.length > 50 || remaining > 200
   const checkpointPages = Math.max(1, Math.ceil((checkpoint?.lessons.length ?? 0) / 50))
   const visibleCheckpointPage = Math.min(checkpointPage, checkpointPages)
   const checkpointLessons = [...(checkpoint?.lessons ?? [])]
@@ -34,7 +35,7 @@ export default function BackgroundCalculationPanel({ token, canEdit, disabled, r
     }
     void poll()
     return () => { controller.abort(); clearTimeout(timer) }
-  }, [token, refresh])
+  }, [token, refresh, startedJobId])
 
   async function action(run: () => Promise<void>) {
     setBusy(true); setError('')
@@ -48,18 +49,17 @@ export default function BackgroundCalculationPanel({ token, canEdit, disabled, r
     <p>Используются выбранные выше календарь, нагрузка и пожелания. Поддерживаются до 1000 записей нагрузки и 10 000 новых занятий за задачу.</p>
     <p>{partitioned ? 'Выбран большой набор: сервер разделит нагрузку на части и согласует общих преподавателей, аудитории и группы.' : 'До 50 записей и 200 новых занятий используется обычный расчёт; больший набор автоматически рассчитывается по частям.'}</p>
     <label htmlFor="background-solver-seconds">{partitioned ? 'Общий бюджет попытки, секунд' : 'Предел работы решателя, секунд'}</label>
-    <input id="background-solver-seconds" type="number" min={5} max={1800} step={1} value={seconds} disabled={busy || !canEdit} onChange={e => setSeconds(Number(e.target.value))} />
+    <input id="background-solver-seconds" type="number" min={5} max={1800} step={1} value={seconds} disabled={busy || resultDisabled || !canEdit} onChange={e => onSecondsChange(Number(e.target.value))} />
     {partitioned
       ? <p>Бюджет делится между расчётом частей и их согласованием, включая подготовку моделей. Фиксация исходного снимка и сохранение результата занимают дополнительное время. Продолжение сохраняет снимок данных и даёт новой попытке такой же общий бюджет.</p>
       : <p>Подготовка и сохранение занимают дополнительное время. Повторный запуск даёт решателю такой же предел времени.</p>}
-    <button type="button" disabled={busy || disabled || !canEdit || !Number.isInteger(seconds) || seconds < 5 || seconds > 1800}
-      onClick={() => void action(async () => { await api('/api/planning/calculation-jobs', { method: 'POST', body: JSON.stringify({ calculation: request, solverSeconds: seconds }) }, token) })}>Запустить в фоне</button>
+    <button type="button" disabled={busy || disabled || !canEdit} onClick={onStart}>Запустить в фоне</button>
     {error && <p role="alert">{error}</p>}
     {loading && <p role="status">Загружаем задачи…</p>}
     {!loading && !jobs.length && <p>Фоновых задач пока нет.</p>}
     <p>Последние 30 задач. Перед сохранением в черновик результат повторно проверяется по актуальным данным.</p>
     <ul>{jobs.map(job => <li key={job.id} data-job-id={job.id}>
-      <p>{job.id === recentJobId && <strong>Повторный запуск · </strong>}<strong>{states[job.status] ?? job.status}</strong> · {new Date(job.createdAt).toLocaleString('ru-RU')} · размещено {job.placed} из {job.total} · попытка {job.attempts} · {Math.round(job.elapsedMs / 1000)} с</p>
+      <p>{job.id === recentJobId ? <strong>Повторный запуск · </strong> : job.id === startedJobId && <strong>Новый расчёт · </strong>}<strong>{states[job.status] ?? job.status}</strong> · {new Date(job.createdAt).toLocaleString('ru-RU')} · размещено {job.placed} из {job.total} · попытка {job.attempts} · {Math.round(job.elapsedMs / 1000)} с</p>
       {job.error && <p>{job.error}</p>}
       {canEdit && ['queued', 'running'].includes(job.status) && <button type="button" disabled={busy} onClick={() => void action(async () => { await api(`/api/planning/calculation-jobs/${job.id}/pause`, { method: 'POST' }, token) })}>Остановить с сохранением</button>}
       {canEdit && (['paused', 'failed'].includes(job.status) || job.status === 'completed' && job.placed < job.total) && <button type="button" disabled={busy} onClick={() => void action(async () => { await api(`/api/planning/calculation-jobs/${job.id}/resume`, { method: 'POST' }, token) })}>Продолжить</button>}

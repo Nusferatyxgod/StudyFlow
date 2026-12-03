@@ -93,6 +93,7 @@ static class PartitionedCalculation
 
             // Пересчитываем ограниченные окрестности общих ресурсов, а не все части сразу.
             // Успешная перестановка может открыть возможность для следующей нагрузки.
+            var slotsByDate = input.Slots.ToLookup(s => s.Date);
             var improved = true;
             while (!budgetExhausted && improved && repairAttempts < 64)
             {
@@ -102,7 +103,7 @@ static class PartitionedCalculation
                     ct.ThrowIfCancellationRequested();
                     if (Expired()) { budgetExhausted = true; break; }
                     if (repairAttempts >= 64) break;
-                    var removed = Blockers(input, workload, current);
+                    var removed = RepairBlockers(input, workload, current, slotsByDate);
                     if (removed.Length == 0) continue;
                     var quotas = removed.GroupBy(l => l.WorkloadId).ToDictionary(g => g.Key, g => g.Count());
                     quotas[workload.Id] = quotas.GetValueOrDefault(workload.Id) + Math.Min(100, Remaining(workload.Id));
@@ -171,7 +172,8 @@ static class PartitionedCalculation
         };
     }
 
-    private static CalculatedLesson[] Blockers(PreparedCalculation input, WorkloadItem target, CalculatedLesson[] current)
+    internal static CalculatedLesson[] RepairBlockers(PreparedCalculation input, WorkloadItem target, CalculatedLesson[] current,
+        ILookup<DateOnly, CalculationSlot> slotsByDate)
     {
         var groups = input.Data["groups"].Where(g => target.Input.Participants.Any(p => p.GroupId == g.Id)).ToArray();
         var rooms = input.Data["rooms"].Where(r => CapacityPolicy.Allows(groups, r, input.Request.AllowUnverifiedCapacity, out _) &&
@@ -179,11 +181,27 @@ static class PartitionedCalculation
         int Score(CalculatedLesson lesson) =>
             (lesson.Participants.Any(p => target.Input.Participants.Any(q => p.GroupId == q.GroupId && (p.Subgroup == 0 || q.Subgroup == 0 || p.Subgroup == q.Subgroup))) ? 4 : 0) +
             (target.Input.TeacherIds.Contains(lesson.TeacherId) ? 2 : 0) + (rooms.Contains(lesson.RoomId) ? 1 : 0);
+        // Ресурс может совпадать, но пара за пределами допустимых интервалов
+        // не перекрывает ни одного варианта целевой нагрузки. Оставляем её
+        // в резерве для косвенных перестановок, но после прямых блокировок.
+        var candidateTimes = new Dictionary<DateOnly, (TimeOnly Start, TimeOnly End)[]>();
+        bool OverlapsCandidate(CalculatedLesson lesson)
+        {
+            if (!candidateTimes.TryGetValue(lesson.Date, out var times))
+            {
+                times = slotsByDate[lesson.Date]
+                    .Where(slot => (slot.End - slot.Start).TotalMinutes >= target.Input.DurationMinutes)
+                    .Select(slot => (slot.Start, slot.Start.AddMinutes(target.Input.DurationMinutes))).ToArray();
+                candidateTimes.Add(lesson.Date, times);
+            }
+            return times.Any(time => lesson.StartsAt < time.End && time.Start < lesson.EndsAt);
+        }
         var selected = new List<CalculatedLesson>();
         var ids = new HashSet<int> { target.Id };
         foreach (var lesson in current.Where(l => l.Date >= target.Input.From && l.Date <= target.Input.To && CalendarStore.AllowsWeek(input.Calendar.Input, target.Input, l.Date))
             .Select(l => (Lesson: l, Score: Score(l))).Where(x => x.Score > 0)
-            .OrderByDescending(x => x.Score).ThenBy(x => x.Lesson.Date).ThenBy(x => x.Lesson.StartsAt).ThenBy(x => x.Lesson.WorkloadId))
+            .OrderByDescending(x => OverlapsCandidate(x.Lesson)).ThenByDescending(x => x.Score)
+            .ThenBy(x => x.Lesson.Date).ThenBy(x => x.Lesson.StartsAt).ThenBy(x => x.Lesson.WorkloadId))
         {
             if (selected.Count == 100) break;
             if (ids.Count == 50 && !ids.Contains(lesson.Lesson.WorkloadId)) continue;

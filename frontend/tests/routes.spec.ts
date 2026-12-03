@@ -1,0 +1,30 @@
+import { expect, test } from '@playwright/test'
+
+test('Расписание и составитель открываются по отдельным адресам и в отдельных вкладках', async ({ context, page }) => {
+  await page.goto('/schedule')
+  const navigation = page.getByRole('navigation', { name: 'Основная навигация' })
+  const schedule = navigation.getByRole('link', { name: 'Расписание', exact: true })
+  const planner = navigation.getByRole('link', { name: 'Справочники и вход', exact: true })
+  await expect(schedule).toHaveAttribute('href', '/schedule')
+  await expect(planner).toHaveAttribute('href', '/planner')
+  await expect(schedule).toHaveAttribute('aria-current', 'page')
+  await expect(page.getByRole('heading', { name: /Расписание занятий/ })).toBeVisible()
+
+  const secondTab = await context.newPage()
+  await secondTab.goto('/planner')
+  await expect(secondTab.getByRole('heading', { name: 'Вход', exact: true })).toBeVisible()
+  await secondTab.reload()
+  await expect(secondTab.getByRole('heading', { name: 'Вход', exact: true })).toBeVisible()
+  await expect(page).toHaveURL(/\/schedule$/)
+  await expect(page.getByRole('heading', { name: /Расписание занятий/ })).toBeVisible()
+
+  await planner.click()
+  await expect(page).toHaveURL(/\/planner$/)
+  await expect(planner).toHaveAttribute('aria-current', 'page')
+  await page.goBack()
+  await expect(page).toHaveURL(/\/schedule$/)
+  await expect(schedule).toHaveAttribute('aria-current', 'page')
+  await page.goForward()
+  await expect(page).toHaveURL(/\/planner$/)
+  await expect(page.getByRole('heading', { name: 'Вход', exact: true })).toBeVisible()
+})

@@ -27,7 +27,7 @@ test('Расчёт 201 пары по частям и постраничный п
   const workload = await planning('workload', { subjectId: subject, participants: [{ groupId: group, subgroup: 0 }], teacherIds: [teacher], kind: 'Практика', from: '2041-01-01', to: '2041-07-20', lessonCount: 201, durationMinutes: 90, equipmentIds: [equipment], weekLabels: [] })
   async function open() {
     await page.goto('/')
-    await page.getByRole('button', { name: 'Справочники и вход' }).click()
+    await page.getByRole('link', { name: 'Справочники и вход' }).click()
     await page.getByLabel('Логин', { exact: true }).fill('dispatcher')
     await page.getByLabel('Пароль', { exact: true }).fill(process.env.DISPATCHER_PASSWORD!)
     await page.getByRole('button', { name: 'Войти', exact: true }).click()
@@ -41,7 +41,8 @@ test('Расчёт 201 пары по частям и постраничный п
   await page.getByLabel('Общий бюджет попытки, секунд').fill('60')
   await expect(page.getByRole('button', { name: 'Рассчитать предварительно', exact: true })).toBeDisabled()
   const created = page.waitForResponse(r => r.url().endsWith('/api/planning/calculation-jobs') && r.request().method() === 'POST')
-  await page.getByRole('button', { name: 'Запустить в фоне' }).click()
+  await expect(page.getByText(/Большой объём: запустим фоновый расчёт/)).toBeVisible()
+  await page.getByRole('button', { name: 'Составить расписание', exact: true }).click()
   const { id } = await (await created).json()
   await open()
   const panel = page.getByRole('region', { name: 'Фоновые расчёты' })

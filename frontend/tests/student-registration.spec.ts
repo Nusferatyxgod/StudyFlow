@@ -13,7 +13,7 @@ test('Студент регистрируется, входит и не може
   expect((await request.post(registerPath, { data: { login, displayName, password: 'short' } })).status()).toBe(400)
 
   await page.goto('/')
-  await page.getByRole('button', { name: 'Справочники и вход' }).click()
+  await page.getByRole('link', { name: 'Справочники и вход' }).click()
   await page.getByRole('button', { name: 'Регистрация студента' }).click()
   await page.getByLabel('Имя', { exact: true }).fill(displayName)
   await page.getByLabel('Логин', { exact: true }).fill(login)

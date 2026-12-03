@@ -26,7 +26,7 @@ test('Ресурсы импортированной пары: поиск, сох
   const row = before.lessons[0]
   const publicBefore = await (await request.get('/api/public/version')).json()
   await page.goto('/')
-  await page.getByRole('button', { name: 'Справочники и вход', exact: true }).click()
+  await page.getByRole('link', { name: 'Справочники и вход', exact: true }).click()
   await page.getByLabel('Логин', { exact: true }).fill('dispatcher')
   await page.getByLabel('Пароль', { exact: true }).fill(process.env.DISPATCHER_PASSWORD!)
   await page.getByRole('button', { name: 'Войти', exact: true }).click()
@@ -76,7 +76,7 @@ test('Публикация снимка: просмотр, подтвержде�
   const changed = await request.put(`${root}/lessons/${row.id}`, { headers, data: { version: rows.version, ...row, startsAt: '13:00', endsAt: '14:30' } })
   expect(changed.ok()).toBeTruthy()
   await page.goto('/')
-  await page.getByRole('button', { name: 'Справочники и вход', exact: true }).click()
+  await page.getByRole('link', { name: 'Справочники и вход', exact: true }).click()
   await page.getByLabel('Логин', { exact: true }).fill('dispatcher')
   await page.getByLabel('Пароль', { exact: true }).fill(process.env.DISPATCHER_PASSWORD!)
   await page.getByRole('button', { name: 'Войти', exact: true }).click()

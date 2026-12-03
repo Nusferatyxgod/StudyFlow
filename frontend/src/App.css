@@ -4,7 +4,7 @@
 .brand-mark { width: 42px; height: 42px; display: grid; place-items: center; position: relative; border-radius: 13px; background: #424b9a; color: white; font-size: 24px; font-weight: 750; line-height: 1; }
 .brand-mark span { position: absolute; top: 5px; right: 5px; color: #cbd0ff; font-size: 9px; }
 .brand strong, .brand small { display: block; }.brand strong { color: #222d4a; font-size: 18px; letter-spacing: -.04em; }.brand small { color: #929bad; font-size: 10px; margin-top: 2px; }
-.site-header nav { display: flex; gap: 6px; align-items: center; }.site-header nav button { border: 0; background: transparent; color: #748097; }.site-header nav button[aria-pressed='true'] { color: #3d498e; background: #f0f1fa; }
+.site-header nav { display: flex; gap: 6px; align-items: center; }.site-header nav a { display: inline-flex; align-items: center; min-height: 44px; padding: .65em 1em; border-radius: 9px; color: #57647d; text-decoration: none; font-weight: 600; }.site-header nav a:hover { background: #f1f3ff; }.site-header nav a[aria-current='page'] { color: #3d498e; background: #f0f1fa; }
 .text-size { margin-left: auto; white-space: nowrap; color: #68758a; font-size: 13px; }.text-size span { color: #485797; font-size: 16px; margin-right: 5px; }
 main { max-width: 1376px; margin: 0 auto; padding: 46px 38px 80px; }
 h1, h2, h3, h4, p { margin-top: 0; }h1, h2, h3, h4 { letter-spacing: -.035em; color: #202b43; }h1 { font-size: clamp(2rem, 3.3vw, 2.8rem); line-height: 1.1; margin-bottom: 13px; }h2 { font-size: 1.25rem; }p { line-height: 1.6; }

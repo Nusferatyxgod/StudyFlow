@@ -34,7 +34,7 @@ test('Восстановление пары: конфликт не меняет 
     // Используем уже выданную Identity сессию: повторный вход может попасть под ограничение частоты.
     await page.route('**/api/auth/login', route => route.fulfill({ status: 200, json: session }), { times: 1 })
     await page.goto('/')
-    await page.getByRole('button', { name: 'Справочники и вход', exact: true }).click()
+    await page.getByRole('link', { name: 'Справочники и вход', exact: true }).click()
     await page.getByLabel('Логин', { exact: true }).fill('dispatcher')
     await page.getByLabel('Пароль', { exact: true }).fill(process.env.DISPATCHER_PASSWORD!)
     await page.getByRole('button', { name: 'Войти', exact: true }).click()

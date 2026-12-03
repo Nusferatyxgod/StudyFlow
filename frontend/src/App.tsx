@@ -1,7 +1,13 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type MouseEvent } from 'react'
 import './App.css'
 import CatalogPanel from './CatalogPanel'
 import { lessonKindLabel } from './lessonKind'
+
+type Route = 'schedule' | 'planner'
+const paths: Record<Route, string> = { schedule: '/schedule', planner: '/planner' }
+function routeFromLocation(): Route {
+  return window.location.pathname.replace(/\/+$/, '') === paths.planner ? 'planner' : 'schedule'
+}
 
 type Lesson = { id: number; group: string; day: string; startsAt: string; endsAt: string; subject: string; teacher: string; room: string; participants?: { group: string; subgroup: number }[]; kind?: string; weekType?: string; pairNumber?: number; isReplacement?: boolean; replacementStatus?: string }
 async function getJson<T>(url: string, signal: AbortSignal): Promise<T> {
@@ -23,21 +29,40 @@ function App() {
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
   const [large, setLarge] = useState(false)
-  const [view, setView] = useState<'schedule' | 'catalog'>('schedule')
+  const [view, setView] = useState(routeFromLocation)
   const [retry, setRetry] = useState(0)
   const [notice, setNotice] = useState<string | null>(null)
   useEffect(() => {
+    function onPopState() {
+      const route = routeFromLocation()
+      setView(route)
+      if (route === 'schedule') {
+        setError('')
+        setLoading(true)
+        setRetry(value => value + 1)
+      }
+    }
+    window.addEventListener('popstate', onPopState)
+    return () => window.removeEventListener('popstate', onPopState)
+  }, [])
+  useEffect(() => {
+    document.title = view === 'planner' ? 'Планирование · StudyFlow' : 'Расписание · StudyFlow'
+  }, [view])
+  useEffect(() => {
+    if (view !== 'schedule') return
     const controller = new AbortController()
     getJson<{ notice: string | null }>('/api/public/notice', controller.signal).then(data => setNotice(data.notice)).catch(() => { if (!controller.signal.aborted) setNotice('Сведения о проверке опубликованного расписания временно недоступны.') })
     return () => controller.abort()
-  }, [retry])
+  }, [view, retry])
   useEffect(() => {
+    if (view !== 'schedule') return
     const controller = new AbortController()
     getJson<string[]>(`/api/public/resources?kind=${kind}`, controller.signal).then(setGroups)
       .catch(() => { if (!controller.signal.aborted) setError('Не удалось загрузить список для выбора.') })
     return () => controller.abort()
-  }, [kind, retry])
+  }, [view, kind, retry])
   useEffect(() => {
+    if (view !== 'schedule') return
     const controller = new AbortController()
     const timer = setTimeout(() => {
       const params = new URLSearchParams({ kind, q: query, from, to, page: String(page) })
@@ -47,14 +72,33 @@ function App() {
       }).catch(() => { if (!controller.signal.aborted) { setError('Расписание временно недоступно. Проверьте даты и повторите.'); setLoading(false) } })
     }, 250)
     return () => { clearTimeout(timer); controller.abort() }
-  }, [kind, selected, query, from, to, page, retry])
+  }, [view, kind, selected, query, from, to, page, retry])
+  function openRoute(route: Route) {
+    if (window.location.pathname !== paths[route]) window.history.pushState(null, '', paths[route])
+    setView(route)
+    if (route === 'schedule') {
+      setError('')
+      setLoading(true)
+      setRetry(value => value + 1)
+    }
+    requestAnimationFrame(() => {
+      if (routeFromLocation() !== route) return
+      document.getElementById(route === 'schedule' ? 'schedule-heading' : 'schedule')?.focus()
+    })
+  }
+  function followRoute(event: MouseEvent<HTMLAnchorElement>, route: Route) {
+    // Let the browser handle modified clicks, middle-click and its native link menu.
+    if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+    event.preventDefault()
+    openRoute(route)
+  }
   function changeFilter(work: () => void) { work(); setPage(1); setLessons([]); setLoading(true); setError('') }
   const label = kind === 'groups' ? 'Группа' : kind === 'teachers' ? 'Преподаватель' : 'Аудитория'
   return <div className={large ? 'app large' : 'app'}>
     <a className="skip" href="#schedule">Перейти к содержимому</a>
-    <header className="site-header"><div className="header-inner"><div className="brand"><span className="brand-mark" aria-hidden="true">S<span>✳</span></span><span><strong>StudyFlow</strong><small>Расписание с ясностью</small></span></div><nav aria-label="Основная навигация"><button aria-pressed={view === 'schedule'} onClick={() => { setView('schedule'); setError(''); setLoading(true); setRetry(x => x + 1) }}>Расписание</button> <button aria-pressed={view === 'catalog'} onClick={() => setView('catalog')}>Справочники и вход</button></nav><button className="text-size" type="button" aria-pressed={large} onClick={() => setLarge(!large)}><span aria-hidden="true">Аа</span> Крупный текст</button></div></header>
+    <header className="site-header"><div className="header-inner"><div className="brand"><span className="brand-mark" aria-hidden="true">S<span>✳</span></span><span><strong>StudyFlow</strong><small>Расписание с ясностью</small></span></div><nav aria-label="Основная навигация"><a href={paths.schedule} aria-current={view === 'schedule' ? 'page' : undefined} onClick={event => followRoute(event, 'schedule')}>Расписание</a> <a href={paths.planner} aria-current={view === 'planner' ? 'page' : undefined} onClick={event => followRoute(event, 'planner')}>Справочники и вход</a></nav><button className="text-size" type="button" aria-pressed={large} onClick={() => setLarge(!large)}><span aria-hidden="true">Аа</span> Крупный текст</button></div></header>
     <main id="schedule" tabIndex={-1}>
-      <div hidden={view !== 'catalog'}><CatalogPanel onOpenSchedule={() => { setView('schedule'); setError(''); setLoading(true); setRetry(x => x + 1); requestAnimationFrame(() => document.getElementById('schedule-heading')?.focus()) }} /></div>
+      <div hidden={view !== 'planner'}><CatalogPanel onOpenSchedule={() => openRoute('schedule')} /></div>
       <div hidden={view !== 'schedule'}>
       <div className="page-intro"><div><p className="eyebrow"><span aria-hidden="true">✳</span> ВАШ УЧЕБНЫЙ ДЕНЬ</p><h1 id="schedule-heading" tabIndex={-1}>Расписание занятий<span className="title-dot">.</span></h1><p className="intro-copy">Всё, что нужно знать о занятиях, в одном месте. Найдите свою группу, преподавателя или аудиторию.</p></div><div className="intro-aside"><span className="intro-icon" aria-hidden="true">◷</span><span><strong>Время по Москве</strong><small>Расписание доступно без входа</small></span></div></div>
       {notice && <p role="note" className="source-notice">{notice}</p>}

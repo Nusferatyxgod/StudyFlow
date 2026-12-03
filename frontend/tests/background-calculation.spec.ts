@@ -27,7 +27,7 @@ test('Фоновый результат доступен после закрыт
   const workload = await planning('workload', { subjectId: subject, participants: [{ groupId: group, subgroup: 0 }], teacherIds: [teacher], kind: 'Практика', from: '2038-09-06', to: '2038-09-12', lessonCount: 1, durationMinutes: 90, equipmentIds: [equipment], weekLabels: [], weekTargets: [{ weekStart: '2038-09-06', lessonCount: 1 }] })
   async function open() {
     await page.goto('/')
-    await page.getByRole('button', { name: 'Справочники и вход' }).click()
+    await page.getByRole('link', { name: 'Справочники и вход' }).click()
     await page.getByLabel('Логин', { exact: true }).fill('dispatcher')
     await page.getByLabel('Пароль', { exact: true }).fill(process.env.DISPATCHER_PASSWORD!)
     await page.getByRole('button', { name: 'Войти', exact: true }).click()
