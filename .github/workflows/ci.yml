@@ -201,6 +201,7 @@ jobs:
           path: |
             output/playwright/first-run-publication.png
             output/playwright/student-profile.png
+            output/playwright/dispatcher-week-map.png
           if-no-files-found: error
   scale-planning:
     # Все данные синтетические; отдельный runner и проект Compose.

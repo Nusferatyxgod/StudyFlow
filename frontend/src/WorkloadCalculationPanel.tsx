@@ -7,6 +7,7 @@ import BackgroundCalculationPanel from './BackgroundCalculationPanel'
 import CalculationComparison from './CalculationComparison'
 import type { CalculationBaseline } from './CalculationComparison'
 import CalculationWeekOverview from './CalculationWeekOverview'
+import CalculationResultMap from './CalculationResultMap'
 import type { WeekSelection, WorkloadWeekCoverage } from './CalculationWeekOverview'
 import { mondayOf } from './academicWeek'
 
@@ -43,6 +44,7 @@ export default function WorkloadCalculationPanel({ session, data, onDraftChanged
   const [rerunError, setRerunError] = useState('')
   const request = { calendarId, workloadIds: selected, spreadAcrossDays, spreadGroupDays, minimizeGroupGaps, preferEarlier, allowUnverifiedCapacity }
   const [resultGroup, setResultGroup] = useState(0)
+  const [mapOpenedFor, setMapOpenedFor] = useState('')
   const [resultPage, setResultPage] = useState(1)
   const [selectedResultWeek, setSelectedResultWeek] = useState<(WeekSelection & { calculationId: string }) | null>(null)
   const lessonsHeading = useRef<HTMLHeadingElement | null>(null)
@@ -252,6 +254,16 @@ export default function WorkloadCalculationPanel({ session, data, onDraftChanged
       {result.searchMethod !== 'partitioned' && result.searchReport && <><div className="card"><h4>Как получен результат</h4><p>Первый проход разместил {result.searchReport.initialPlaced} занятий. {result.searchMethod === 'checkpoint' ? 'Сохранён вариант предыдущей попытки; новый поиск его не улучшил.' : result.searchReport.attempted ? (result.searchMethod === 'cp-sat' ? `Дополнительный поиск улучшил результат: размещено ${result.searchReport.resultPlaced}.` : 'Дополнительный поиск не дал лучшего варианта в выполненной проверке; показан первый.') : 'Дополнительный поиск не запускался.'}</p>{result.searchReport.diagnostics && <div className="search-diagnostics"><p><strong>Подготовка дополнительного поиска:</strong> проверок преподавателей и групп — {result.searchReport.diagnostics.earlyChecks}; проверено сочетаний с аудиториями — {result.searchReport.diagnostics.candidatesChecked}; прошло известные проверки — {result.searchReport.diagnostics.candidatesAccepted}.</p><p>{searchOutcomes[result.searchReport.diagnostics.outcome] ?? 'Результат дополнительного поиска недоступен.'} Эти числа описывают поиск, а не подтверждение отсутствия ошибок в исходных данных.</p></div>}{result.spreadAcrossDays && <p>Новых дней для выбранных нагрузок: было {result.searchReport.initialNewDays}, стало {result.searchReport.resultNewDays}. Дни считаются отдельно для каждой нагрузки с учётом её сохранённых пар.</p>}{result.spreadGroupDays && <p>Новых дней занятий для выбранных групп: было {result.searchReport.initialGroupDays}, стало {result.searchReport.resultGroupDays}. Дни с уже известными занятиями не считаются новыми; для разных групп дни считаются отдельно.</p>}{result.minimizeGroupGaps && <p>Свободных учебных интервалов между занятиями выбранных групп и известных подгрупп: было {result.searchReport.initialGaps}, стало {result.searchReport.resultGaps}. Окна разных подгрупп считаются отдельно; неизвестные подгруппы не учитываются.</p>}{result.searchReport.limitReached && <p>Поиск достиг ограничения времени или размера; лучший вариант не гарантирован.</p>}</div>
       {result.preferEarlier && <p>Среднее время начала предложенных занятий: первый проход — {averageStart(result.searchReport.initialStartMinutes, result.searchReport.initialPlaced)}, результат — {averageStart(result.searchReport.resultStartMinutes, result.searchReport.resultPlaced)}. Округлено до минуты; если количество занятий различается, средние напрямую несопоставимы.</p>}</>}
       {result.alreadyScheduled.some(item => item.count > 0) && <><h4>Уже сохранено в черновиках</h4><ul>{result.alreadyScheduled.filter(item => item.count > 0).map(item => <li key={item.workloadId}>Нагрузка №{item.workloadId}: {item.count} из {item.target} занятий.</li>)}</ul></>}
+      <details className="card" open={mapOpenedFor === result.calculationId}
+        onToggle={event => {
+          if (event.currentTarget.open) setMapOpenedFor(result.calculationId)
+          else setMapOpenedFor(current => current === result.calculationId ? '' : current)
+        }}>
+        <summary>Карта недели по группам</summary>
+        {mapOpenedFor === result.calculationId && <CalculationResultMap key={result.calculationId}
+          result={result} workload={workloads} catalog={data}
+          initialDate={displayed?.source.kind === 'preview' ? calendars.find(c => displayed.source.kind === 'preview' && c.id === displayed.source.request.calendarId)?.input.from : undefined} />}
+      </details>
       {!!result.weekCoverage?.length && <CalculationWeekOverview key={result.calculationId} coverage={result.weekCoverage} name={name}
         restrictionEditor={canEdit ? { data, token: session.token, onChanged: onAvailabilityChanged } : undefined}
         onShow={selection => {
