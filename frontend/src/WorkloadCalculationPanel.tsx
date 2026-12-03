@@ -22,7 +22,9 @@ export type Result = { calculationId: string; searchMethod: 'sequential' | 'cp-s
 export type GeneratedDraft = { id: string; calendarId?: number; version: number; createdAt: string; lessons: Lesson[]; removedLessons: Lesson[] }
 type Edit = { draftId: string; workloadId: number; number: number; version: number; date: string; startsAt: string; endsAt: string; teacherId: number; roomId: number }
 type PublicRow = { id: number; date: string; startsAt: string; endsAt: string; subject: string; teacher: string; room: string; weekType?: string | null; participants: { group: string; subgroup: number }[] }
-type PublicationPlan = { draftId: string; id: string; baseRevision: number; added: number; updated: number; removed: number; selection: { workloadId: number; number: number }[] | null; lessons: PublicRow[]; removedLessons: PublicRow[] }
+type PublicationException = { workloadId: number; number: number; subject: string; date: string; startsAt: string; endsAt: string; reasons: string[] }
+const exceptionKey = (lesson: { workloadId: number; number: number }) => `${lesson.workloadId}:${lesson.number}`
+type PublicationPlan = { draftId: string; id: string; baseRevision: number; added: number; updated: number; removed: number; selection: { workloadId: number; number: number }[] | null; lessons: PublicRow[]; removedLessons: PublicRow[]; exceptions?: PublicationException[] }
 type SelectedLesson = { draftId: string; workloadId: number; number: number }
 function averageStart(sum: number | null, count: number | null) {
   if (sum === null || count === null || count === 0) return 'нет занятий'
@@ -64,6 +66,9 @@ export default function WorkloadCalculationPanel({ session, data, onDraftChanged
   const [message, setMessage] = useState('')
   const [deleting, setDeleting] = useState<string | null>(null)
   const [publication, setPublication] = useState<PublicationPlan | null>(null)
+  const [approvedExceptions, setApprovedExceptions] = useState<string[]>([])
+  const publicationExceptions = publication?.exceptions ?? []
+  const allExceptionsApproved = publicationExceptions.length <= 200 && publicationExceptions.every(row => approvedExceptions.includes(exceptionKey(row)))
   const [editing, setEditing] = useState<Edit | null>(null)
   const [selectedLessons, setSelectedLessons] = useState<SelectedLesson[]>([])
   const [removing, setRemoving] = useState<Edit | null>(null)
@@ -136,15 +141,23 @@ export default function WorkloadCalculationPanel({ session, data, onDraftChanged
     catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
   }
   async function previewPublication(draftId: string, selectedOnly = false) {
-    setBusy(true); setError(''); setMessage(''); setPublication(null)
+    setBusy(true); setError(''); setMessage(''); setPublication(null); setApprovedExceptions([])
     const lessons = selectedLessons.filter(item => item.draftId === draftId).map(({ workloadId, number }) => ({ workloadId, number }))
     try { const plan = await api<Omit<PublicationPlan, 'draftId'>>(`/api/planning/generated-drafts/${draftId}/publication-preview${selectedOnly ? '-selected' : ''}`, { method: 'POST', ...(selectedOnly ? { body: JSON.stringify({ lessons }) } : {}) }, session.token); setPublication({ ...plan, draftId }) }
     catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
   }
   async function publish() {
-    if (!publication) return
+    if (!publication || !canEdit || busy || !allExceptionsApproved) return
     setBusy(true); setError(''); setMessage('')
-    try { const result = await api<{ message: string }>(`/api/planning/generated-drafts/${publication.draftId}/publication-plans/${publication.id}/confirm`, { method: 'POST' }, session.token); setMessage(result.message); setPublication(null) }
+    const exceptions = publicationExceptions.map(({ workloadId, number }) => ({ workloadId, number }))
+    const path = `/api/planning/generated-drafts/${publication.draftId}/publication-plans/${publication.id}/confirm`
+    try {
+      const result = await api<{ message: string }>(path + (exceptions.length ? '-exceptions' : ''), {
+        method: 'POST', ...(exceptions.length ? { body: JSON.stringify({ lessons: exceptions }) } : {}),
+      }, session.token)
+      setMessage([result.message, ...(exceptions.length ? [`Опубликовано исключений: ${exceptions.length}.`] : [])].join(' '))
+      setPublication(null); setApprovedExceptions([])
+    }
     catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
   }
   async function saveLesson(event: FormEvent<HTMLFormElement>) {
@@ -371,7 +384,22 @@ export default function WorkloadCalculationPanel({ session, data, onDraftChanged
     {publication && <div className="card"><h3>Просмотр публикации рассчитанного черновика</h3><p>{publication.selection ? `Выбрано пар: ${publication.selection.length}.` : 'Публикуется весь черновик.'} Будет добавлено: {publication.added}; обновлено: {publication.updated}; удалено: {publication.removed}. Остальные опубликованные занятия сохраняются. Исходная публичная версия: {publication.baseRevision}.</p>
       <ul>{publication.lessons.map(lesson => <li key={lesson.id}>{lesson.date} {lesson.startsAt.slice(0, 5)}–{lesson.endsAt.slice(0, 5)} · {lesson.subject} · тип недели: {lesson.weekType ?? 'не указан'} · {lesson.participants.map(p => `${p.group}${p.subgroup ? `, подгруппа ${p.subgroup}` : ''}`).join('; ')} · {lesson.teacher} · {lesson.room}</li>)}</ul>
       {!!publication.removedLessons.length && <><h4>Будут удалены из публикации</h4><ul>{publication.removedLessons.map(lesson => <li key={lesson.id}>{lesson.date} {lesson.startsAt.slice(0, 5)}–{lesson.endsAt.slice(0, 5)} · {lesson.subject} · {lesson.teacher} · {lesson.room}</li>)}</ul></>}
-      <button disabled={busy} onClick={() => void publish()}>Подтвердить публикацию рассчитанного черновика</button> <button disabled={busy} onClick={() => setPublication(null)}>Отменить просмотр публикации</button>
+      {!!publicationExceptions.length && <fieldset className="draft-day__warning" disabled={busy}>
+        <legend>Конфликтные пары</legend>
+        <p>Отметьте каждую пару, которую хотите показать студентам несмотря на конфликт. Остальные пары проверяются как обычно. Чтобы не публиковать конфликтную пару, вернитесь к черновику и выберите только нужные занятия.</p>
+        {publicationExceptions.length > 200 && <p>Выберите для отдельной публикации не больше 200 пар.</p>}
+        {publicationExceptions.map(row => {
+          const key = exceptionKey(row)
+          return <div key={key}>
+            <label className="check"><input type="checkbox" checked={approvedExceptions.includes(key)} onChange={event => {
+              const enabled = event.currentTarget.checked
+              setApprovedExceptions(previous => enabled ? [...previous, key] : previous.filter(item => item !== key))
+            }} />Опубликовать как исключение: {row.subject} · {row.date} {row.startsAt.slice(0, 5)}–{row.endsAt.slice(0, 5)}</label>
+            <ul>{row.reasons.map(reason => <li key={reason}>{reason}</li>)}</ul>
+          </div>
+        })}
+      </fieldset>}
+      <button disabled={busy || !allExceptionsApproved} onClick={() => void publish()}>{publicationExceptions.length ? 'Опубликовать с исключениями' : 'Подтвердить публикацию рассчитанного черновика'}</button> <button disabled={busy} onClick={() => setPublication(null)}>Отменить просмотр публикации</button>
     </div>}
     {deleting && <div className="card"><p>Удалить выбранный черновик расчёта и освободить его ресурсы? Публичное расписание не изменится.</p><button disabled={busy} onClick={() => void removeDraft()}>Подтвердить удаление черновика расчёта</button> <button disabled={busy} onClick={() => setDeleting(null)}>Отмена</button></div>}
   </details>

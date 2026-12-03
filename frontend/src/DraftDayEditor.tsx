@@ -159,7 +159,7 @@ export default function DraftDayEditor({ draft, calendar, data, session, unavail
         </div>
         {checked && <div role="status">
           <p>Новое время: {checked.position.startsAt}–{checked.position.endsAt}. Длительность пары не меняется.</p>
-          {!!checked.conflicts.length && <div className="draft-day__warning"><strong>Конфликт: можно оставить в черновике, но для публикации нужно исправить.</strong><ul>{checked.conflicts.map(text => <li key={text}>{text}</li>)}</ul></div>}
+          {!!checked.conflicts.length && <div className="draft-day__warning"><strong>Конфликт: можно оставить в черновике. Для публикации нужно отдельно подтвердить исключение.</strong><ul>{checked.conflicts.map(text => <li key={text}>{text}</li>)}</ul></div>}
           {!!checked.warnings.length && <p>{checked.warnings.join(' ')}</p>}
         </div>}
         <button type="submit">{pending ? 'Проверяю…' : !checked ? 'Проверить перенос' : checked.conflicts.length ? 'Всё равно перенести' : move.undo ? 'Вернуть пару' : 'Сохранить перенос'}</button>

@@ -5,7 +5,9 @@ using StudyFlow.Shared;
 
 record GeneratedLessonKey(int WorkloadId, int Number);
 record GeneratedPublicationSelection(GeneratedLessonKey[] Lessons);
-record GeneratedPublicationPlan(Guid Id, Guid DraftId, int DraftVersion, long BaseRevision, ScheduleSnapshot Snapshot, int Added, int Updated, int Removed, GeneratedLessonKey[]? Selection = null);
+record GeneratedPublicationException(int WorkloadId, int Number, string Subject, DateOnly Date, TimeOnly StartsAt, TimeOnly EndsAt, string[] Reasons);
+record GeneratedPublicationExceptions(GeneratedLessonKey[] Lessons);
+record GeneratedPublicationPlan(Guid Id, Guid DraftId, int DraftVersion, long BaseRevision, ScheduleSnapshot Snapshot, int Added, int Updated, int Removed, GeneratedLessonKey[]? Selection = null, GeneratedPublicationException[]? ApprovedExceptions = null);
 sealed class GeneratedPublisher(NpgsqlDataSource source, CatalogClient catalog, PublishedClient published, OccupancyReader occupancy, PlanningStore planning)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -20,6 +22,11 @@ sealed class GeneratedPublisher(NpgsqlDataSource source, CatalogClient catalog, 
             return $"Справочники изменились для нагрузки №{lesson.WorkloadId}; исправьте данные и выполните новый расчёт.";
         return null;
     }
+    private static GeneratedLessonKey Key(CalculatedLesson lesson) => new(lesson.WorkloadId, lesson.Number);
+    private static bool CanApprove(CalculatedLesson lesson) => lesson.ManualMoveWarnings is { Length: > 0 };
+    private static GeneratedPublicationException Describe(CalculatedLesson lesson, Dictionary<string, CatalogItem[]> data) =>
+        new(lesson.WorkloadId, lesson.Number, data["subjects"].Single(s => s.Id == lesson.SubjectId).Name,
+            lesson.Date, lesson.StartsAt, lesson.EndsAt, lesson.ManualMoveWarnings!);
     private static GeneratedPublicationPlan Build(Guid draftId, int draftVersion, CalculatedLesson[] lessons, CalculatedLesson[] removed, ScheduleSnapshot current, Dictionary<string, CatalogItem[]> data, GeneratedLessonKey[]? selection = null)
     {
         var keys = lessons.Concat(removed).Select(l => WorkloadCalculation.Origin(draftId, l)).ToHashSet(StringComparer.Ordinal);
@@ -77,10 +84,11 @@ sealed class GeneratedPublisher(NpgsqlDataSource source, CatalogClient catalog, 
         var keys = lessons.Select(l => WorkloadCalculation.Origin(id, l)).ToHashSet(StringComparer.Ordinal);
         var removedKeys = removed.Select(l => WorkloadCalculation.Origin(id, l)).ToHashSet(StringComparer.Ordinal);
         return Results.Ok(new { plan.Id, plan.BaseRevision, plan.Added, plan.Updated, plan.Removed, selection = plan.Selection,
+            exceptions = lessons.Where(CanApprove).Select(l => Describe(l, data)).ToArray(),
             lessons = plan.Snapshot.Lessons.Where(l => l.OriginKey is not null && keys.Contains(l.OriginKey)),
             removedLessons = current.Lessons.Where(l => l.OriginKey is not null && removedKeys.Contains(l.OriginKey)) });
     }
-    public async Task<IResult> Confirm(Guid id, Guid planId, HttpContext http, CancellationToken ct)
+    public async Task<IResult> Confirm(Guid id, Guid planId, HttpContext http, CancellationToken ct, GeneratedLessonKey[]? approved = null)
     {
         var data = await catalog.ReadAsync(http, ct);
         ScheduleSnapshot snapshot;
@@ -116,6 +124,12 @@ sealed class GeneratedPublisher(NpgsqlDataSource source, CatalogClient catalog, 
                 if (version != plan.DraftVersion) return Results.Conflict(new { message = "Черновик изменился. Подготовьте новый просмотр публикации." });
                 if (plan.Selection is not null) lessons = lessons.Where(l => plan.Selection.Any(x => x.WorkloadId == l.WorkloadId && x.Number == l.Number)).ToArray();
                 if (plan.Selection is not null) removed = removed.Where(l => plan.Selection.Any(x => x.WorkloadId == l.WorkloadId && x.Number == l.Number)).ToArray();
+                var candidates = lessons.Where(CanApprove).Select(Key).ToHashSet();
+                var allowed = approved?.ToHashSet() ?? [];
+                if (approved is not null && (approved.Length is < 1 or > 200 || allowed.Count != approved.Length || !allowed.IsSubsetOf(candidates)))
+                    return Results.BadRequest(new { message = "Подтвердите только отмеченные конфликтные пары из этого просмотра." });
+                if (!candidates.SetEquals(allowed))
+                    return Results.Conflict(new { message = "Подтвердите каждую конфликтную пару или подготовьте публикацию без неё." });
                 foreach (var lesson in lessons) if (Validate(lesson, data) is {} error) return Results.Conflict(new { message = error });
                 var workloadIds = lessons.Select(l => l.WorkloadId).Distinct().ToArray();
                 var workloadData = new Dictionary<int, WorkloadInput>();
@@ -135,23 +149,26 @@ sealed class GeneratedPublisher(NpgsqlDataSource source, CatalogClient catalog, 
                     if (await cmd.ExecuteScalarAsync(ct) is not string value) return Results.Conflict(new { message = "Исходный календарь удалён. Публикация невозможна." });
                     calendar = JsonSerializer.Deserialize<CalendarInput>(value, Json)!;
                 }
+                bool IsException(CalculatedLesson lesson) => allowed.Contains(Key(lesson));
                 foreach (var lesson in lessons)
                 {
                     var workload = workloadData[lesson.WorkloadId];
                     var weekday = lesson.Date.DayOfWeek == DayOfWeek.Sunday ? 7 : (int)lesson.Date.DayOfWeek;
                     if (lesson.SubjectId != workload.SubjectId || lesson.Kind != workload.Kind || !workload.TeacherIds.Contains(lesson.TeacherId) ||
-                        lesson.Date < workload.From || lesson.Date > workload.To || (lesson.EndsAt - lesson.StartsAt).TotalMinutes != workload.DurationMinutes ||
+                        lesson.Date.Year is < 2000 or > 2100 || lesson.StartsAt >= lesson.EndsAt || (lesson.EndsAt - lesson.StartsAt).TotalMinutes != workload.DurationMinutes ||
                         !lesson.Participants.Select(p => (p.GroupId, p.Subgroup)).ToHashSet().SetEquals(workload.Participants.Select(p => (p.GroupId, p.Subgroup))) ||
                         !lesson.EquipmentIds.ToHashSet().SetEquals(workload.EquipmentIds) ||
-                        lesson.Date < calendar!.From || lesson.Date > calendar.To || calendar.ExcludedDates.Contains(lesson.Date) || !CalendarStore.AllowsWeek(calendar, workload, lesson.Date) ||
+                        !IsException(lesson) && (lesson.Date < workload.From || lesson.Date > workload.To || lesson.Date < calendar!.From || lesson.Date > calendar.To || calendar.ExcludedDates.Contains(lesson.Date) || !CalendarStore.AllowsWeek(calendar, workload, lesson.Date) ||
                         lesson.WeekLabel is not null && !string.Equals(lesson.WeekLabel, CalendarStore.WeekLabel(calendar, lesson.Date), StringComparison.Ordinal) ||
-                        !calendar.Slots.Any(s => s.Weekday == weekday && s.StartsAt <= lesson.StartsAt && s.EndsAt >= lesson.EndsAt))
+                        !calendar.Slots.Any(s => s.Weekday == weekday && s.StartsAt <= lesson.StartsAt && s.EndsAt >= lesson.EndsAt)))
                         return Results.Conflict(new { message = $"Занятие нагрузки №{lesson.WorkloadId} не соответствует текущим нагрузке или календарю. Исправьте черновик или выполните новый расчёт." });
                 }
+                var forcedLessons = lessons.Where(IsException).ToArray();
+                var weekExceptions = forcedLessons.GroupBy(l => (l.WorkloadId, Week: WorkloadCalculation.WeekStart(l.Date))).ToDictionary(g => g.Key, g => g.Count());
                 var counts = await WorkloadCalculation.AssignedCounts(connection, tx, workloadIds, ct);
                 var weeks = await WorkloadCalculation.AssignedWeeks(connection, tx, workloadData.Where(x => x.Value.HasWeeklyLimit).Select(x => x.Key).ToArray(), ct);
                 if (workloadData.Any(x => counts.GetValueOrDefault(x.Key) > x.Value.LessonCount) ||
-                    weeks.Any(w => w.Value > workloadData[w.Key.WorkloadId].WeeklyLimit(w.Key.Week)))
+                    weeks.Any(w => w.Value - weekExceptions.GetValueOrDefault(w.Key) > workloadData[w.Key.WorkloadId].WeeklyLimit(w.Key.Week)))
                     return Results.Conflict(new { message = "Размещённый объём превышает текущую нагрузку или её недельный предел. Исправьте черновики." });
                 var current = await published.Read(ct);
                 if (current.Revision != plan.BaseRevision) return Results.Conflict(new { message = "Публичное расписание изменилось. Подготовьте новый просмотр." });
@@ -163,17 +180,20 @@ sealed class GeneratedPublisher(NpgsqlDataSource source, CatalogClient catalog, 
                 if (JsonSerializer.Serialize(Changed(fresh.Snapshot), Json) != JsonSerializer.Serialize(Changed(plan.Snapshot), Json) ||
                     !(fresh.Snapshot.Groups ?? []).SequenceEqual(plan.Snapshot.Groups ?? [], StringComparer.Ordinal))
                     return Results.Conflict(new { message = "Справочники изменились. Подготовьте новый просмотр публикации." });
-                var dates = lessons.Select(l => l.Date.ToString("yyyy-MM-dd")).Distinct().ToArray();
+                // Исключение разрешает только пересечения с явно выбранной парой, а не между остальными.
+                var approvedOrigins = forcedLessons.Select(l => WorkloadCalculation.Origin(id, l)).ToHashSet(StringComparer.Ordinal);
+                var normalLessons = lessons.Where(l => !IsException(l)).ToArray();
+                var dates = normalLessons.Select(l => l.Date.ToString("yyyy-MM-dd")).Distinct().ToArray();
                 var occupied = (await occupancy.Read(connection, tx, data, dates, null, null, ct)).ToLookup(l => l.Date);
-                var blocks = await UnavailabilityStore.Read(connection, tx, ct);
+                var blocks = normalLessons.Length == 0 ? [] : await UnavailabilityStore.Read(connection, tx, ct);
                 long checks = 0;
-                foreach (var lesson in lessons)
+                foreach (var lesson in normalLessons)
                 {
                     var input = new LessonInput(lesson.Participants[0].GroupId, lesson.TeacherId, lesson.SubjectId, lesson.RoomId, lesson.Date, lesson.StartsAt, lesson.EndsAt, lesson.EquipmentIds);
                     if (UnavailabilityStore.Conflict(input, blocks, lesson.Participants) is {} blocked) return Results.Conflict(new { message = blocked });
                     var origin = WorkloadCalculation.Origin(id, lesson);
                     var candidate = WorkloadCalculation.ToOccupancy("публикуемый черновик", lesson.Number, lesson, origin);
-                    var neighbours = occupied[candidate.Date].Where(l => l.OriginKey != origin).ToArray();
+                    var neighbours = occupied[candidate.Date].Where(l => l.OriginKey != origin && (l.OriginKey is null || !approvedOrigins.Contains(l.OriginKey))).ToArray();
                     checks += neighbours.Length + blocks.Count;
                     if (checks > 5000000) return Results.Conflict(new { message = "Слишком много проверок занятости; публикация не выполнена." });
                     var result = ScheduleOccupancy.Validate(candidate, null, neighbours);
@@ -185,8 +205,14 @@ sealed class GeneratedPublisher(NpgsqlDataSource source, CatalogClient catalog, 
                 snapshot = plan.Snapshot with { Revision = next };
                 await using (var save = new NpgsqlCommand("UPDATE publications SET payload=$1 WHERE revision=$2", connection, tx))
                 { save.Parameters.AddWithValue(NpgsqlDbType.Jsonb, JsonSerializer.Serialize(snapshot, Json)); save.Parameters.AddWithValue(next); await save.ExecuteNonQueryAsync(ct); }
-                await using (var link = new NpgsqlCommand("UPDATE generated_publication_plans SET publication_revision=$1 WHERE id=$2", connection, tx))
-                { link.Parameters.AddWithValue(next); link.Parameters.AddWithValue(planId); await link.ExecuteNonQueryAsync(ct); }
+                await using (var link = new NpgsqlCommand("UPDATE generated_publication_plans SET publication_revision=$1,payload=$2 WHERE id=$3", connection, tx))
+                {
+                    link.Parameters.AddWithValue(next);
+                    var audit = plan with { ApprovedExceptions = forcedLessons.Select(l => Describe(l, data)).ToArray() };
+                    link.Parameters.AddWithValue(NpgsqlDbType.Jsonb, JsonSerializer.Serialize(audit, Json));
+                    link.Parameters.AddWithValue(planId);
+                    await link.ExecuteNonQueryAsync(ct);
+                }
             }
             await tx.CommitAsync(ct);
         }
