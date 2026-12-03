@@ -126,3 +126,20 @@ form input, form select { margin-bottom: .75rem; }select { max-width: 100%; }fie
 .import-sources { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 19rem),1fr)); gap: .85rem; align-items: start; }
 .import-source { margin: 0 0 .75rem; min-width: 0; }
 .import-source h4, .import-source summary { margin: 0; font-size: 1rem; }
+
+/* Public student view: legible time, room and status in the same card. */
+.quick-periods { display: flex; flex-wrap: wrap; gap: 8px; padding: 14px 0; }
+.quick-periods button { min-height: 44px; }
+.quick-periods button[aria-pressed="true"] { background: #eceffd; border-color: #8d99d4; color: #273469; font-weight: 700; }
+.lesson-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.lesson-tags:not(:empty) { margin-bottom: 7px; }
+.lesson-tags > * { border-radius: 6px; padding: 3px 8px; font-size: .82em; }
+.lesson-kind { background: #eef1fb; color: #344578; }
+.lesson-replacement { background: #fff1cf; color: #6a4400; }
+.lesson-cancelled { background: #fceaea; color: #842c36; }
+.lesson-content .lesson-meta { color: #43536d; }
+.lesson-time strong { font-size: max(16px, 1em); }
+@media (max-width: 540px) {
+  .lesson-time { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; }
+  .lesson-time strong { margin: 0; }
+}
