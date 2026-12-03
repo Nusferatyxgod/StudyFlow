@@ -171,7 +171,7 @@ jobs:
           done
           curl -fsS http://localhost:5102/health/ready >/dev/null
           cd frontend
-          RUN_EMPTY_SETUP_TEST=1 npx playwright test tests/first-run.spec.ts
+          RUN_EMPTY_SETUP_TEST=1 RUN_STUDENT_REGISTRATION_TEST=1 npx playwright test tests/first-run.spec.ts tests/student-registration.spec.ts
       - if: always()
         run: docker compose -p studyflow-first-run-ci logs && docker compose -p studyflow-first-run-ci down
       - if: failure()
@@ -184,7 +184,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: first-run-preview
-          path: output/playwright/first-run-publication.png
+          path: |
+            output/playwright/first-run-publication.png
+            output/playwright/student-profile.png
           if-no-files-found: error
   scale-planning:
     # Все данные синтетические; отдельный runner и проект Compose.

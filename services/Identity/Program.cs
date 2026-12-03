@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Identity;
 using Npgsql;
@@ -15,6 +16,9 @@ builder.Services.AddRateLimiter(options =>
     options.AddPolicy("login", context => RateLimitPartition.GetFixedWindowLimiter(
         context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 20, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    options.AddPolicy("register", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 6, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
 });
 var app = builder.Build();
 app.UseExceptionHandler();
@@ -22,6 +26,23 @@ app.UseRateLimiter();
 app.MapDatabaseHealth();
 await app.MigrateAsync(typeof(Accounts).Assembly);
 await app.Services.GetRequiredService<Accounts>().SeedAsync(builder.Configuration);
+app.MapPost("/api/auth/register", async Task<IResult> (RegisterInput input, Accounts accounts, HttpContext context, CancellationToken ct) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    var login = input.Login?.Trim().ToLowerInvariant();
+    var displayName = input.DisplayName?.Trim();
+    if (login is null || login.Length is < 3 or > 32 || !Regex.IsMatch(login, @"\A[a-z0-9][a-z0-9_.-]*\z", RegexOptions.CultureInvariant))
+        return Results.BadRequest(new { message = "Логин: 3–32 символа, латинские буквы, цифры, точка, дефис или подчёркивание. Первый символ — буква или цифра." });
+    if (login is "admin" or "dispatcher" or "student")
+        return Results.Conflict(new { message = "Этот логин недоступен." });
+    if (string.IsNullOrWhiteSpace(displayName) || displayName.Length > 80 || displayName.Any(char.IsControl))
+        return Results.BadRequest(new { message = "Укажите имя длиной до 80 символов." });
+    if (input.Password is not { Length: >= 12 and <= 256 } password || string.IsNullOrWhiteSpace(password))
+        return Results.BadRequest(new { message = "Пароль должен содержать от 12 до 256 символов." });
+    return await accounts.RegisterStudentAsync(login, displayName, password, ct)
+        ? Results.StatusCode(StatusCodes.Status201Created)
+        : Results.Conflict(new { message = "Этот логин недоступен." });
+}).RequireRateLimiting("register");
 app.MapPost("/api/auth/login", async Task<IResult> (LoginInput input, Accounts accounts, HttpContext context, CancellationToken ct) =>
 {
     context.Response.Headers.CacheControl = "no-store";
@@ -44,6 +65,7 @@ app.MapPost("/api/auth/logout", async Task<IResult> (HttpContext context, Accoun
     return Results.NoContent();
 });
 app.Run();
+record RegisterInput(string? Login, string? DisplayName, string? Password);
 record LoginInput(string? Login, string? Password);
 record SessionUser(int Id, string Login, string DisplayName, string Role, DateTime ExpiresAt);
 record LoginResult(string Token, SessionUser User);
@@ -62,6 +84,14 @@ class Accounts(NpgsqlDataSource source, PasswordHasher<string> hasher)
             cmd.Parameters.AddWithValue(hasher.HashPassword(login, password)); cmd.Parameters.AddWithValue(role);
             await cmd.ExecuteNonQueryAsync();
         }
+    }
+    public async Task<bool> RegisterStudentAsync(string login, string displayName, string password, CancellationToken ct)
+    {
+        await using var cmd = source.CreateCommand("INSERT INTO users(login,display_name,password_hash,role) VALUES ($1,$2,$3,'student') ON CONFLICT(login) DO NOTHING");
+        cmd.Parameters.AddWithValue(login);
+        cmd.Parameters.AddWithValue(displayName);
+        cmd.Parameters.AddWithValue(hasher.HashPassword(login, password));
+        return await cmd.ExecuteNonQueryAsync(ct) == 1;
     }
     public async Task<LoginResult?> LoginAsync(string login, string password, CancellationToken ct)
     {

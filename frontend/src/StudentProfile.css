@@ -1,0 +1,126 @@
+.student-profile {
+  margin: 1rem 0;
+  border: 1px solid #e0e4f1;
+  border-radius: 18px;
+  overflow: hidden;
+  color: #223153;
+  background: #fff;
+}
+
+.student-profile__intro {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem 1.5rem;
+  flex-wrap: wrap;
+  padding: clamp(1rem, 4vw, 2rem);
+  background: #eef0fc;
+  border-bottom: 1px solid #e0e4f1;
+}
+
+.student-profile__intro > div,
+.student-profile__schedule > div {
+  min-width: 0;
+}
+
+.student-profile__intro h2,
+.student-profile__account dd {
+  overflow-wrap: anywhere;
+}
+
+.student-profile__intro h2 {
+  font-size: clamp(1.4em, 3vw, 2em);
+  margin: 0 0 0.3rem;
+}
+
+.student-profile__intro p,
+.student-profile__schedule p {
+  color: #46577a;
+  margin: 0;
+}
+
+.student-profile__intro .student-profile__eyebrow {
+  margin-bottom: 0.5rem;
+  font-size: 0.87em;
+  font-weight: 700;
+}
+
+.student-profile__role {
+  padding: 0.3rem 0.7rem;
+  border-radius: 999px;
+  background: #dce3fd;
+  color: #263c88;
+  font-size: 0.88em;
+  font-weight: 750;
+}
+
+.student-profile__body {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 0.75rem 1.5rem;
+  padding: clamp(1rem, 4vw, 2rem);
+}
+
+.student-profile__schedule {
+  display: flex;
+  gap: 0.8rem;
+  align-items: flex-start;
+}
+
+.student-profile__icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 2.1rem;
+  min-height: 2.1rem;
+  border-radius: 8px;
+  color: #263c88;
+  background: #eef0fc;
+}
+
+.student-profile__schedule h3 {
+  margin: 0 0 0.2rem;
+}
+
+.student-profile__schedule button {
+  margin-top: 0.75rem;
+  min-height: 44px;
+  max-width: 100%;
+  white-space: normal;
+  color: #fff;
+  background: #35498d;
+  border-color: #35498d;
+}
+
+.student-profile__schedule button:hover {
+  color: #fff;
+  background: #25376f;
+}
+
+.student-profile__schedule button:focus-visible {
+  outline: 3px solid #21336e;
+  outline-offset: 3px;
+}
+
+.student-profile__account {
+  margin: 0;
+  padding: 0.75rem 1rem;
+  border-radius: 10px;
+  background: #f2f4fa;
+  align-self: start;
+  min-width: 0;
+}
+
+.student-profile__account dt {
+  color: #46577a;
+}
+
+.student-profile__account dd {
+  margin: 0.25rem 0 0;
+  font-weight: 700;
+}
+
+@media (max-width: 37rem) {
+  .student-profile__body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

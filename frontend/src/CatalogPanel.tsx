@@ -5,6 +5,8 @@ import PlanningPanel from './PlanningPanel'
 import { lessonKindLabel } from './lessonKind'
 
 type Kind = 'rooms' | 'groups' | 'teachers' | 'subjects' | 'equipment'
+import StudentProfile from './StudentProfile'
+
 type Entry = { id: number; name: string; capacity: number | null; roomType: string | null; studentCount: number | null; code: string | null; equipmentIds: number[]; subjectIds: number[]; teacherIds?: number[]; equipmentKnown: boolean; characteristics?: { status: string; reason: string; fields: string[]; computerCount: number | null; profile: string | null; evidence?: { field: string; value: string; sourceUrl: string; checkedOn: string }[] | null; requirements: { kind: string; equipment: string[]; software: string | null }[] | null } | null }
 export type Data = Record<Kind, Entry[]>
 type User = { id: number; login: string; displayName: string; role: string; expiresAt: string }
@@ -15,9 +17,12 @@ const labels: Record<Kind, string> = { rooms: 'Аудитории', groups: 'Г�
 const emptyData: Data = { rooms: [], groups: [], teachers: [], subjects: [], equipment: [] }
 function blank(): Draft { return { name: '', capacity: '', roomType: '', studentCount: '', code: '', equipmentIds: [], teacherIds: [], expectedTeacherIds: [], equipmentKnown: false } }
 
-export default function CatalogPanel() {
+export default function CatalogPanel({ onOpenSchedule }: { onOpenSchedule: () => void }) {
   const [session, setSession] = useState<Session | null>(null)
   const [section, setSection] = useState<'catalog' | 'planning'>('catalog')
+  const [register, setRegister] = useState(false)
+  const [displayName, setDisplayName] = useState('')
+  const [confirmation, setConfirmation] = useState('')
   const [login, setLogin] = useState('')
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
@@ -57,7 +62,24 @@ export default function CatalogPanel() {
     event.preventDefault(); setBusy(true); setError(''); setMessage('')
     try {
       const result = await api<Session>('/api/auth/login', { method: 'POST', body: JSON.stringify({ login, password }) })
-      setPassword(''); setLoading(true); setSession(result); reset(); setSearch(''); setPage(1)
+      setPassword(''); setLoading(true); setSession(result); setSection('catalog'); reset(); setSearch(''); setPage(1)
+    } catch (e) { failure(e) }
+    finally { setBusy(false) }
+  }
+  function switchAuthMode(next: boolean) {
+    setRegister(next); setPassword(''); setConfirmation(''); setDisplayName(''); setError(''); setMessage('')
+  }
+  async function registerStudent(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); setError(''); setMessage('')
+    if (password !== confirmation) { setError('Пароли не совпадают.'); return }
+    setBusy(true)
+    try {
+      const response = await fetch('/api/auth/register', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ login, displayName, password }) })
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({})) as { message?: string }
+        throw new ApiError(response.status, body.message ?? (response.status === 429 ? 'Слишком много попыток регистрации. Подождите минуту.' : 'Не удалось создать учётную запись. Попробуйте ещё раз.'))
+      }
+      switchAuthMode(false); setMessage('Учётная запись создана. Войдите с новым паролем.')
     } catch (e) { failure(e) }
     finally { setBusy(false) }
   }
@@ -110,19 +132,31 @@ export default function CatalogPanel() {
   const teacherPages = Math.max(1, Math.ceil(matchingTeachers.length / 25))
   const visibleTeacherPage = Math.min(teacherPage, teacherPages)
   return <section aria-labelledby="catalog-title" className="catalog">
-    <h1 id="catalog-title">{session ? 'Рабочее пространство' : 'Справочники'}</h1>
-    <p>{session ? 'Управляйте данными и создавайте расписание в одном месте.' : 'Для управления данными войдите в учётную запись. Просмотр опубликованного расписания доступен без входа.'}</p>
+    <h1 id="catalog-title">{session?.user.role === 'student' ? 'Кабинет студента' : session ? 'Рабочее пространство' : 'Справочники и вход'}</h1>
+    <p>{session?.user.role === 'student' ? 'Опубликованные занятия доступны и без входа.' : session ? 'Управляйте данными и создавайте расписание в одном месте.' : 'Войдите в StudyFlow или создайте учётную запись студента.'}</p>
     {error && <p role="alert" className="error">{error}</p>}
     <p role="status" aria-live="polite">{message}</p>
-    {!session ? <form onSubmit={signIn} className="card">
+    {!session ? register ? <form onSubmit={registerStudent} className="card">
+      <h2>Регистрация студента</h2>
+      <p>Это отдельная учётная запись StudyFlow. Пароль от ДГТУ не нужен.</p>
+      <label htmlFor="student-name">Имя</label><input id="student-name" autoComplete="name" value={displayName} onChange={e => setDisplayName(e.target.value)} required maxLength={80} disabled={busy} />
+      <label htmlFor="register-login">Логин</label><input id="register-login" autoComplete="username" value={login} onChange={e => setLogin(e.target.value)} required minLength={3} maxLength={32} disabled={busy} />
+      <small>От 3 до 32 символов: латиница, цифры, точка, дефис или подчёркивание.</small>
+      <label htmlFor="register-password">Пароль</label><input id="register-password" type="password" autoComplete="new-password" value={password} onChange={e => setPassword(e.target.value)} required minLength={12} maxLength={256} disabled={busy} />
+      <label htmlFor="register-confirmation">Повторите пароль</label><input id="register-confirmation" type="password" autoComplete="new-password" value={confirmation} onChange={e => setConfirmation(e.target.value)} required minLength={12} maxLength={256} disabled={busy} />
+      <button type="submit" disabled={busy}>{busy ? 'Создаём…' : 'Создать аккаунт'}</button>
+      <button type="button" disabled={busy} onClick={() => switchAuthMode(false)}>Назад ко входу</button>
+    </form> : <form onSubmit={signIn} className="card">
       <h2>Вход</h2>
       <label htmlFor="login">Логин</label><input id="login" autoComplete="username" value={login} onChange={e => setLogin(e.target.value)} required maxLength={100} disabled={busy} />
       <label htmlFor="password">Пароль</label><input id="password" type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} required maxLength={256} disabled={busy} />
       <button type="submit" disabled={busy}>{busy ? 'Входим…' : 'Войти'}</button>
+      <button type="button" disabled={busy} onClick={() => switchAuthMode(true)}>Регистрация студента</button>
     </form> : <>
+      {session.user.role === 'student' && <StudentProfile displayName={session.user.displayName} login={session.user.login} onOpenSchedule={onOpenSchedule} />}
       <div className="toolbar"><p>{session.user.displayName} · {canEdit ? 'Редактирование доступно' : 'Только просмотр'}</p><button onClick={signOut} disabled={busy}>Выйти</button></div>
-      <nav aria-label="Управление"><button aria-pressed={section === 'catalog'} onClick={() => setSection('catalog')}>Управление справочниками</button> <button aria-pressed={section === 'planning'} onClick={() => setSection('planning')}>Планирование</button></nav>
-      <div hidden={section !== 'planning'}>{section === 'planning' && <PlanningPanel session={session} data={data} loadingCatalog={loading} onCatalogApplied={reload} />}</div>
+      <nav aria-label="Управление"><button aria-pressed={section === 'catalog'} onClick={() => setSection('catalog')}>Управление справочниками</button> {session.user.role !== 'student' && <button aria-pressed={section === 'planning'} onClick={() => setSection('planning')}>Планирование</button>}</nav>
+      <div hidden={section !== 'planning'}>{session.user.role !== 'student' && section === 'planning' && <PlanningPanel session={session} data={data} loadingCatalog={loading} onCatalogApplied={reload} />}</div>
       <div hidden={section !== 'catalog'}>
       <nav aria-label="Справочники" className="tabs">{kinds.map(k => <button key={k} aria-pressed={kind === k} disabled={busy} onClick={() => { setKind(k); reset(); setSearch(''); setPage(1); setError(''); setMessage('') }}>{labels[k]}</button>)}</nav>
       <div className="toolbar"><h2>{labels[kind]}</h2><button onClick={reload} disabled={busy || loading}>Обновить справочники</button></div>

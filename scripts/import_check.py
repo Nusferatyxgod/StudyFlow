@@ -69,7 +69,8 @@ assert len(preview['report']['streamCandidates']) == 1
 root = '/api/planning/imports/' + preview['id']
 repeat = preview_files(files,dispatcher)
 assert repeat['id'] == preview['id'], 'Повтор загрузки создал второй импорт'
-archive = request('GET', root + '/archive', token=student, binary=True)
+request('GET', root + '/archive', token=student, expected=403)
+archive = request('GET', root + '/archive', token=dispatcher, binary=True)
 assert hashlib.sha256(archive).hexdigest().upper() == preview['hash']
 with zipfile.ZipFile(io.BytesIO(archive)) as z:
     for name,data in files.items():assert z.read(name)==data
@@ -78,7 +79,8 @@ confirmed = request('POST', root + '/confirm', {'version': preview['version'], '
 assert confirmed['state'] == 'draft' and confirmed['report']['lessons'] == 2
 assert confirmed['report']['conflictCount'] == 0
 assert sum(w['minutes'] for w in confirmed['workload']['teachers']) == 180
-lessons = request('GET', root + '/lessons?page=1', token=student)
+request('GET', root + '/lessons?page=1', token=student, expected=403)
+lessons = request('GET', root + '/lessons?page=1', token=dispatcher)
 assert lessons['total'] == 2 and len(lessons['lessons'][0]['participants']) == 2
 assert lessons['lessons'][0]['sourceIndices'] == [0, 1]
 assert request('GET', root + '/lessons?group=' + urllib.parse.quote('ИС-22'), token=dispatcher)['total'] == 1

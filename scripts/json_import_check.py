@@ -59,7 +59,8 @@ repeat_body,repeat_kind=multipart(dict(reversed(list(files.items()))))
 repeat=call('POST','/api/planning/imports/json/preview',repeat_body,token,repeat_kind)
 assert repeat['id']==preview['id'],'Повтор создал второй импорт'
 root='/api/planning/imports/'+preview['id']
-archive=call('GET',root+'/archive',token=student,raw=True)
+call('GET',root+'/archive',token=student,expected=403)
+archive=call('GET',root+'/archive',token=dispatcher,raw=True)
 assert hashlib.sha256(archive).hexdigest().upper()==preview['hash']
 with zipfile.ZipFile(io.BytesIO(archive)) as z:
     assert set(z.namelist())==set(files)
@@ -67,7 +68,8 @@ with zipfile.ZipFile(io.BytesIO(archive)) as z:
 bad=files.copy(); bad['lessons.json']=b'{}'
 bad_body,bad_type=multipart(bad)
 call('POST','/api/planning/imports/json/preview',bad_body,token,bad_type,400)
-rows=call('GET',root+'/lessons?page=1',token=student)
+call('GET',root+'/lessons?page=1',token=student,expected=403)
+rows=call('GET',root+'/lessons?page=1',token=dispatcher)
 expected_by_id={row['id']:row for row in expected}
 original=rows['lessons'][0]['source']
 assert original==expected_by_id[original['id']],'Потеряны исходные поля'

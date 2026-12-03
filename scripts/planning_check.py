@@ -37,7 +37,8 @@ dispatcher, student = login('dispatcher'), login('student')
 request('GET', '/api/planning/lessons', expected=401)
 for method, path, body in [('POST','/lessons',{}), ('PUT','/lessons/1',{}), ('DELETE','/lessons/1',None), ('POST','/publish',None), ('POST','/publications/1/retry',None)]:
     request(method, '/api/planning'+path, body, student, 403)
-assert request('GET','/api/planning/lessons',token=student) == []
+request('GET','/api/planning/lessons',token=student,expected=403)
+assert request('GET','/api/planning/lessons',token=dispatcher) == []
 calendar={'name':'Учебный период','from':'2026-09-01','to':'2026-12-31','slots':[{'weekday':1,'startsAt':'09:00','endsAt':'10:30'}],'excludedDates':['2026-11-02']}
 request('POST','/api/planning/calendars',{'version':0,'input':calendar},student,403)
 request('POST','/api/planning/calendars',{'version':0,'input':{**calendar,'excludedDates':['2027-01-01']}},dispatcher,400)
@@ -104,7 +105,8 @@ assert legacy_work['input']['origin']['sourceGroupName'] is None
 request('DELETE',f"/api/planning/workload/{legacy_work['id']}?version=1",token=dispatcher,expected=204)
 created_work=request('POST','/api/planning/workload',{'version':0,'input':work},dispatcher)
 assert created_work['version']==1 and created_work['input']['participants']==work['participants']
-assert any(x['id']==created_work['id'] for x in request('GET','/api/planning/workload',token=student))
+request('GET','/api/planning/workload',token=student,expected=403)
+assert any(x['id']==created_work['id'] for x in request('GET','/api/planning/workload',token=dispatcher))
 edited_work=request('PUT',f"/api/planning/workload/{created_work['id']}",{'version':1,'input':{**work,'lessonCount':13}},dispatcher)
 assert edited_work['version']==2 and edited_work['input']['lessonCount']==13
 request('PUT',f"/api/planning/workload/{created_work['id']}",{'version':1,'input':work},dispatcher,409)
