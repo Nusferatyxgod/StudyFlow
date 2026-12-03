@@ -155,7 +155,7 @@ export default function CatalogPanel({ onOpenSchedule }: { onOpenSchedule: () =>
     </form> : <>
       {session.user.role === 'student' && <StudentProfile displayName={session.user.displayName} login={session.user.login} onOpenSchedule={onOpenSchedule} />}
       <div className="toolbar"><p>{session.user.displayName} · {canEdit ? 'Редактирование доступно' : 'Только просмотр'}</p><button onClick={signOut} disabled={busy}>Выйти</button></div>
-      <nav aria-label="Управление"><button aria-pressed={section === 'catalog'} onClick={() => setSection('catalog')}>Управление справочниками</button> {session.user.role !== 'student' && <button aria-pressed={section === 'planning'} onClick={() => setSection('planning')}>Планирование</button>}</nav>
+      <nav aria-label="Управление"><button aria-pressed={section === 'catalog'} onClick={() => setSection('catalog')}>{session.user.role === 'student' ? 'Справочники' : 'Управление справочниками'}</button> {session.user.role !== 'student' && <button aria-pressed={section === 'planning'} onClick={() => setSection('planning')}>Планирование</button>}</nav>
       <div hidden={section !== 'planning'}>{session.user.role !== 'student' && section === 'planning' && <PlanningPanel session={session} data={data} loadingCatalog={loading} onCatalogApplied={reload} />}</div>
       <div hidden={section !== 'catalog'}>
       <nav aria-label="Справочники" className="tabs">{kinds.map(k => <button key={k} aria-pressed={kind === k} disabled={busy} onClick={() => { setKind(k); reset(); setSearch(''); setPage(1); setError(''); setMessage('') }}>{labels[k]}</button>)}</nav>

@@ -232,3 +232,16 @@ jobs:
           if-no-files-found: ignore
       - if: always()
         run: docker compose -p studyflow-scale-ci logs && docker compose -p studyflow-scale-ci down
+
+  windows-compose-package:
+    needs: [build, first-run, dgtu-collector, scale-planning, background-jobs]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Собрать локальный комплект без рабочих данных
+        run: python3 scripts/package_local_release.py --commit HEAD --output-dir "$RUNNER_TEMP/studyflow-compose"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studyflow-compose-windows
+          path: ${{ runner.temp }}/studyflow-compose/
+          if-no-files-found: error
