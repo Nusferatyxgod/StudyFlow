@@ -25,16 +25,19 @@ test('Фоновый результат доступен после закрыт
   await entry('rooms', { capacity: 25, equipmentIds: [equipment], equipmentKnown: true, roomType: 'Лекционная' })
   const calendar = await planning('calendars', { name: tag, from: '2038-09-06', to: '2038-09-12', slots: [{ weekday: 1, startsAt: '09:00', endsAt: '10:30' }], excludedDates: [], weeks: [] })
   const workload = await planning('workload', { subjectId: subject, participants: [{ groupId: group, subgroup: 0 }], teacherIds: [teacher], kind: 'Практика', from: '2038-09-06', to: '2038-09-12', lessonCount: 1, durationMinutes: 90, equipmentIds: [equipment], weekLabels: [], weekTargets: [{ weekStart: '2038-09-06', lessonCount: 1 }] })
-  async function open() {
+  async function openCalculation({ signIn }: { signIn: boolean }) {
     await page.goto('/')
     await page.getByRole('link', { name: 'Справочники и вход' }).click()
-    await page.getByLabel('Логин', { exact: true }).fill('dispatcher')
-    await page.getByLabel('Пароль', { exact: true }).fill(process.env.DISPATCHER_PASSWORD!)
-    await page.getByRole('button', { name: 'Войти', exact: true }).click()
+    if (signIn) {
+      await page.getByLabel('Логин', { exact: true }).fill('dispatcher')
+      await page.getByLabel('Пароль', { exact: true }).fill(process.env.DISPATCHER_PASSWORD!)
+      await page.getByRole('button', { name: 'Войти', exact: true }).click()
+    }
+    await expect(page.getByRole('button', { name: 'Выйти', exact: true })).toBeVisible()
     await page.getByRole('button', { name: 'Планирование', exact: true }).click()
     await page.getByText('Расчёт по нагрузке', { exact: true }).click()
   }
-  await open()
+  await openCalculation({ signIn: true })
   await page.getByLabel('Календарь расчёта').selectOption(String(calendar))
   await page.getByLabel('Поиск нагрузки для расчёта').fill(tag)
   await page.getByRole('checkbox', { name: new RegExp(`№${workload} ·`) }).check()
@@ -45,7 +48,7 @@ test('Фоновый результат доступен после закрыт
   // Reload now preserves the session; explicitly sign out to test a true second login.
   await page.getByRole('button', { name: 'Выйти', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Войти', exact: true })).toBeVisible()
-  await open()
+  await openCalculation({ signIn: true })
   const panel = page.getByRole('region', { name: 'Фоновые расчёты' })
   const row = panel.locator(`[data-job-id="${id}"]`)
   await expect(row.getByText('Завершён', { exact: true })).toBeVisible({ timeout: 15_000 })
@@ -109,7 +112,7 @@ test('Фоновый результат доступен после закрыт
   const repeatedRow = panel.locator(`[data-job-id="${repeatedId}"]`)
   await expect(repeatedRow.getByText(/Повторный запуск/)).toBeVisible()
   await expect(repeatedRow.getByText('Завершён', { exact: true })).toBeVisible({ timeout: 15_000 })
-  await open()
+  await openCalculation({ signIn: false })
   await repeatedRow.getByRole('button', { name: 'Открыть итог ниже' }).click({ timeout: 15_000 })
   const comparison = page.getByRole('region', { name: 'Сравнение с исходным расчётом' })
   await comparison.getByRole('button', { name: 'Сравнить варианты' }).click()
