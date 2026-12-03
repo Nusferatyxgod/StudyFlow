@@ -25,16 +25,19 @@ test('Расчёт 201 пары по частям и постраничный п
   await entry('rooms', { capacity: 25, equipmentIds: [equipment], equipmentKnown: true, roomType: 'Лекционная' })
   const calendar = await planning('calendars', { name: tag, from: '2041-01-01', to: '2041-07-20', slots: Array.from({ length: 7 }, (_, i) => ({ weekday: i + 1, startsAt: '09:00', endsAt: '10:30' })), excludedDates: [], weeks: [] })
   const workload = await planning('workload', { subjectId: subject, participants: [{ groupId: group, subgroup: 0 }], teacherIds: [teacher], kind: 'Практика', from: '2041-01-01', to: '2041-07-20', lessonCount: 201, durationMinutes: 90, equipmentIds: [equipment], weekLabels: [] })
-  async function open() {
+  async function openCalculation({ signIn }: { signIn: boolean }) {
     await page.goto('/')
     await page.getByRole('link', { name: 'Справочники и вход' }).click()
-    await page.getByLabel('Логин', { exact: true }).fill('dispatcher')
-    await page.getByLabel('Пароль', { exact: true }).fill(process.env.DISPATCHER_PASSWORD!)
-    await page.getByRole('button', { name: 'Войти', exact: true }).click()
+    if (signIn) {
+      await page.getByLabel('Логин', { exact: true }).fill('dispatcher')
+      await page.getByLabel('Пароль', { exact: true }).fill(process.env.DISPATCHER_PASSWORD!)
+      await page.getByRole('button', { name: 'Войти', exact: true }).click()
+    }
+    await expect(page.getByRole('button', { name: 'Выйти', exact: true })).toBeVisible()
     await page.getByRole('button', { name: 'Планирование', exact: true }).click()
     await page.getByText('Расчёт по нагрузке', { exact: true }).click()
   }
-  await open()
+  await openCalculation({ signIn: true })
   await page.getByLabel('Календарь расчёта').selectOption(String(calendar))
   await page.getByLabel('Поиск нагрузки для расчёта').fill(tag)
   await page.getByRole('checkbox', { name: new RegExp(`№${workload} ·`) }).check()
@@ -44,7 +47,7 @@ test('Расчёт 201 пары по частям и постраничный п
   await expect(page.getByText(/Большой объём: запустим фоновый расчёт/)).toBeVisible()
   await page.getByRole('button', { name: 'Составить расписание', exact: true }).click()
   const { id } = await (await created).json()
-  await open()
+  await openCalculation({ signIn: false })
   const panel = page.getByRole('region', { name: 'Фоновые расчёты' })
   const row = panel.locator(`[data-job-id="${id}"]`)
   await expect(row.getByText('Завершён', { exact: true })).toBeVisible({ timeout: 15_000 })
