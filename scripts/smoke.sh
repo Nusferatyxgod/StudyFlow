@@ -30,6 +30,21 @@ python3 scripts/global_occupancy_check.py
 python3 scripts/batch_occupancy_check.py
 (cd frontend && RUN_BATCH_OCCUPANCY_TEST=1 npm run test:e2e -- tests/batch-occupancy.spec.ts)
 python3 scripts/generated_publication_check.py
+# The preceding smoke cases share Identity's per-IP login budget. Give the
+# two Excel role checks a fresh in-memory window without changing app limits.
+docker compose restart identity
+identity_ready=false
+for attempt in $(seq 1 30); do
+  if curl -fsS --max-time 2 http://localhost:5104/health/ready >/dev/null; then
+    identity_ready=true
+    break
+  fi
+  sleep 1
+done
+if [[ "$identity_ready" != true ]]; then
+  echo 'Identity did not become ready after restart for Excel smoke tests.' >&2
+  exit 1
+fi
 python3 scripts/excel_schedule_check.py
 docker compose stop identity
 code=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $(printf 'A%.0s' {1..64})" http://localhost:5101/api/catalog/rooms)
