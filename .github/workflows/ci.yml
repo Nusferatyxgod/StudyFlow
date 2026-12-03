@@ -203,6 +203,7 @@ jobs:
             output/playwright/student-profile.png
             output/playwright/dispatcher-week-map.png
             output/playwright/dispatcher-compose-button.png
+            output/playwright/dispatcher-draft-move.png
           if-no-files-found: error
   scale-planning:
     # Все данные синтетические; отдельный runner и проект Compose.

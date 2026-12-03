@@ -8,17 +8,18 @@ import CalculationComparison from './CalculationComparison'
 import type { CalculationBaseline } from './CalculationComparison'
 import CalculationWeekOverview from './CalculationWeekOverview'
 import CalculationResultMap from './CalculationResultMap'
+import DraftDayEditor from './DraftDayEditor'
 import type { WeekSelection, WorkloadWeekCoverage } from './CalculationWeekOverview'
 import { mondayOf } from './academicWeek'
 import { backgroundLimits, calculationStartMode, isValidBackgroundBudget } from './calculationStartMode'
 
-type Calendar = { id: number; version: number; input: { name: string; from: string; to: string } }
+export type Calendar = { id: number; version: number; input: { name: string; from: string; to: string; slots: { weekday: number; startsAt: string; endsAt: string }[] } }
 type Workload = { id: number; version: number; assignedCount: number; input: { subjectId: number; kind: string; lessonCount: number; teacherIds: number[]; participants: { groupId: number; subgroup: number }[] } }
-type Lesson = { workloadId: number; number: number; subjectId: number; kind: string; participants: { groupId: number; subgroup: number }[]; teacherId: number; roomId: number; date: string; startsAt: string; endsAt: string; weekLabel?: string | null; capacityUnchecked?: boolean }
+export type Lesson = { workloadId: number; number: number; subjectId: number; kind: string; participants: { groupId: number; subgroup: number }[]; teacherId: number; roomId: number; date: string; startsAt: string; endsAt: string; weekLabel?: string | null; capacityUnchecked?: boolean; manualMoveWarnings?: string[] | null }
 export type CalculationRequest = { calendarId: number; workloadIds: number[]; spreadAcrossDays: boolean; spreadGroupDays: boolean; minimizeGroupGaps: boolean; preferEarlier: boolean; allowUnverifiedCapacity: boolean }
 type ResultSource = { kind: 'preview'; request: CalculationRequest } | { kind: 'background'; jobId: string; hasBaseline: boolean }
 export type Result = { calculationId: string; searchMethod: 'sequential' | 'cp-sat' | 'checkpoint' | 'partitioned'; spreadAcrossDays: boolean; spreadGroupDays: boolean; minimizeGroupGaps: boolean; preferEarlier: boolean; searchReport: { attempted: boolean; limitReached: boolean; diagnostics: { earlyChecks: number; candidatesChecked: number; candidatesAccepted: number; outcome: string } | null; initialPlaced: number | null; resultPlaced: number; initialNewDays: number | null; resultNewDays: number | null; initialGroupDays: number | null; resultGroupDays: number | null; initialGaps: number | null; resultGaps: number | null; initialStartMinutes: number | null; resultStartMinutes: number | null } | null; partitionReport?: { parts: number; repairAttempts: number; repairImprovements: number; elapsedMs: number; budgetExhausted: boolean }; placed: Lesson[]; weekCoverage?: WorkloadWeekCoverage[]; unplaced: { workloadId: number; count: number; reason: string; weeks?: { weekStart: string; count: number; reason: string }[] | null }[]; alreadyScheduled: { workloadId: number; count: number; target: number }[]; warnings: string[]; notice: string }
-type GeneratedDraft = { id: string; version: number; createdAt: string; lessons: Lesson[]; removedLessons: Lesson[] }
+export type GeneratedDraft = { id: string; calendarId?: number; version: number; createdAt: string; lessons: Lesson[]; removedLessons: Lesson[] }
 type Edit = { draftId: string; workloadId: number; number: number; version: number; date: string; startsAt: string; endsAt: string; teacherId: number; roomId: number }
 type PublicRow = { id: number; date: string; startsAt: string; endsAt: string; subject: string; teacher: string; room: string; weekType?: string | null; participants: { group: string; subgroup: number }[] }
 type PublicationPlan = { draftId: string; id: string; baseRevision: number; added: number; updated: number; removed: number; selection: { workloadId: number; number: number }[] | null; lessons: PublicRow[]; removedLessons: PublicRow[] }
@@ -70,6 +71,7 @@ export default function WorkloadCalculationPanel({ session, data, onDraftChanged
   const [workloadSearch, setWorkloadSearch] = useState('')
   const [workloadPage, setWorkloadPage] = useState(1)
   const [draftSearch, setDraftSearch] = useState('')
+  const [dayEditor, setDayEditor] = useState<string | null>(null)
   const [draftPages, setDraftPages] = useState<Record<string, number>>({})
   const [removedPages, setRemovedPages] = useState<Record<string, number>>({})
   const canEdit = ['dispatcher', 'admin'].includes(session.user.role)
@@ -336,6 +338,14 @@ export default function WorkloadCalculationPanel({ session, data, onDraftChanged
       const removedPageCount = Math.max(1, Math.ceil(removed.length / 25)), removedVisible = Math.min(removedPages[draft.id] ?? 1, removedPageCount)
       const selectedCount = selectedLessons.filter(x => x.draftId === draft.id).length
       return <details className="card" key={draft.id}><summary>Черновик от {new Date(draft.createdAt).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' })} · занятий: {draft.lessons.length}</summary>
+      {canEdit && <button type="button" disabled={busy || loading || !draft.lessons.length} aria-expanded={dayEditor === draft.id} onClick={() => setDayEditor(dayEditor === draft.id ? null : draft.id)}>{dayEditor === draft.id ? 'Закрыть ручной режим' : 'Открыть день группы'}</button>}
+      {canEdit && dayEditor === draft.id && <DraftDayEditor draft={draft} calendar={calendars.find(c => c.id === draft.calendarId)} data={data} session={session}
+        unavailable={busy || loading} onSaved={({ lesson, version }) => {
+          setDrafts(previous => previous.map(current => current.id !== draft.id || current.version >= version ? current : {
+            ...current, version, lessons: current.lessons.map(row => row.workloadId === lesson.workloadId && row.number === lesson.number ? lesson : row),
+          }))
+          setEditing(null); setRemoving(null); setPublication(null); onDraftChanged()
+        }} />}
       <p>Активные занятия занимают ресурсы в планировании. Удаление пары из черновика не снимает её с публикации; удаление нужно подтвердить отдельно.</p>
       <p>Найдено активных: {active.length}; страница {visible} из {pages}. Выбрано для публикации: {selectedCount}, включая скрытые поиском.</p>
       {canEdit && selectedCount > 0 && <button disabled={busy} onClick={() => { setSelectedLessons(selectedLessons.filter(x => x.draftId !== draft.id)); setPublication(null) }}>Снять выбор в черновике</button>}

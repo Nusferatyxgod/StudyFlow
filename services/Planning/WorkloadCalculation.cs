@@ -4,13 +4,13 @@ using NpgsqlTypes;
 
 record WorkloadCalculationInput(int CalendarId, int[] WorkloadIds, bool SpreadAcrossDays = false, bool SpreadGroupDays = false, bool MinimizeGroupGaps = false, bool PreferEarlier = false, bool AllowUnverifiedCapacity = false);
 record CalculatedLesson(int WorkloadId, int Number, int SubjectId, string Kind, WorkloadParticipant[] Participants,
-    int TeacherId, int RoomId, DateOnly Date, TimeOnly StartsAt, TimeOnly EndsAt, int[] EquipmentIds, string? WeekLabel = null, bool CapacityUnchecked = false);
+    int TeacherId, int RoomId, DateOnly Date, TimeOnly StartsAt, TimeOnly EndsAt, int[] EquipmentIds, string? WeekLabel = null, bool CapacityUnchecked = false, string[]? ManualMoveWarnings = null);
 record UnplacedWeek(DateOnly WeekStart, int Count, string Reason);
 record UnplacedWorkload(int WorkloadId, int Count, string Reason, UnplacedWeek[]? Weeks = null);
 record WorkloadVersion(int Id, int Version);
 record WorkloadCalculationSnapshot(int CalendarId, int CalendarVersion, WorkloadVersion[] WorkloadVersions,
     CalculatedLesson[] Placed, UnplacedWorkload[] Unplaced, string[] Warnings, Dictionary<int, int>? AssignedCounts = null);
-record GeneratedLessonChange(int Version, DateOnly Date, TimeOnly StartsAt, TimeOnly EndsAt, int TeacherId, int RoomId);
+record GeneratedLessonChange(int Version, DateOnly Date, TimeOnly StartsAt, TimeOnly EndsAt, int TeacherId, int RoomId, bool CheckOnly = false, bool ConfirmConflicts = false);
 record CalculationProgress(string Phase, int? Current = null, int? Total = null, int? Placed = null, int? Pass = null, CalculatedLesson? Lesson = null);
 
 sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog, OccupancyReader occupancy, PublishedClient published)
@@ -471,10 +471,10 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
 
     public async Task<IResult> Drafts(CancellationToken ct)
     {
-        await using var cmd = source.CreateCommand("SELECT id,created_at,payload::text,version,removed_payload::text FROM generated_drafts ORDER BY created_at DESC");
+        await using var cmd = source.CreateCommand("SELECT d.id,d.created_at,d.payload::text,d.version,d.removed_payload::text,(c.payload->>'calendarId')::int FROM generated_drafts d JOIN workload_calculations c ON c.id=d.calculation_id ORDER BY d.created_at DESC");
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         var drafts = new List<object>();
-        while (await reader.ReadAsync(ct)) drafts.Add(new { id = reader.GetGuid(0), createdAt = reader.GetDateTime(1), lessons = JsonSerializer.Deserialize<CalculatedLesson[]>(reader.GetString(2), Json)!, version = reader.GetInt32(3), removedLessons = JsonSerializer.Deserialize<CalculatedLesson[]>(reader.GetString(4), Json)! });
+        while (await reader.ReadAsync(ct)) drafts.Add(new { id = reader.GetGuid(0), createdAt = reader.GetDateTime(1), lessons = JsonSerializer.Deserialize<CalculatedLesson[]>(reader.GetString(2), Json)!, version = reader.GetInt32(3), removedLessons = JsonSerializer.Deserialize<CalculatedLesson[]>(reader.GetString(4), Json)!, calendarId = reader.GetInt32(5) });
         return Results.Ok(drafts);
     }
     public async Task<IResult> ChangeRemoval(Guid draftId, int workloadId, int number, int version, bool restore, HttpContext http, CancellationToken ct)
@@ -570,28 +570,40 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
             if (!await reader.ReadAsync(ct) || reader.GetInt32(1) != sourceSnapshot.CalendarVersion) return Results.Conflict(new { message = "Исходный календарь изменился или удалён. Выполните новый расчёт." });
             calendar = JsonSerializer.Deserialize<CalendarInput>(reader.GetString(0), Json)!;
         }
+        var move = change.CheckOnly || change.ConfirmConflicts;
+        if ((change.EndsAt - change.StartsAt).TotalMinutes != workload.DurationMinutes || !workload.TeacherIds.Contains(change.TeacherId) ||
+            move && (change.TeacherId != original.TeacherId || change.RoomId != original.RoomId))
+            return Results.Conflict(new { message = "При переносе нельзя менять длительность пары, преподавателя или аудиторию." });
+        var conflicts = new List<string>();
         var weekday = change.Date.DayOfWeek == DayOfWeek.Sunday ? 7 : (int)change.Date.DayOfWeek;
-        if (change.Date < calendar.From || change.Date > calendar.To || change.Date < workload.From || change.Date > workload.To || calendar.ExcludedDates.Contains(change.Date) ||
-            (change.EndsAt - change.StartsAt).TotalMinutes != workload.DurationMinutes || !CalendarStore.AllowsWeek(calendar, workload, change.Date) || !calendar.Slots.Any(s => s.Weekday == weekday && s.StartsAt <= change.StartsAt && s.EndsAt >= change.EndsAt) ||
-            !workload.TeacherIds.Contains(change.TeacherId))
-            return Results.Conflict(new { message = "Дата, длительность, интервал или преподаватель не соответствуют исходным календарю и нагрузке." });
+        if (change.Date < calendar.From || change.Date > calendar.To || change.Date < workload.From || change.Date > workload.To)
+            conflicts.Add("Дата вне срока календаря или нагрузки.");
+        if (calendar.ExcludedDates.Contains(change.Date)) conflicts.Add("Этот день исключён из учебного календаря.");
+        if (!CalendarStore.AllowsWeek(calendar, workload, change.Date)) conflicts.Add("Эта учебная неделя не подходит для пары.");
+        if (!calendar.Slots.Any(s => s.Weekday == weekday && s.StartsAt <= change.StartsAt && s.EndsAt >= change.EndsAt))
+            conflicts.Add("Пара выходит за разрешённое время учебного дня.");
         if (workload.WeeklyLimit(WeekStart(change.Date)) is {} maximum)
         {
             var week = WeekStart(change.Date);
             var count = (await AssignedWeeks(connection, tx, [workloadId], ct)).GetValueOrDefault((workloadId, week));
             if (WeekStart(original.Date) == week) count--;
-            if (count >= maximum) return Results.Conflict(new { message = "Для этой нагрузки уже достигнут максимум занятий в неделю." });
+            if (count >= maximum) conflicts.Add("Для этой нагрузки уже достигнут максимум занятий в неделю.");
         }
-        var updated = original with { Date = change.Date, StartsAt = change.StartsAt, EndsAt = change.EndsAt, TeacherId = change.TeacherId, RoomId = change.RoomId, WeekLabel = CalendarStore.WeekLabel(calendar, change.Date) };
+        var updated = original with { Date = change.Date, StartsAt = change.StartsAt, EndsAt = change.EndsAt, TeacherId = change.TeacherId,
+            RoomId = change.RoomId, WeekLabel = CalendarStore.WeekLabel(calendar, change.Date), ManualMoveWarnings = null };
         if (GeneratedPublisher.Validate(updated, data) is {} invalid) return Results.Conflict(new { message = invalid });
         var input = new StudyFlow.Shared.LessonInput(updated.Participants[0].GroupId, updated.TeacherId, updated.SubjectId, updated.RoomId, updated.Date, updated.StartsAt, updated.EndsAt, updated.EquipmentIds);
-        if (UnavailabilityStore.Conflict(input, await UnavailabilityStore.Read(connection, tx, ct, updated.Date), updated.Participants) is {} blocked) return Results.Conflict(new { message = blocked });
+        if (UnavailabilityStore.Conflict(input, await UnavailabilityStore.Read(connection, tx, ct, updated.Date), updated.Participants) is {} blocked) conflicts.Add(blocked);
         var origin = Origin(draftId, updated);
         var candidate = ToOccupancy("изменяемое занятие", number, updated, origin);
         var before = ToOccupancy("изменяемое занятие", number, original, origin);
         var occupied = await occupancy.Read(connection, tx, data, [updated.Date.ToString("yyyy-MM-dd"), original.Date.ToString("yyyy-MM-dd")], null, null, ct);
-        var result = ScheduleOccupancy.Validate(candidate, before, occupied.Where(x => x.OriginKey != origin));
-        if (result.Error is {} conflict) return Results.Conflict(new { message = conflict });
+        var result = ScheduleOccupancy.Validate(candidate, move ? null : before, occupied.Where(x => x.OriginKey != origin));
+        if (result.Error is {} conflict) conflicts.Add(conflict);
+        if (change.CheckOnly) return Results.Ok(new { conflicts, warnings = result.Warnings });
+        if (conflicts.Count > 0 && !change.ConfirmConflicts)
+            return Results.Conflict(new { message = string.Join(" ", conflicts) });
+        if (conflicts.Count > 0) updated = updated with { ManualMoveWarnings = conflicts.ToArray() };
         var changed = lessons.Select(l => l.WorkloadId == workloadId && l.Number == number ? updated : l).ToArray();
         await using (var cmd = new NpgsqlCommand("UPDATE generated_drafts SET payload=$1,version=version+1 WHERE id=$2", connection, tx))
         { cmd.Parameters.AddWithValue(NpgsqlDbType.Jsonb, JsonSerializer.Serialize(changed, Json)); cmd.Parameters.AddWithValue(draftId); await cmd.ExecuteNonQueryAsync(ct); }
