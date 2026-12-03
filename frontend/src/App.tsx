@@ -100,7 +100,6 @@ function App() {
     <header className="site-header"><div className="header-inner"><div className="brand"><span className="brand-mark" aria-hidden="true">S<span>✳</span></span><span><strong>StudyFlow</strong><small>Расписание с ясностью</small></span></div><nav aria-label="Основная навигация"><a href={paths.schedule} aria-current={view === 'schedule' ? 'page' : undefined} onClick={event => followRoute(event, 'schedule')}>Расписание</a> <a href={paths.planner} aria-current={view === 'planner' ? 'page' : undefined} onClick={event => followRoute(event, 'planner')}>Составитель</a> <a href={paths.catalog} aria-current={view === 'catalog' ? 'page' : undefined} onClick={event => followRoute(event, 'catalog')}>Справочники и вход</a></nav><button className="text-size" type="button" aria-pressed={large} onClick={() => setLarge(!large)}><span aria-hidden="true">Аа</span> Крупный текст</button></div></header>
     <main id="schedule" tabIndex={-1}>
       <div hidden={view === 'schedule'}>
-        <div className="workspace-links"><a href={paths.schedule} target="_blank" rel="noopener">Открыть готовое расписание в новой вкладке ↗</a></div>
         <CatalogPanel active={view !== 'schedule'} section={view === 'planner' ? 'planning' : 'catalog'} onSectionChange={section => openRoute(section === 'planning' ? 'planner' : 'catalog')} onOpenSchedule={() => openRoute('schedule')} />
       </div>
       <div hidden={view !== 'schedule'}>

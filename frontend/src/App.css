@@ -123,8 +123,6 @@ form input, form select { margin-bottom: .75rem; }select { max-width: 100%; }fie
 .import-panel .error { white-space: pre-wrap; }
 
 .site-header nav { flex-wrap: wrap; }
-.workspace-links { margin-block-end: 1rem; }
-.workspace-links a { display: inline-flex; align-items: center; min-height: 44px; padding: .5rem .85rem; border: 1px solid #d5daee; border-radius: .6rem; color: #333e88; font-weight: 650; }
 .import-sources { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 19rem),1fr)); gap: .85rem; align-items: start; }
 .import-source { margin: 0 0 .75rem; min-width: 0; }
 .import-source h4, .import-source summary { margin: 0; font-size: 1rem; }

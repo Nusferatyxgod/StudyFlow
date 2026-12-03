@@ -16,7 +16,9 @@ test('Расписание и составитель открываются по
   await secondTab.goto('/planner')
   await expect(secondTab.getByRole('heading', { name: 'Вход', exact: true })).toBeVisible()
   const publicOpening = context.waitForEvent('page')
-  await secondTab.getByRole('link', { name: /Открыть готовое расписание в новой вкладке/ }).click()
+  await expect(secondTab.getByRole('link', { name: /Открыть готовое расписание в новой вкладке/ })).toHaveCount(0)
+  await secondTab.getByRole('navigation', { name: 'Основная навигация' })
+    .getByRole('link', { name: 'Расписание', exact: true }).click({ modifiers: ['ControlOrMeta'] })
   const publicTab = await publicOpening
   await expect(publicTab).toHaveURL(/\/schedule$/)
   await expect(publicTab.getByRole('heading', { name: /Расписание занятий/ })).toBeVisible()
