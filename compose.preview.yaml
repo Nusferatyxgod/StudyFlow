@@ -1,0 +1,12 @@
+services:
+  catalog:
+    ports: !reset []
+  planning:
+    ports: !reset []
+  published:
+    ports: !reset []
+  identity:
+    ports: !reset []
+  web:
+    ports: !override
+      - "127.0.0.1:8188:80"
