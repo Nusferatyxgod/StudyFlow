@@ -1,4 +1,5 @@
 """Резервная копия четырёх БД Docker Compose на рабочий стол, без удаления volumes."""
+import argparse
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
@@ -7,11 +8,18 @@ import subprocess
 
 root = Path(__file__).resolve().parents[1]
 now = datetime.now(timezone.utc).astimezone(timezone(timedelta(hours=3)))
-output = Path.home() / 'Desktop' / ('StudyFlow_Бэкап_всех_БД_' + now.strftime('%Y-%m-%d_%H-%M-%S'))
-output.mkdir(exist_ok=False)
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--project-name', help='Имя существующего проекта Docker Compose')
+parser.add_argument('--output', type=Path, help='Новая папка для резервной копии')
+args = parser.parse_args()
+output = args.output if args.output is not None else Path.home() / 'Desktop' / ('StudyFlow_Бэкап_всех_БД_' + now.strftime('%Y-%m-%d_%H-%M-%S'))
+compose = ['docker', 'compose']
+if args.project_name:
+    compose += ['--project-name', args.project_name]
+output.mkdir(mode=0o700, exist_ok=False)
 files = []
 for database in ['catalog', 'planning', 'published', 'identity']:
-    command = ['docker', 'compose', 'exec', '-T', database + '-db']
+    command = compose + ['exec', '-T', database + '-db']
     data = subprocess.run(command + ['pg_dump', '-U', 'studyflow', '-d', database, '-Fc'], cwd=root, capture_output=True, check=True, timeout=300).stdout
     path = output / (database + '.dump')
     path.write_bytes(data)

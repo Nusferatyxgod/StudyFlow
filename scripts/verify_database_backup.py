@@ -20,7 +20,7 @@ name = 'studyflow-backup-check-' + uuid.uuid4().hex[:12]
 subprocess.run(['docker', 'run', '--rm', '--name', name, '--tmpfs', '/var/lib/postgresql/data', '-e', 'POSTGRES_USER=studyflow', '-e', 'POSTGRES_PASSWORD=temporary-verification', '-d', 'postgres:17'], check=True, capture_output=True)
 try:
     for _ in range(30):
-        if subprocess.run(['docker', 'exec', name, 'pg_isready', '-U', 'studyflow'], capture_output=True).returncode == 0: break
+        if subprocess.run(['docker', 'exec', name, 'pg_isready', '-h', '127.0.0.1', '-U', 'studyflow'], capture_output=True).returncode == 0: break
         time.sleep(1)
     else: raise RuntimeError('Временная PostgreSQL не готова')
     verified = []

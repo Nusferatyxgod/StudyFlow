@@ -172,6 +172,20 @@ jobs:
           curl -fsS http://localhost:5102/health/ready >/dev/null
           cd frontend
           RUN_EMPTY_SETUP_TEST=1 RUN_STUDENT_REGISTRATION_TEST=1 npx playwright test tests/first-run.spec.ts tests/student-registration.spec.ts
+      - name: Проверить резервную копию и восстановление четырёх БД
+        timeout-minutes: 8
+        run: |
+          backup="$(mktemp -d)/backup"
+          python3 scripts/backup_databases.py --project-name studyflow-first-run-ci --output "$backup"
+          python3 scripts/verify_database_backup.py "$backup"
+          python3 - "$backup/restore-verification.json" <<'PY'
+          import json, sys
+          from pathlib import Path
+          report = {entry["database"]: entry for entry in json.loads(Path(sys.argv[1]).read_text())}
+          assert set(report) == {"catalog", "planning", "published", "identity"}
+          assert all(entry["restored"] and entry["tables"] for entry in report.values())
+          assert report["identity"]["tables"]["users"] >= 3
+          PY
       - if: always()
         run: docker compose -p studyflow-first-run-ci logs && docker compose -p studyflow-first-run-ci down
       - if: failure()
