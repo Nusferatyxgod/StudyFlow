@@ -160,7 +160,7 @@ function App() {
       <ul className="lessons">{lessons.map(lesson => <li key={lesson.id}>
         <div className="lesson-time"><span className="lesson-day">{lesson.day}</span><strong>{lesson.startsAt}–{lesson.endsAt}</strong></div><div className="lesson-content">
         <div className="lesson-tags">
-          {lesson.kind && <span className="lesson-kind">{lessonKindLabel(lesson.kind, lesson.subject)}</span>}
+          {lesson.kind && <span className="lesson-kind">Вид занятия: {lessonKindLabel(lesson.kind, lesson.subject)}</span>}
           {lesson.replacementStatus === 'cancelled'
             ? <strong className="lesson-cancelled">Занятие отменено по данным источника</strong>
             : lesson.isReplacement && <strong className="lesson-replacement">Замена</strong>}
