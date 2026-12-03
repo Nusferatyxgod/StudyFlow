@@ -17,37 +17,19 @@ const labels: Record<Kind, string> = { rooms: 'Аудитории', groups: 'Г�
 const emptyData: Data = { rooms: [], groups: [], teachers: [], subjects: [], equipment: [] }
 function blank(): Draft { return { name: '', capacity: '', roomType: '', studentCount: '', code: '', equipmentIds: [], teacherIds: [], expectedTeacherIds: [], equipmentKnown: false } }
 
-const sessionKey = 'studyflow:session:v1'
-function readStoredSession(): Session | null {
-  try {
-    const raw = window.sessionStorage.getItem(sessionKey)
-    if (!raw) return null
-    const saved = JSON.parse(raw) as Session
-    if (typeof saved?.token === 'string' && saved.token && Number.isFinite(Date.parse(saved.user?.expiresAt)) && Date.parse(saved.user.expiresAt) > Date.now()) return saved
-    window.sessionStorage.removeItem(sessionKey)
-  } catch { /* The browser may block storage; in-memory sign-in still works. */ }
-  return null
-}
-function storeSession(value: Session | null) {
-  try {
-    if (value) window.sessionStorage.setItem(sessionKey, JSON.stringify(value))
-    else window.sessionStorage.removeItem(sessionKey)
-  } catch { /* Storage is optional; the server still checks the session. */ }
-}
-
 export default function CatalogPanel({ active, section: requestedSection, onSectionChange, onOpenSchedule }: {
   active: boolean; section: 'catalog' | 'planning'; onSectionChange: (section: 'catalog' | 'planning') => void; onOpenSchedule: () => void
 }) {
-  const [session, setSession] = useState<Session | null>(readStoredSession)
+  const [session, setSession] = useState<Session | null>(null)
+  const [restored, setRestored] = useState(false)
   const section = session?.user.role === 'student' ? 'catalog' : requestedSection
-  function updateSession(value: Session | null) { storeSession(value); setSession(value) }
   const [register, setRegister] = useState(false)
   const [displayName, setDisplayName] = useState('')
   const [confirmation, setConfirmation] = useState('')
   const [login, setLogin] = useState('')
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
-  const [loading, setLoading] = useState(() => session !== null)
+  const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
   const [data, setData] = useState<Data>(emptyData)
@@ -62,6 +44,17 @@ export default function CatalogPanel({ active, section: requestedSection, onSect
   const [teacherPage, setTeacherPage] = useState(1)
   const canEdit = session?.user.role === 'dispatcher' || session?.user.role === 'admin'
   useEffect(() => {
+    if (!active || restored) return
+    const controller = new AbortController()
+    // Remove the old tab-scoped credential; a fresh session comes from Identity.
+    try { window.sessionStorage.removeItem('studyflow:session:v1') } catch { /* Storage may be disabled. */ }
+    api<Session>('/api/auth/resume', { signal: controller.signal, cache: 'no-store' })
+      .then(result => { if (!controller.signal.aborted) { setLoading(true); setSession(result) } })
+      .catch(e => { if (!controller.signal.aborted && !(e instanceof ApiError && e.status === 401)) setError(errorMessage(e)) })
+      .finally(() => { if (!controller.signal.aborted) setRestored(true) })
+    return () => controller.abort()
+  }, [active, restored])
+  useEffect(() => {
     if (!session || !active) return
     const controller = new AbortController()
     Promise.all(kinds.map(async k => [k, await api<Entry[]>(`/api/catalog/${k}`, { signal: controller.signal }, session.token)] as const))
@@ -69,7 +62,7 @@ export default function CatalogPanel({ active, section: requestedSection, onSect
       .catch(e => {
         if (controller.signal.aborted) return
         setLoading(false); setError(errorMessage(e))
-        if (e instanceof ApiError && e.status === 401) { storeSession(null); setSession(null); setData(emptyData) }
+        if (e instanceof ApiError && e.status === 401) { setSession(null); setData(emptyData) }
       })
     return () => controller.abort()
   }, [session, active, refresh])
@@ -77,13 +70,13 @@ export default function CatalogPanel({ active, section: requestedSection, onSect
   function reload() { setLoading(true); setError(''); setRefresh(value => value + 1) }
   function failure(e: unknown) {
     setError(errorMessage(e))
-    if (e instanceof ApiError && e.status === 401) { updateSession(null); setData(emptyData); reset() }
+    if (e instanceof ApiError && e.status === 401) { setSession(null); setData(emptyData); reset() }
   }
   async function signIn(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setBusy(true); setError(''); setMessage('')
     try {
       const result = await api<Session>('/api/auth/login', { method: 'POST', body: JSON.stringify({ login, password }) })
-      setPassword(''); setLoading(true); updateSession(result); reset(); setSearch(''); setPage(1)
+      setPassword(''); setLoading(true); setSession(result); reset(); setSearch(''); setPage(1)
     } catch (e) { failure(e) }
     finally { setBusy(false) }
   }
@@ -109,7 +102,7 @@ export default function CatalogPanel({ active, section: requestedSection, onSect
     setBusy(true); setError('')
     try {
       await api('/api/auth/logout', { method: 'POST' }, session.token)
-      updateSession(null); setData(emptyData); setMessage('Вы вышли из системы.'); reset()
+      setSession(null); setData(emptyData); setMessage('Вы вышли из системы.'); reset()
     } catch (e) { failure(e) }
     finally { setBusy(false) }
   }
@@ -157,7 +150,7 @@ export default function CatalogPanel({ active, section: requestedSection, onSect
     <p>{session?.user.role === 'student' ? 'Опубликованные занятия доступны и без входа.' : session ? 'Управляйте данными и создавайте расписание в одном месте.' : 'Войдите в StudyFlow или создайте учётную запись студента.'}</p>
     {error && <p role="alert" className="error">{error}</p>}
     <p role="status" aria-live="polite">{message}</p>
-    {!session ? register ? <form onSubmit={registerStudent} className="card">
+    {!restored ? <p role="status">Проверяем вход…</p> : !session ? register ? <form onSubmit={registerStudent} className="card">
       <h2>Регистрация студента</h2>
       <p>Это отдельная учётная запись StudyFlow. Пароль от ДГТУ не нужен.</p>
       <label htmlFor="student-name">Имя</label><input id="student-name" autoComplete="name" value={displayName} onChange={e => setDisplayName(e.target.value)} required maxLength={80} disabled={busy} />
