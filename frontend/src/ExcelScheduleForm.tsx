@@ -58,7 +58,8 @@ export default function ExcelScheduleForm({ token, busy, onPreview }: {
     onPreview(body)
   }
 
-  return <details className="card"><summary>Загрузить расписание из Excel</summary>
+  return <details className="card import-source"><summary>Загрузить расписание из Excel</summary>
+    <p>Таблица .xlsx. Если нет своей, скачайте шаблон.</p>
     <form onSubmit={submit}><fieldset disabled={busy || reading}>
       <p>Выберите готовую книгу .xlsx или заполните шаблон.</p>
       <p><a href="/schedule-template.xlsx" download>Скачать шаблон Excel</a></p>

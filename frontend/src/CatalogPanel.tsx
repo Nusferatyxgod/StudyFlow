@@ -17,16 +17,37 @@ const labels: Record<Kind, string> = { rooms: 'Аудитории', groups: 'Г�
 const emptyData: Data = { rooms: [], groups: [], teachers: [], subjects: [], equipment: [] }
 function blank(): Draft { return { name: '', capacity: '', roomType: '', studentCount: '', code: '', equipmentIds: [], teacherIds: [], expectedTeacherIds: [], equipmentKnown: false } }
 
-export default function CatalogPanel({ onOpenSchedule }: { onOpenSchedule: () => void }) {
-  const [session, setSession] = useState<Session | null>(null)
-  const [section, setSection] = useState<'catalog' | 'planning'>('catalog')
+const sessionKey = 'studyflow:session:v1'
+function readStoredSession(): Session | null {
+  try {
+    const raw = window.sessionStorage.getItem(sessionKey)
+    if (!raw) return null
+    const saved = JSON.parse(raw) as Session
+    if (typeof saved?.token === 'string' && saved.token && Number.isFinite(Date.parse(saved.user?.expiresAt)) && Date.parse(saved.user.expiresAt) > Date.now()) return saved
+    window.sessionStorage.removeItem(sessionKey)
+  } catch { /* The browser may block storage; in-memory sign-in still works. */ }
+  return null
+}
+function storeSession(value: Session | null) {
+  try {
+    if (value) window.sessionStorage.setItem(sessionKey, JSON.stringify(value))
+    else window.sessionStorage.removeItem(sessionKey)
+  } catch { /* Storage is optional; the server still checks the session. */ }
+}
+
+export default function CatalogPanel({ active, section: requestedSection, onSectionChange, onOpenSchedule }: {
+  active: boolean; section: 'catalog' | 'planning'; onSectionChange: (section: 'catalog' | 'planning') => void; onOpenSchedule: () => void
+}) {
+  const [session, setSession] = useState<Session | null>(readStoredSession)
+  const section = session?.user.role === 'student' ? 'catalog' : requestedSection
+  function updateSession(value: Session | null) { storeSession(value); setSession(value) }
   const [register, setRegister] = useState(false)
   const [displayName, setDisplayName] = useState('')
   const [confirmation, setConfirmation] = useState('')
   const [login, setLogin] = useState('')
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(() => session !== null)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
   const [data, setData] = useState<Data>(emptyData)
@@ -41,28 +62,28 @@ export default function CatalogPanel({ onOpenSchedule }: { onOpenSchedule: () =>
   const [teacherPage, setTeacherPage] = useState(1)
   const canEdit = session?.user.role === 'dispatcher' || session?.user.role === 'admin'
   useEffect(() => {
-    if (!session) return
+    if (!session || !active) return
     const controller = new AbortController()
     Promise.all(kinds.map(async k => [k, await api<Entry[]>(`/api/catalog/${k}`, { signal: controller.signal }, session.token)] as const))
       .then(entries => { setData(Object.fromEntries(entries) as Data); setLoading(false) })
       .catch(e => {
         if (controller.signal.aborted) return
         setLoading(false); setError(errorMessage(e))
-        if (e instanceof ApiError && e.status === 401) setSession(null)
+        if (e instanceof ApiError && e.status === 401) { storeSession(null); setSession(null); setData(emptyData) }
       })
     return () => controller.abort()
-  }, [session, refresh])
+  }, [session, active, refresh])
   function reset() { setDraft(blank()); setEditing(null); setDeleting(null); setTeacherSearch(''); setTeacherPage(1) }
   function reload() { setLoading(true); setError(''); setRefresh(value => value + 1) }
   function failure(e: unknown) {
     setError(errorMessage(e))
-    if (e instanceof ApiError && e.status === 401) { setSession(null); setData(emptyData); reset() }
+    if (e instanceof ApiError && e.status === 401) { updateSession(null); setData(emptyData); reset() }
   }
   async function signIn(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setBusy(true); setError(''); setMessage('')
     try {
       const result = await api<Session>('/api/auth/login', { method: 'POST', body: JSON.stringify({ login, password }) })
-      setPassword(''); setLoading(true); setSession(result); setSection('catalog'); reset(); setSearch(''); setPage(1)
+      setPassword(''); setLoading(true); updateSession(result); reset(); setSearch(''); setPage(1)
     } catch (e) { failure(e) }
     finally { setBusy(false) }
   }
@@ -88,7 +109,7 @@ export default function CatalogPanel({ onOpenSchedule }: { onOpenSchedule: () =>
     setBusy(true); setError('')
     try {
       await api('/api/auth/logout', { method: 'POST' }, session.token)
-      setSession(null); setData(emptyData); setMessage('Вы вышли из системы.'); reset()
+      updateSession(null); setData(emptyData); setMessage('Вы вышли из системы.'); reset()
     } catch (e) { failure(e) }
     finally { setBusy(false) }
   }
@@ -132,7 +153,7 @@ export default function CatalogPanel({ onOpenSchedule }: { onOpenSchedule: () =>
   const teacherPages = Math.max(1, Math.ceil(matchingTeachers.length / 25))
   const visibleTeacherPage = Math.min(teacherPage, teacherPages)
   return <section aria-labelledby="catalog-title" className="catalog">
-    <h1 id="catalog-title">{session?.user.role === 'student' ? 'Кабинет студента' : session ? 'Рабочее пространство' : 'Справочники и вход'}</h1>
+    <h1 id="catalog-title">{session?.user.role === 'student' ? 'Кабинет студента' : session ? (section === 'planning' ? 'Составитель расписания' : 'Рабочее пространство') : 'Справочники и вход'}</h1>
     <p>{session?.user.role === 'student' ? 'Опубликованные занятия доступны и без входа.' : session ? 'Управляйте данными и создавайте расписание в одном месте.' : 'Войдите в StudyFlow или создайте учётную запись студента.'}</p>
     {error && <p role="alert" className="error">{error}</p>}
     <p role="status" aria-live="polite">{message}</p>
@@ -155,7 +176,7 @@ export default function CatalogPanel({ onOpenSchedule }: { onOpenSchedule: () =>
     </form> : <>
       {session.user.role === 'student' && <StudentProfile displayName={session.user.displayName} login={session.user.login} onOpenSchedule={onOpenSchedule} />}
       <div className="toolbar"><p>{session.user.displayName} · {canEdit ? 'Редактирование доступно' : 'Только просмотр'}</p><button onClick={signOut} disabled={busy}>Выйти</button></div>
-      <nav aria-label="Управление"><button aria-pressed={section === 'catalog'} onClick={() => setSection('catalog')}>{session.user.role === 'student' ? 'Справочники' : 'Управление справочниками'}</button> {session.user.role !== 'student' && <button aria-pressed={section === 'planning'} onClick={() => setSection('planning')}>Планирование</button>}</nav>
+      <nav aria-label="Управление"><button aria-pressed={section === 'catalog'} onClick={() => onSectionChange('catalog')}>{session.user.role === 'student' ? 'Справочники' : 'Управление справочниками'}</button> {session.user.role !== 'student' && <button aria-pressed={section === 'planning'} onClick={() => onSectionChange('planning')}>Планирование</button>}</nav>
       <div hidden={section !== 'planning'}>{session.user.role !== 'student' && section === 'planning' && <PlanningPanel session={session} data={data} loadingCatalog={loading} onCatalogApplied={reload} />}</div>
       <div hidden={section !== 'catalog'}>
       <nav aria-label="Справочники" className="tabs">{kinds.map(k => <button key={k} aria-pressed={kind === k} disabled={busy} onClick={() => { setKind(k); reset(); setSearch(''); setPage(1); setError(''); setMessage('') }}>{labels[k]}</button>)}</nav>

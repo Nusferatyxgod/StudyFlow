@@ -171,7 +171,7 @@ jobs:
           done
           curl -fsS http://localhost:5102/health/ready >/dev/null
           cd frontend
-          RUN_EMPTY_SETUP_TEST=1 RUN_STUDENT_REGISTRATION_TEST=1 npx playwright test tests/first-run.spec.ts tests/student-registration.spec.ts
+          RUN_EMPTY_SETUP_TEST=1 RUN_STUDENT_REGISTRATION_TEST=1 npx playwright test tests/first-run.spec.ts tests/student-registration.spec.ts tests/routes.spec.ts
       - name: Проверить резервную копию и восстановление четырёх БД
         timeout-minutes: 8
         run: |

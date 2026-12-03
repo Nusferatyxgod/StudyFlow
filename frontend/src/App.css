@@ -121,3 +121,10 @@ form input, form select { margin-bottom: .75rem; }select { max-width: 100%; }fie
 .calculation-trace { margin-top: 14px; border-top: 1px solid #d5def0; padding-top: 12px; }.calculation-trace h4 { margin: 0 0 6px; }.calculation-trace > p { font-size: 13px; }.calculation-trace ol { display: grid; gap: 9px; padding: 0; margin: 12px 0 0; list-style: none; }.calculation-trace li { border: 1px solid #dbe4f3; border-radius: 9px; background: #fff; padding: 11px; }.trace-time { color: #314988; font-weight: 700; font-size: 13px; }.trace-time span { color: #718096; font-weight: 400; }.trace-links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }.trace-links > span { display: grid; gap: 2px; flex: 1 1 150px; padding: 7px 9px; border-radius: 6px; background: #f2f5fb; }.trace-links small { color: #667691; }.trace-links strong { color: #263a5b; font-size: 13px; }
 
 .import-panel .error { white-space: pre-wrap; }
+
+.site-header nav { flex-wrap: wrap; }
+.workspace-links { margin-block-end: 1rem; }
+.workspace-links a { display: inline-flex; align-items: center; min-height: 44px; padding: .5rem .85rem; border: 1px solid #d5daee; border-radius: .6rem; color: #333e88; font-weight: 650; }
+.import-sources { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 19rem),1fr)); gap: .85rem; align-items: start; }
+.import-source { margin: 0 0 .75rem; min-width: 0; }
+.import-source h4, .import-source summary { margin: 0; font-size: 1rem; }

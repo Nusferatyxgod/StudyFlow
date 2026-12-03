@@ -162,15 +162,20 @@ export default function ImportPanel({ session, data, onCatalogApplied }: { sessi
   return <section aria-labelledby="import-title" className="import-panel">
     <h3 id="import-title">Импорт данных расписания</h3>
     <p>Загрузите снимок расписания или отдельные справочники. Группы, преподаватели, дисциплины и аудитории сохраняются в общем справочнике после просмотра и подтверждения ниже. Публикация требует отдельного подтверждения.</p>
-    {canEdit && <CatalogImportPanel key={view?.id ?? 'standalone'} session={session} data={data} sourceDraftId={view?.id} sourceNamespace={isExcel ? 'excel' : 'dgtu'} onApplied={() => { onCatalogApplied(); if (view) open(view.id) }} />}
     {error && <p role="alert" className="error">{error}</p>}
     <p role="status">{busy ? 'Обрабатываем архив или черновик…' : message}</p>
-    {canEdit && <form onSubmit={previewJson}>
-      <label>Папка снимка JSON 0.1<input aria-label="Папка снимка JSON 0.1" type="file" multiple ref={input => { input?.setAttribute('webkitdirectory', '') }} disabled={busy} onChange={e => setFolderFiles(Array.from(e.target.files ?? []))} /></label>
-      <p>Выберите папку, внутри которой лежат manifest.json, справочники, lessons.json, sources.json, collection-report.json и raw. Выбрано файлов: {folderFiles.length}.</p>
-      <button type="submit" disabled={busy || !folderFiles.length}>Предварительный просмотр JSON</button>
-    </form>}
-    {canEdit && <ExcelScheduleForm token={session.token} busy={busy} onPreview={previewExcel} />}
+    {canEdit && <div className="import-sources" aria-label="Формат расписания">
+      <ExcelScheduleForm token={session.token} busy={busy} onPreview={previewExcel} />
+      <form className="card import-source" onSubmit={previewJson}>
+        <h4>Загрузить расписание из JSON</h4>
+        <p>Если у вас готовая выгрузка, выберите папку целиком, не отдельные файлы.</p>
+        <label>Папка снимка JSON 0.1<input aria-label="Папка снимка JSON 0.1" type="file" multiple ref={input => { input?.setAttribute('webkitdirectory', '') }} disabled={busy} onChange={e => setFolderFiles(Array.from(e.target.files ?? []))} /></label>
+        <p>Выбрано файлов: {folderFiles.length}.</p>
+        <button type="submit" disabled={busy || !folderFiles.length}>Предварительный просмотр JSON</button>
+        <details><summary>Что должно быть в папке</summary><p>manifest.json, справочники, lessons.json, sources.json, collection-report.json и raw.</p></details>
+      </form>
+    </div>}
+    {canEdit && <CatalogImportPanel key={view?.id ?? 'standalone'} session={session} data={data} sourceDraftId={view?.id} sourceNamespace={isExcel ? 'excel' : 'dgtu'} onApplied={() => { onCatalogApplied(); if (view) open(view.id) }} />}
     <label>Сохранённые импорты<select aria-label="Сохранённые импорты" value={view?.id ?? ''} disabled={busy} onChange={e => { if (e.target.value) open(e.target.value) }}>
       <option value="">Выберите импорт</option>{list.map(item => <option key={item.id} value={item.id}>{item.name} · {item.state === 'draft' ? 'Черновик' : 'Предпросмотр'}</option>)}
     </select></label>
