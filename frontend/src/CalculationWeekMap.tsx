@@ -68,29 +68,26 @@ const failedCount = (group: WeekMapGroup) => group.unplaced ?? group.remaining
 const hasProblems = (group: WeekMapGroup) => Boolean(group.hasIssue || failedCount(group) > 0)
 const lessonStatus = (lesson: WeekMapLesson) => lesson.source === 'existing' ? 'Уже в расписании' : 'Предложено'
 
-function LessonCard({ lesson }: { lesson: WeekMapLesson }) {
-  const start = timeLabel(lesson.startsAt)
-  const end = timeLabel(lesson.endsAt)
-  return <details className={`cwm-lesson cwm-lesson--${lesson.source ?? 'proposed'}`}>
-    <summary>
-      <span className="cwm-lesson__time"><time dateTime={start}>{start}</time>–<time dateTime={end}>{end}</time></span>
-      <strong>{lesson.subject}</strong>
-      <span className="cwm-lesson__room">{lesson.room || 'Аудитория не указана'}</span>
-      <span className="cwm-lesson__status">{lessonStatus(lesson)}</span>
-      {lesson.capacityUnchecked && <span className="cwm-lesson__warning">Вместимость не проверена</span>}
-    </summary>
-    <dl className="cwm-lesson__details">
-      <dt>Преподаватель</dt><dd>{lesson.teacher || 'Не указан'}</dd>
-      <dt>Аудитория</dt><dd>{lesson.room || 'Не указана'}</dd>
-      {lesson.kind && <><dt>Вид занятия</dt><dd>{lesson.kind}</dd></>}
-    </dl>
-  </details>
+function LessonCard({ lesson, selected, inspectorId, onSelect }: {
+  lesson: WeekMapLesson; selected: boolean; inspectorId: string; onSelect: () => void
+}) {
+  const start = timeLabel(lesson.startsAt), end = timeLabel(lesson.endsAt)
+  return <button type="button" className={`cwm-lesson cwm-lesson--${lesson.source ?? 'proposed'}`}
+    aria-pressed={selected} aria-controls={inspectorId} onClick={onSelect}>
+    <span className="cwm-lesson__time"><time dateTime={start}>{start}</time>–<time dateTime={end}>{end}</time></span>
+    <strong>{lesson.subject}</strong>
+    <span className="cwm-lesson__room">{lesson.room || 'Аудитория не указана'}</span>
+    {lesson.capacityUnchecked && <span className="cwm-lesson__warning">Вместимость не проверена</span>}
+  </button>
 }
 
 export default function CalculationWeekMap({
   groups, groupId, onGroupChange, lessons, issues, weekStarts, onWeekChange, overlayStatus, faculties, facultyId, onFacultyChange,
 }: CalculationWeekMapProps) {
   const titleId = useId()
+  const inspectorId = useId()
+  const inspectorRef = useRef<HTMLElement | null>(null)
+  const [pickedLesson, setPickedLesson] = useState<{ key: string; group: number; week: string } | null>(null)
   const [onlyProblems, setOnlyProblems] = useState(false)
   const [groupQuery, setGroupQuery] = useState('')
   const [groupPage, setGroupPage] = useState<{ groupId: number; page: number } | null>(null)
@@ -122,6 +119,14 @@ export default function CalculationWeekMap({
   const overallIssues = issues.filter(issue => !issue.weekStart || !weekStartFor(issue.weekStart))
   const issuesVisible = [...weekIssues, ...overallIssues]
   const hasKnownExisting = lessons.some(lesson => lesson.source === 'existing')
+  const selectedLesson = pickedLesson?.group === groupId && pickedLesson.week === selectedWeek ?
+    lessons.find(lesson => lesson.key === pickedLesson.key && weekdayDates.includes(lesson.date)) : undefined
+  function selectLesson(lesson: WeekMapLesson) {
+    setPickedLesson({ key: lesson.key, group: groupId, week: selectedWeek })
+    if (window.matchMedia('(max-width: 62rem)').matches) {
+      requestAnimationFrame(() => inspectorRef.current?.focus())
+    }
+  }
 
   function toggleProblems(enabled: boolean) {
     setOnlyProblems(enabled)
@@ -147,6 +152,10 @@ export default function CalculationWeekMap({
         <h3 id={titleId}>Карта недели</h3>
         <p className="cwm-muted">Выберите группу и откройте занятие или причину, по которой его не удалось разместить.</p>
       </div>
+    </header>
+    <div className="cwm-workspace">
+    <aside className="cwm-sidebar" aria-label="Группы и фильтры">
+      <h4>Группы</h4>
       <div className="cwm-filters">
         {faculties && faculties.length > 0 && onFacultyChange && <label>
           Факультет
@@ -166,7 +175,6 @@ export default function CalculationWeekMap({
           Только группы с проблемами
         </label>
       </div>
-    </header>
 
     {groupCards.length > 0 ? <div className="cwm-groups" role="group" aria-label="Группы в расчёте">
       {groupCards.map(group => <button
@@ -190,6 +198,7 @@ export default function CalculationWeekMap({
       <span role="status">Страница {currentGroupPage + 1} из {groupPages} · найдено {matchingGroups.length}</span>
       <button type="button" disabled={currentGroupPage + 1 >= groupPages} onClick={() => setGroupPage({ groupId, page: currentGroupPage + 1 })}>Следующие группы</button>
     </nav>}
+    </aside>
 
     {showSchedule && selectedGroup && <div className="cwm-body">
       <div className="cwm-toolbar">
@@ -226,7 +235,7 @@ export default function CalculationWeekMap({
                 {day && <time dateTime={date}>{shortDate.format(day)}</time>}
               </h5>
               {dayLessons.length
-                ? dayLessons.map(lesson => <LessonCard key={lesson.key} lesson={lesson} />)
+                ? dayLessons.map(lesson => <LessonCard key={lesson.key} lesson={lesson} selected={selectedLesson?.key === lesson.key} inspectorId={inspectorId} onSelect={() => selectLesson(lesson)} />)
                 : <p className="cwm-day__empty">Нет занятий в данных расчёта</p>}
             </section>
           })}
@@ -235,6 +244,21 @@ export default function CalculationWeekMap({
       </>}
       {weekdayDates.length === 0 && <p className="cwm-empty">В результате нет дат для карты недели.</p>}
 
+    </div>}
+    {showSchedule && <aside id={inspectorId} ref={inspectorRef} tabIndex={-1} className="cwm-inspector" aria-label="Детали пары">
+      <h4>Детали пары</h4>
+      {selectedLesson ? <>
+        <p className="cwm-inspector__status">{lessonStatus(selectedLesson)}</p>
+        <p className="cwm-inspector__subject">{selectedLesson.subject}</p>
+        <dl className="cwm-lesson__details">
+          <dt>Когда</dt><dd>{shortDate.format(parseDate(selectedLesson.date)!)} · {timeLabel(selectedLesson.startsAt)}–{timeLabel(selectedLesson.endsAt)}</dd>
+          <dt>Преподаватель</dt><dd>{selectedLesson.teacher || 'Не указан'}</dd>
+          <dt>Аудитория</dt><dd>{selectedLesson.room || 'Не указана'}</dd>
+          {selectedLesson.kind && <><dt>Вид занятия</dt><dd>{selectedLesson.kind}</dd></>}
+        </dl>
+        {selectedLesson.capacityUnchecked && <p className="cwm-lesson__warning">Вместимость не проверена</p>}
+        {selectedLesson.source !== 'existing' && <p className="cwm-muted">Чтобы перенести пару, сохраните результат и откройте день группы в черновике.</p>}
+      </> : <p className="cwm-muted">Нажмите на пару в календаре, чтобы увидеть преподавателя, аудиторию и время.</p>}
       {issuesVisible.length > 0 && <section aria-label="Неразмещённые занятия" className="cwm-issues">
         <h4>Не удалось разместить</h4>
         {weekIssues.length > 0 && issuesList(weekIssues)}
@@ -243,6 +267,7 @@ export default function CalculationWeekMap({
           {issuesList(overallIssues)}
         </>}
       </section>}
-    </div>}
+    </aside>}
+    </div>
   </section>
 }
