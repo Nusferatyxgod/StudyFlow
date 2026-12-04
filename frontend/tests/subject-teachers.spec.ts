@@ -17,7 +17,7 @@ test('Преподаватели закрепляются через дисци�
       teacherIds.push((await response.json()).id)
     }
     await page.goto('/')
-    await page.getByRole('button', { name: 'Справочники и вход' }).click()
+    await page.getByRole('link', { name: 'Справочники и вход' }).click()
     await page.getByLabel('Логин', { exact: true }).fill('dispatcher')
     await page.getByLabel('Пароль', { exact: true }).fill(process.env.DISPATCHER_PASSWORD!)
     await page.getByRole('button', { name: 'Войти', exact: true }).click()

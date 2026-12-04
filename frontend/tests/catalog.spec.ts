@@ -6,7 +6,7 @@ test('Диспетчер добавляет, изменяет и удаляет 
   await page.screenshot({ path: '../output/playwright/public-schedule.png' })
   await page.getByRole('button', { name: 'Крупный текст' }).click()
   await expect(page.getByRole('button', { name: 'Крупный текст' })).toHaveAttribute('aria-pressed', 'true')
-  await page.getByRole('button', { name: 'Справочники и вход' }).click()
+  await page.getByRole('link', { name: 'Справочники и вход' }).click()
   await page.getByLabel('Логин', { exact: true }).fill('dispatcher')
   await page.getByLabel('Пароль', { exact: true }).fill(process.env.DISPATCHER_PASSWORD!)
   await page.getByRole('button', { name: 'Войти', exact: true }).click()

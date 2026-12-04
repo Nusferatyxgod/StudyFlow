@@ -16,6 +16,10 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install -r scripts/dgtu-requirements.txt
       - run: python -m unittest discover -s scripts -p 'test_*dgtu*.py'
+      - name: Проверить обезличенный снимок ДГТУ
+        run: python scripts/dgtu_public_archive.py verify
+      - name: Проверить обратимую упаковку 500 000 синтетических строк
+        run: python scripts/compact_dgtu_scale_check.py --rows 500000
   build:
     runs-on: ubuntu-latest
     steps:
@@ -69,12 +73,81 @@ jobs:
             output/playwright/planning-overview.png
             output/playwright/calendar-form.png
             output/playwright/workload-form.png
+            output/playwright/weekly-workload.png
+            output/playwright/calculation-week-overview.png
             output/playwright/study-plan-preview.png
             output/playwright/observed-hours-preview.png
             output/playwright/workload-duplicate-warning.png
             output/playwright/academic-hours-validation.png
             output/playwright/unverified-capacity.png
           if-no-files-found: error
+  background-jobs:
+    runs-on: ubuntu-latest
+    services:
+      job-test-db:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: job_test_only
+          POSTGRES_DB: jobs
+        ports: ['15432:5432']
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Проверить конкуренцию и контрольные точки PostgreSQL
+        env:
+          JOB_TEST_DATABASE: Host=localhost;Port=15432;Database=jobs;Username=postgres;Password=job_test_only
+        run: dotnet run --project services/SolverOracle --configuration Release -- --job-store
+      - name: Проверить составление 1 000 и 10 000 синтетических пар
+        run: dotnet run --project services/SolverOracle --configuration Release -- --partition-scale
+      - run: docker compose -p studyflow-jobs-ci --env-file .env.example up --build -d
+      - name: Проверить восстановление после завершения процесса
+        run: |
+          set -a
+          source .env.example
+          set +a
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://localhost:5102/health/ready && curl -fsS http://localhost:5104/health/ready && curl -fsS http://localhost:5101/health/ready && curl -fsS http://localhost:5103/health/ready; then break; fi
+            sleep 2
+          done
+          python3 scripts/background_jobs_check.py --project studyflow-jobs-ci
+          python3 scripts/partitioned_jobs_check.py --project studyflow-jobs-ci
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci && npx playwright install --with-deps chromium
+        working-directory: frontend
+      - name: Проверить сохранённый итог после повторного входа
+        run: |
+          set -a
+          source .env.example
+          set +a
+          cd frontend
+          RUN_BACKGROUND_JOB_TEST=1 npx playwright test tests/background-calculation.spec.ts tests/partitioned-calculation.spec.ts
+      - if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: background-calculation-preview
+          path: |
+            output/playwright/background-calculation.png
+            output/playwright/calculation-week-diagnosis.png
+            output/playwright/calculation-restriction-editor.png
+            output/playwright/calculation-rerun.png
+            output/playwright/calculation-comparison.png
+            output/playwright/partitioned-calculation.png
+          if-no-files-found: error
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: background-calculation-failure
+          path: frontend/test-results
+          if-no-files-found: ignore
+      - if: always()
+        run: docker compose -p studyflow-jobs-ci --env-file .env.example logs && docker compose -p studyflow-jobs-ci --env-file .env.example down
   first-run:
     # Отдельный runner и отдельный проект Compose: очистка только демоданных тестового стенда.
     runs-on: ubuntu-latest
@@ -100,7 +173,21 @@ jobs:
           done
           curl -fsS http://localhost:5102/health/ready >/dev/null
           cd frontend
-          RUN_EMPTY_SETUP_TEST=1 npx playwright test tests/first-run.spec.ts
+          RUN_EMPTY_SETUP_TEST=1 RUN_STUDENT_REGISTRATION_TEST=1 npx playwright test tests/first-run.spec.ts tests/student-registration.spec.ts tests/routes.spec.ts
+      - name: Проверить резервную копию и восстановление четырёх БД
+        timeout-minutes: 8
+        run: |
+          backup="$(mktemp -d)/backup"
+          python3 scripts/backup_databases.py --project-name studyflow-first-run-ci --output "$backup"
+          python3 scripts/verify_database_backup.py "$backup"
+          python3 - "$backup/restore-verification.json" <<'PY'
+          import json, sys
+          from pathlib import Path
+          report = {entry["database"]: entry for entry in json.loads(Path(sys.argv[1]).read_text())}
+          assert set(report) == {"catalog", "planning", "published", "identity"}
+          assert all(entry["restored"] and entry["tables"] for entry in report.values())
+          assert report["identity"]["tables"]["users"] >= 3
+          PY
       - if: always()
         run: docker compose -p studyflow-first-run-ci logs && docker compose -p studyflow-first-run-ci down
       - if: failure()
@@ -113,11 +200,20 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: first-run-preview
-          path: output/playwright/first-run-publication.png
+          path: |
+            output/playwright/first-run-publication.png
+            output/playwright/student-profile.png
+            output/playwright/student-experiment.png
+            output/playwright/student-experiment-calendar.png
+            output/playwright/dispatcher-week-map.png
+            output/playwright/dispatcher-compose-button.png
+            output/playwright/dispatcher-draft-move.png
           if-no-files-found: error
   scale-planning:
     # Все данные синтетические; отдельный runner и проект Compose.
     runs-on: ubuntu-latest
+    env:
+      COMPOSE_FILE: compose.yaml:infra/ci/compose-scale.yaml
     steps:
       - uses: actions/checkout@v4
       - run: cp .env.example .env
@@ -135,8 +231,41 @@ jobs:
           RUN_SCALE_TEST=1 python3 scripts/scale_planning_check.py
           RUN_SCALE_TEST=1 python3 scripts/cp_sat_scale_check.py
           RUN_PUBLIC_SCALE_TEST=1 python3 scripts/public_projection_migration_check.py
+      - name: Опубликовать 500 000 строк и проверить поиск
+        run: |
+          set -a
+          source .env
+          set +a
           RUN_PUBLIC_SCALE_TEST=1 python3 scripts/public_search_scale_check.py
-          RUN_PUBLIC_SCALE_TEST=1 python3 scripts/large_planning_publication_check.py
+      - name: Перезапустить только тестовые сервисы, сохранив снимок
+        run: |
+          docker compose -p studyflow-scale-ci restart published-db planning-db
+          for attempt in $(seq 1 60); do
+            if docker compose -p studyflow-scale-ci exec -T published-db pg_isready -U studyflow -d published >/dev/null && docker compose -p studyflow-scale-ci exec -T planning-db pg_isready -U studyflow -d planning >/dev/null; then break; fi
+            sleep 2
+          done
+          docker compose -p studyflow-scale-ci exec -T published-db pg_isready -U studyflow -d published
+          docker compose -p studyflow-scale-ci exec -T planning-db pg_isready -U studyflow -d planning
+          docker compose -p studyflow-scale-ci restart published planning
+          for attempt in $(seq 1 60); do
+            if curl -fsS --max-time 3 http://127.0.0.1:5103/health/ready >/dev/null && curl -fsS --max-time 3 http://127.0.0.1:5102/health/ready >/dev/null; then break; fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:5103/health/ready >/dev/null
+          curl -fsS http://127.0.0.1:5102/health/ready >/dev/null
+      - name: Добавить и перенести одну пару поверх 500 000 строк
+        run: |
+          set -a
+          source .env
+          set +a
+          RUN_PUBLIC_SCALE_TEST=1 python3 scripts/large_planning_publication_check.py &
+          test_pid=$!
+          while kill -0 "$test_pid" 2>/dev/null; do
+            free -m
+            docker stats --no-stream --format '{{.Name}} {{.MemUsage}}'
+            sleep 10
+          done
+          wait "$test_pid"
       - if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -145,3 +274,16 @@ jobs:
           if-no-files-found: ignore
       - if: always()
         run: docker compose -p studyflow-scale-ci logs && docker compose -p studyflow-scale-ci down
+
+  windows-compose-package:
+    needs: [build, first-run, dgtu-collector, scale-planning, background-jobs]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Собрать локальный комплект без рабочих данных
+        run: python3 scripts/package_local_release.py --commit HEAD --output-dir "$RUNNER_TEMP/studyflow-compose"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studyflow-compose-windows
+          path: ${{ runner.temp }}/studyflow-compose/
+          if-no-files-found: error

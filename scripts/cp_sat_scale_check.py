@@ -130,3 +130,69 @@ try:
 finally:
     db("DELETE FROM imported_drafts WHERE id='" + external_id + "';")
 print('Внешняя занятость: 600 интервалов отсечены до перебора 65 аудиторий без достижения лимита.', flush=True)
+
+# Семестр одной группы: 8 нагрузок по 16 пар, 6 допустимых преподавателей,
+# 20 подходящих аудиторий, 128 интервалов. Все данные синтетические.
+semester_start = dt.date(2034, 9, 4)
+semester_end = semester_start + dt.timedelta(weeks=16, days=-1)
+semester_group = entry('groups', 'Тест семестра: группа', studentCount=24)
+semester_subject = entry('subjects', 'Тест семестра: дисциплина', code='SEMESTER-FACTOR')
+semester_equipment = entry('equipment', 'Тест семестра: оборудование')
+semester_teachers = [entry('teachers', f'Тест семестра: преподаватель {i}', subjectIds=[semester_subject]) for i in range(6)]
+semester_rooms = [entry('rooms', f'Тест семестра: аудитория {i:02}', capacity=30, roomType='Лекционная', equipmentIds=[semester_equipment], equipmentKnown=True) for i in range(20)]
+semester_slots = [{'weekday': day, 'startsAt': start, 'endsAt': end}
+                  for day in range(1, 5) for start, end in [('09:00', '10:30'), ('10:45', '12:15')]]
+semester_calendar = planning('calendars', {'name': 'Синтетический семестр: 16 недель', 'from': str(semester_start), 'to': str(semester_end), 'slots': semester_slots, 'excludedDates': [], 'weeks': []})
+semester_ids = []
+for i in range(8):
+    item = planning('workload', {'kind': f'Практика {i}', 'subjectId': semester_subject, 'participants': [{'groupId': semester_group, 'subgroup': 0}],
+                                'teacherIds': semester_teachers, 'from': str(semester_start), 'to': str(semester_end), 'lessonCount': 16,
+                                'durationMinutes': 90, 'equipmentIds': [semester_equipment], 'maxPerWeek': 1, 'weekLabels': []})
+    semester_ids.append(item['id'])
+public_before = call('GET', '/api/public/version')['revision']
+started = time.perf_counter()
+semester = call('POST', '/api/planning/workload-calculation/preview',
+                {'calendarId': semester_calendar['id'], 'workloadIds': semester_ids, 'spreadAcrossDays': True, 'preferEarlier': True}, token)
+semester_seconds = round(time.perf_counter() - started, 3)
+assert len(semester['placed']) == 128 and not semester['unplaced'], semester
+diagnostic = semester['searchReport']['diagnostics']
+assert diagnostic['outcome'] in ('optimal', 'feasible'), diagnostic
+assert diagnostic['earlyChecks'] == 8 * 128 * 6 and diagnostic['candidatesChecked'] == 8 * 128 * 20, diagnostic
+counts, weekly, used_slots = {}, {}, set()
+for lesson in semester['placed']:
+    wid = lesson['workloadId']
+    date = dt.date.fromisoformat(lesson['date'])
+    assert wid in semester_ids and lesson['subjectId'] == semester_subject
+    assert lesson['participants'] == [{'groupId': semester_group, 'subgroup': 0}]
+    assert lesson['teacherId'] in semester_teachers and lesson['roomId'] in semester_rooms and not lesson['capacityUnchecked']
+    assert lesson['equipmentIds'] == [semester_equipment]
+    assert semester_start <= date <= semester_end and 1 <= date.isoweekday() <= 4
+    assert (lesson['startsAt'][:5], lesson['endsAt'][:5]) in [('09:00', '10:30'), ('10:45', '12:15')]
+    key = (date, lesson['startsAt'])
+    assert key not in used_slots, lesson
+    used_slots.add(key)
+    counts[wid] = counts.get(wid, 0) + 1
+    week = (wid, date - dt.timedelta(days=date.weekday()))
+    weekly[week] = weekly.get(week, 0) + 1
+assert set(counts) == set(semester_ids) and all(count == 16 for count in counts.values()), counts
+assert len(weekly) == 128 and all(count == 1 for count in weekly.values()), weekly
+semester_draft = call('POST', f"/api/planning/workload-calculation/{semester['calculationId']}/apply", token=token)
+assert semester_draft['lessons'] == 128, semester_draft
+call('POST', f"/api/planning/workload-calculation/{semester['calculationId']}/apply", token=token, expected=409)
+saved_drafts = call('GET', '/api/planning/generated-drafts', token=token)
+assert sum(draft['id'] == semester_draft['id'] for draft in saved_drafts) == 1, saved_drafts
+remainder = call('POST', '/api/planning/workload-calculation/preview',
+                 {'calendarId': semester_calendar['id'], 'workloadIds': semester_ids}, token)
+assert not remainder['placed'] and not remainder['unplaced'], remainder
+assert call('GET', '/api/public/version')['revision'] == public_before
+report = json.loads(report_path.read_text(encoding='utf-8'))
+report['semester_factorization'] = {
+    'synthetic': True, 'weeks': 16, 'workloads': 8, 'placed': 128,
+    'cartesianCombinationsBefore': 8 * 128 * 6 * 20,
+    'teacherChecks': diagnostic['earlyChecks'], 'roomChecks': diagnostic['candidatesChecked'],
+    'solverOutcome': diagnostic['outcome'], 'previewSeconds': semester_seconds,
+    'independentCheck': 'passed', 'savedDraft': True, 'idempotentApply': True,
+    'recalculationRemaining': 0, 'automaticPublication': 'none'
+}
+report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
+print(json.dumps(report['semester_factorization'], ensure_ascii=False), flush=True)

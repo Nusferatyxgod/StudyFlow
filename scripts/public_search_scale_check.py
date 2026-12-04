@@ -13,6 +13,9 @@ if os.environ.get('GITHUB_ACTIONS') != 'true' or os.environ.get('RUN_PUBLIC_SCAL
     raise SystemExit('Тест публикует данные и разрешён только на отдельном runner GitHub Actions.')
 BASE = 'http://localhost:5103'
 KEY = os.environ['PUBLICATION_KEY']
+SNAPSHOT_ROWS = 500_000
+PAGE_SIZE = 50
+ROWS_PER_DATE = SNAPSHOT_ROWS // 20
 
 def request(method, path, payload=None, expected=200, internal=False):
     headers = {'Content-Type': 'application/json'}
@@ -36,11 +39,11 @@ assert request('GET', '/api/public/version')['revision'] == 0
 assert 'демонстрационное расписание' in request('GET', '/api/public/notice')['notice']
 rows = []
 start = date(2027, 9, 6)
-for number in range(1, 340001):
+for number in range(1, SNAPSHOT_ROWS + 1):
     group = f'Тест группа {number % 300:03}'
     day = (start + timedelta(days=number % 20)).isoformat()
     subject = 'Тест 100% литерал' if number == 1 else 'Тест _ литерал' if number == 2 else 'Тест дисциплина'
-    if number == 340000:
+    if number == SNAPSHOT_ROWS:
         group, subject = 'Тест атомарности', 'Тест атомарности'
     row = {'id': number, 'group': group, 'day': day, 'startsAt': '09:00', 'endsAt': '10:30', 'subject': subject, 'teacher': f'Тест преподаватель {number % 40:02}', 'room': f'Тест аудитория {number % 20:02}', 'date': day}
     if number % 20 == 0:
@@ -50,11 +53,15 @@ snapshot = {'revision': 1, 'timeZone': 'Europe/Moscow', 'lessons': rows, 'groups
 started = time.perf_counter()
 request('PUT', '/api/internal/snapshot', snapshot, internal=True)
 write_seconds = round(time.perf_counter() - started, 3)
+# Лимит включительно: 500 000 приняты, 500 001 отклонена без смены версии.
+extra = {**rows[0], 'id': SNAPSHOT_ROWS + 1}
+request('PUT', '/api/internal/snapshot', {**snapshot, 'revision': 2, 'baseRevision': 1, 'lessons': [*rows, extra]}, expected=400, internal=True)
+assert request('GET', '/api/public/version')['revision'] == 1
 # Выборка занятости возвращает только запрошенные даты и согласованную версию.
 request('POST', '/api/internal/occupancy', [start.isoformat()], expected=401)
 request('POST', '/api/internal/occupancy', ['ошибка'], expected=400, internal=True)
 occupied = request('POST', '/api/internal/occupancy', [start.isoformat()], internal=True)
-assert occupied['revision'] == 1 and len(occupied['lessons']) == 17000
+assert occupied['revision'] == 1 and len(occupied['lessons']) == ROWS_PER_DATE
 assert all(lesson['date'] == start.isoformat() for lesson in occupied['lessons'])
 assert request('POST', '/api/internal/occupancy', [], internal=True)['lessons'] == []
 assert request('GET', '/api/public/notice')['notice'] is None
@@ -63,17 +70,17 @@ resources = request('GET', '/api/public/resources?kind=groups')
 assert 'Тест группа без занятий' in resources and 'Тест общий поток' in resources
 assert search(query='%')['total'] == 1
 assert search(query='_')['total'] == 1
-assert search(query='тест дисциплина')['total'] == 339997
-assert search(query='ТЕСТ ДИСЦИПЛИНА')['total'] == 339997
-assert search(resources=['Тест общий поток'])['total'] == 17000
-assert len(request('GET', '/api/public/schedule?' + urllib.parse.urlencode({'group': 'Тест общий поток'}))) == 17000
+assert search(query='тест дисциплина')['total'] == SNAPSHOT_ROWS - 3
+assert search(query='ТЕСТ ДИСЦИПЛИНА')['total'] == SNAPSHOT_ROWS - 3
+assert search(resources=['Тест общий поток'])['total'] == ROWS_PER_DATE
+assert len(request('GET', '/api/public/schedule?' + urllib.parse.urlencode({'group': 'Тест общий поток'}))) == ROWS_PER_DATE
 assert search(resources=['Тест группа без занятий'])['total'] == 0
-assert search(resources=['Тест общий поток', 'Тест группа 000'])['total'] == 17000
+assert search(resources=['Тест общий поток', 'Тест группа 000'])['total'] == ROWS_PER_DATE
 first = search(page=1)
-last = search(page=6800)
-assert first['total'] == 340000 and len(first['lessons']) == 50
-assert last['total'] == 340000 and len(last['lessons']) == 50
-assert search(page=6801)['total'] == 340000 and not search(page=6801)['lessons']
+last = search(page=SNAPSHOT_ROWS // PAGE_SIZE)
+assert first['total'] == SNAPSHOT_ROWS and len(first['lessons']) == 50
+assert last['total'] == SNAPSHOT_ROWS and len(last['lessons']) == 50
+assert request('GET', f'/api/public/search?kind=groups&page={SNAPSHOT_ROWS // PAGE_SIZE + 1}', expected=400) is None
 started = time.perf_counter()
 for _ in range(5):
     result = search(kind='teachers', resources=['Тест преподаватель 01'])
@@ -82,7 +89,7 @@ read_seconds = round((time.perf_counter() - started) / 5, 3)
 # Идемпотентный повтор и устаревшая базовая версия не меняют опубликованное состояние.
 request('PUT', '/api/internal/snapshot', snapshot, internal=True)
 request('PUT', '/api/internal/snapshot', {'revision': 2, 'baseRevision': 0, 'timeZone': 'Europe/Moscow', 'lessons': []}, expected=409, internal=True)
-assert search()['total'] == 340000
+assert search()['total'] == SNAPSHOT_ROWS
 
 stop = threading.Event()
 observations = []
@@ -103,5 +110,5 @@ with ThreadPoolExecutor(max_workers=2) as pool:
         future.result()
 assert observations and search(query='Тест атомарности')['total'] == 0
 assert request('GET', '/api/public/notice')['notice'] == 'Новая версия'
-assert search()['total'] == 339999
-print(json.dumps({'syntheticLessons': 340000, 'initialPublishSeconds': write_seconds, 'averageFilteredSearchSeconds': read_seconds, 'concurrentReads': len(observations), 'newRevision': 2, 'correctness': 'passed'}, ensure_ascii=False), flush=True)
+assert search()['total'] == SNAPSHOT_ROWS - 1
+print(json.dumps({'syntheticLessons': SNAPSHOT_ROWS, 'initialPublishSeconds': write_seconds, 'averageFilteredSearchSeconds': read_seconds, 'concurrentReads': len(observations), 'newRevision': 2, 'correctness': 'passed'}, ensure_ascii=False), flush=True)

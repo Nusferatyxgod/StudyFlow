@@ -1,3 +1,24 @@
+if (args is ["--dgtu-snapshot", var inputPath, var outputPath, var seconds])
+{
+    DgtuSnapshotChecks.Run(inputPath, outputPath, int.Parse(seconds));
+    return;
+}
+
+if (args.Contains("--partition-scale"))
+{
+    PartitionedScaleChecks.Run();
+    return;
+}
+if (args.Contains("--job-store"))
+{
+    await CalculationJobChecks.Store(Environment.GetEnvironmentVariable("JOB_TEST_DATABASE") ?? throw new Exception("JOB_TEST_DATABASE is required"));
+    return;
+}
+OccupancyIndexChecks.Run();
+CalculationValidationChecks.Run();
+WeekDiagnosisChecks.Run();
+PartitionedCalculationChecks.Run();
+CalculationJobChecks.Pure();
 // Независимый полный перебор маленьких синтетических задач для проверки CP-SAT.
 var random = new Random(17041);
 var monday = new DateOnly(2028, 3, 6);
@@ -129,6 +150,7 @@ var limitLesson = new CalculatedLesson(11, 1, 1, "Практика", [new(1, 0)]
 var leftovers = WorkloadCalculation.UnplacedAfterLimit(limitWorkloads, new() { [11] = 1, [13] = 1 }, [limitLesson], [new(12, 2, "Известная причина")]);
 if (leftovers.Count != 2 || leftovers[0].WorkloadId != 11 || leftovers[0].Count != 1 || !leftovers[0].Reason.Contains("не полностью") || leftovers[1] != new UnplacedWorkload(12, 2, "Известная причина"))
     throw new Exception("При остановке поиска неверно рассчитан остаток нагрузки или потеряна известная причина.");
+FactoredSearchChecks.Run();
 Console.WriteLine($"CP-SAT и независимый полный перебор совпали: {comparisons} синтетических задач.");
 
 static int CountGaps(IEnumerable<Choice> choices, (DateOnly Date, TimeOnly Start, TimeOnly End)[] slots, IEnumerable<OccupiedLesson> external, IEnumerable<WorkloadItem> workloads)

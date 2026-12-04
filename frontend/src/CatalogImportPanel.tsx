@@ -12,10 +12,10 @@ function describe(kind: keyof Data, entry: Input | null) {
   if (!entry) return 'Нет записи'
   return `${entry.name}${kind === 'rooms' ? ` · мест: ${entry.capacity ?? 'неизвестно'} · тип: ${entry.roomType ?? 'неизвестен'} · оснащение ${entry.equipmentKnown ? 'подтверждено' : 'неизвестно'}` : kind === 'groups' ? ` · студентов: ${entry.studentCount ?? 'неизвестно'}` : kind === 'subjects' ? ` · код: ${entry.code ?? 'неизвестен'}` : ''}`
 }
-export default function CatalogImportPanel({ session, data, onApplied, sourceDraftId }: { session: Session; data: Data; onApplied: () => void; sourceDraftId?: string }) {
+export default function CatalogImportPanel({ session, data, onApplied, sourceDraftId, sourceNamespace = 'dgtu' }: { session: Session; data: Data; onApplied: () => void; sourceDraftId?: string; sourceNamespace?: string }) {
   const [files, setFiles] = useState<File[]>([])
   const [selectedFiles, setSelectedFiles] = useState<string[]>([])
-  const [namespace, setNamespace] = useState('dgtu')
+  const [namespace, setNamespace] = useState(sourceNamespace)
   const [choices, setChoices] = useState<Record<string, number>>({})
   const [plan, setPlan] = useState<Plan | null>(null)
   const [changed, setChanged] = useState(false)

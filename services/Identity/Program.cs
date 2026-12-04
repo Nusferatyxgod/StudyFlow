@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Identity;
 using Npgsql;
@@ -15,20 +16,45 @@ builder.Services.AddRateLimiter(options =>
     options.AddPolicy("login", context => RateLimitPartition.GetFixedWindowLimiter(
         context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 20, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    options.AddPolicy("register", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 6, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
 });
+const string browserSessionCookie = "studyflow_session";
 var app = builder.Build();
 app.UseExceptionHandler();
 app.UseRateLimiter();
 app.MapDatabaseHealth();
 await app.MigrateAsync(typeof(Accounts).Assembly);
 await app.Services.GetRequiredService<Accounts>().SeedAsync(builder.Configuration);
+app.MapPost("/api/auth/register", async Task<IResult> (RegisterInput input, Accounts accounts, HttpContext context, CancellationToken ct) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    var login = input.Login?.Trim().ToLowerInvariant();
+    var displayName = input.DisplayName?.Trim();
+    if (login is null || login.Length is < 3 or > 32 || !Regex.IsMatch(login, @"\A[a-z0-9][a-z0-9_.-]*\z", RegexOptions.CultureInvariant))
+        return Results.BadRequest(new { message = "Логин: 3–32 символа, латинские буквы, цифры, точка, дефис или подчёркивание. Первый символ — буква или цифра." });
+    if (login is "admin" or "dispatcher" or "student")
+        return Results.Conflict(new { message = "Этот логин недоступен." });
+    if (string.IsNullOrWhiteSpace(displayName) || displayName.Length > 80 || displayName.Any(char.IsControl))
+        return Results.BadRequest(new { message = "Укажите имя длиной до 80 символов." });
+    if (input.Password is not { Length: >= 12 and <= 256 } password || string.IsNullOrWhiteSpace(password))
+        return Results.BadRequest(new { message = "Пароль должен содержать от 12 до 256 символов." });
+    return await accounts.RegisterStudentAsync(login, displayName, password, ct)
+        ? Results.StatusCode(StatusCodes.Status201Created)
+        : Results.Conflict(new { message = "Этот логин недоступен." });
+}).RequireRateLimiting("register");
 app.MapPost("/api/auth/login", async Task<IResult> (LoginInput input, Accounts accounts, HttpContext context, CancellationToken ct) =>
 {
     context.Response.Headers.CacheControl = "no-store";
     if (string.IsNullOrWhiteSpace(input.Login) || input.Login.Length > 100 || string.IsNullOrEmpty(input.Password) || input.Password.Length > 256)
         return Results.BadRequest(new { message = "Введите логин и пароль." });
     var result = await accounts.LoginAsync(input.Login.Trim().ToLowerInvariant(), input.Password, ct);
-    return result is null ? Results.Json(new { message = "Неверный логин или пароль." }, statusCode: 401) : Results.Ok(result);
+    if (result is null) return Results.Json(new { message = "Неверный логин или пароль." }, statusCode: 401);
+    var cookie = BrowserSessionOptions(context);
+    cookie.Expires = new DateTimeOffset(DateTime.SpecifyKind(result.User.ExpiresAt, DateTimeKind.Utc));
+    context.Response.Cookies.Append(browserSessionCookie, result.Token, cookie);
+    return Results.Ok(result);
 }).RequireRateLimiting("login");
 app.MapGet("/api/auth/session", async Task<IResult> (HttpContext context, Accounts accounts, CancellationToken ct) =>
 {
@@ -36,14 +62,38 @@ app.MapGet("/api/auth/session", async Task<IResult> (HttpContext context, Accoun
     var session = await accounts.GetSessionAsync(context.Request.Headers.Authorization.ToString(), ct);
     return session is null ? Results.Unauthorized() : Results.Ok(session);
 });
+// Only restore a browser session on this auth endpoint. Protected APIs still use explicit Bearer authentication.
+app.MapGet("/api/auth/resume", async Task<IResult> (HttpContext context, Accounts accounts, CancellationToken ct) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    if (context.Request.Headers.TryGetValue("Sec-Fetch-Site", out var site) &&
+        !string.Equals(site.ToString(), "same-origin", StringComparison.OrdinalIgnoreCase))
+        return Results.Unauthorized();
+    if (!context.Request.Cookies.TryGetValue(browserSessionCookie, out var token)) return Results.Unauthorized();
+    var session = await accounts.GetSessionAsync("Bearer " + token, ct);
+    if (session is null)
+    {
+        context.Response.Cookies.Delete(browserSessionCookie, BrowserSessionOptions(context));
+        return Results.Unauthorized();
+    }
+    return Results.Ok(new LoginResult(token, session));
+});
 app.MapPost("/api/auth/logout", async Task<IResult> (HttpContext context, Accounts accounts, CancellationToken ct) =>
 {
     var token = Accounts.ReadToken(context.Request.Headers.Authorization.ToString());
     if (token is null) return Results.Unauthorized();
     await accounts.LogoutAsync(token, ct);
+    if (context.Request.Cookies.TryGetValue(browserSessionCookie, out var browserToken) &&
+        string.Equals(token, browserToken, StringComparison.OrdinalIgnoreCase))
+        context.Response.Cookies.Delete(browserSessionCookie, BrowserSessionOptions(context));
     return Results.NoContent();
 });
 app.Run();
+static CookieOptions BrowserSessionOptions(HttpContext context) => new()
+{
+    HttpOnly = true, SameSite = SameSiteMode.Strict, Secure = context.Request.IsHttps, Path = "/api/auth", IsEssential = true
+};
+record RegisterInput(string? Login, string? DisplayName, string? Password);
 record LoginInput(string? Login, string? Password);
 record SessionUser(int Id, string Login, string DisplayName, string Role, DateTime ExpiresAt);
 record LoginResult(string Token, SessionUser User);
@@ -62,6 +112,14 @@ class Accounts(NpgsqlDataSource source, PasswordHasher<string> hasher)
             cmd.Parameters.AddWithValue(hasher.HashPassword(login, password)); cmd.Parameters.AddWithValue(role);
             await cmd.ExecuteNonQueryAsync();
         }
+    }
+    public async Task<bool> RegisterStudentAsync(string login, string displayName, string password, CancellationToken ct)
+    {
+        await using var cmd = source.CreateCommand("INSERT INTO users(login,display_name,password_hash,role) VALUES ($1,$2,$3,'student') ON CONFLICT(login) DO NOTHING");
+        cmd.Parameters.AddWithValue(login);
+        cmd.Parameters.AddWithValue(displayName);
+        cmd.Parameters.AddWithValue(hasher.HashPassword(login, password));
+        return await cmd.ExecuteNonQueryAsync(ct) == 1;
     }
     public async Task<LoginResult?> LoginAsync(string login, string password, CancellationToken ct)
     {

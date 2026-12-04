@@ -30,6 +30,47 @@ sealed class ImportStore(NpgsqlDataSource source, CatalogClient catalog, Occupan
         var document = JsonDatasetImport.Parse(files, ct);
         return await SavePreview(JsonDatasetImport.Pack(files), document, http, ct);
     }
+    public async Task<IResult> ExcelInspect(HttpContext http, CancellationToken ct)
+    {
+        var (file, _, form) = await ReadExcel(http, ct);
+        var sheet = ExcelScheduleSheet.Read(file, ct, ExcelOptions(form), inspect: true);
+        return Results.Ok(new { sheet.Sheets, sheet.Name, sheet.HeaderRow, sheet.Columns,
+            required = ExcelScheduleSheet.Required, optional = ExcelScheduleSheet.Optional });
+    }
+
+    public async Task<IResult> ExcelPreview(HttpContext http, CancellationToken ct)
+    {
+        var (file, name, form) = await ReadExcel(http, ct);
+        var (document, archive) = ExcelScheduleImport.Parse(file, name, ct, ExcelOptions(form));
+        return await SavePreview(archive, document, http, ct);
+    }
+
+    private static async Task<(byte[] File, string Name, IFormCollection Form)> ReadExcel(HttpContext http, CancellationToken ct)
+    {
+        if (!http.Request.HasFormContentType) throw new InvalidDataException("Выберите книгу .xlsx.");
+        var form = await http.Request.ReadFormAsync(ct);
+        var file = form.Files.GetFile("file");
+        if (form.Files.Count != 1 || file is null || file.Length is 0 or > ExcelScheduleSheet.MaxBytes ||
+            !string.Equals(Path.GetExtension(file.FileName), ".xlsx", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Выберите одну книгу .xlsx размером до 16 МиБ.");
+        using var buffer = new MemoryStream();
+        await file.CopyToAsync(buffer, ct);
+        return (buffer.ToArray(), Path.GetFileName(file.FileName.Replace('\\', '/')), form);
+    }
+
+    private static ExcelScheduleSheet.Options? ExcelOptions(IFormCollection form)
+    {
+        if (!form.ContainsKey("sheet") && !form.ContainsKey("headerRow") && !form.ContainsKey("mapping")) return null;
+        var sheet = form["sheet"].ToString();
+        var mappingJson = form["mapping"].ToString();
+        if (sheet.Length > 100 || mappingJson.Length > 4000 ||
+            !int.TryParse(form["headerRow"].ToString(), NumberStyles.None, CultureInfo.InvariantCulture, out var headerRow))
+            throw new InvalidDataException("Проверьте лист, номер строки заголовков и сопоставление.");
+        var mapping = string.IsNullOrEmpty(mappingJson) ? null : JsonSerializer.Deserialize<Dictionary<string, string>>(mappingJson, Json)
+            ?? throw new InvalidDataException("Сопоставление должно быть набором полей и столбцов.");
+        return new(sheet, headerRow, mapping);
+    }
+
     private async Task<IResult> SavePreview(byte[] bytes, ImportDocument document, HttpContext http, CancellationToken ct)
     {
         var data = await catalog.ReadAsync(http, ct);
@@ -42,7 +83,9 @@ sealed class ImportStore(NpgsqlDataSource source, CatalogClient catalog, Occupan
         insert.Parameters.AddWithValue(id); insert.Parameters.AddWithValue(hash);
         insert.Parameters.AddWithValue(NpgsqlDbType.Bytea, bytes);
         insert.Parameters.AddWithValue(NpgsqlDbType.Jsonb, JsonSerializer.Serialize(document, Json));
-        insert.Parameters.AddWithValue($"ДГТУ {document.Metadata.GetProperty("academicYear").GetString()}");
+        insert.Parameters.AddWithValue(DgtuImport.IsExcel(document)
+            ? $"Excel {document.Metadata.GetProperty("dateRange").GetProperty("from").GetString()}"
+            : $"ДГТУ {document.Metadata.GetProperty("academicYear").GetString()}");
         await insert.ExecuteNonQueryAsync(ct);
         await using var read = source.CreateCommand("SELECT id FROM imported_drafts WHERE archive_sha256=$1");
         read.Parameters.AddWithValue(hash);

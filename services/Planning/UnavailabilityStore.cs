@@ -15,25 +15,43 @@ sealed class UnavailabilityStore(NpgsqlDataSource source, CatalogClient catalog)
         await using var connection = await source.OpenConnectionAsync(ct);
         return Results.Ok(await Read(connection, null, ct));
     }
+    public async Task<IResult> Find(int id, CancellationToken ct)
+    {
+        await using var cmd = source.CreateCommand("SELECT id,version,payload::text FROM resource_unavailability WHERE id=$1");
+        cmd.Parameters.AddWithValue(id);
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct) ? Results.Ok(ReadRow(reader))
+            : Results.NotFound(new { message = "Ограничение удалено или не найдено. Запустите новый расчёт." });
+    }
+
+    private static UnavailabilityItem ReadRow(NpgsqlDataReader reader) =>
+        new(reader.GetInt32(0), reader.GetInt32(1), JsonSerializer.Deserialize<ResourceUnavailability>(reader.GetString(2), Json)!);
+
     internal static async Task<List<UnavailabilityItem>> Read(NpgsqlConnection connection, NpgsqlTransaction? tx, CancellationToken ct, DateOnly? date = null)
     {
         await using var cmd = new NpgsqlCommand("SELECT id,version,payload::text FROM resource_unavailability WHERE $1::text IS NULL OR (payload->>'date'<=$1 AND COALESCE(payload->>'until',payload->>'date')>=$1) ORDER BY payload->>'date',id", connection, tx);
         cmd.Parameters.AddWithValue(NpgsqlDbType.Text, date is null ? DBNull.Value : date.Value.ToString("yyyy-MM-dd"));
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         var items = new List<UnavailabilityItem>();
-        while (await reader.ReadAsync(ct)) items.Add(new(reader.GetInt32(0), reader.GetInt32(1), JsonSerializer.Deserialize<ResourceUnavailability>(reader.GetString(2), Json)!));
+        while (await reader.ReadAsync(ct)) items.Add(ReadRow(reader));
         return items;
     }
-    internal static string? Conflict(LessonInput lesson, IEnumerable<UnavailabilityItem> blocks, WorkloadParticipant[]? participants = null)
+    internal static string? Conflict(LessonInput lesson, IEnumerable<UnavailabilityItem> blocks, WorkloadParticipant[]? participants = null) =>
+        BlockingItem(lesson, blocks, participants) is { } block ? Describe(block) : null;
+
+    internal static UnavailabilityItem? BlockingItem(LessonInput lesson, IEnumerable<UnavailabilityItem> blocks, WorkloadParticipant[]? participants = null)
     {
         var weekday = lesson.Date.DayOfWeek == DayOfWeek.Sunday ? 7 : (int)lesson.Date.DayOfWeek;
         participants ??= [new(lesson.GroupId, 0)];
-        var block = blocks.FirstOrDefault(x => x.Input.Date <= lesson.Date && (x.Input.Until ?? x.Input.Date) >= lesson.Date &&
+        return blocks.FirstOrDefault(x => x.Input.Date <= lesson.Date && (x.Input.Until ?? x.Input.Date) >= lesson.Date &&
             (x.Input.Until is null || (x.Input.Weekdays ?? []).Contains(weekday)) && !(x.Input.ExcludedDates ?? []).Contains(lesson.Date) && x.Input.StartsAt < lesson.EndsAt && x.Input.EndsAt > lesson.StartsAt &&
             (x.Input.Kind == "teachers" && x.Input.ResourceId == lesson.TeacherId || x.Input.Kind == "rooms" && x.Input.ResourceId == lesson.RoomId ||
              x.Input.Kind == "groups" && participants.Any(p => p.GroupId == x.Input.ResourceId && (p.Subgroup == 0 || x.Input.Subgroup == 0 || p.Subgroup == x.Input.Subgroup))));
-        return block is null ? null : $"{(block.Input.Kind == "teachers" ? "Преподаватель недоступен" : block.Input.Kind == "rooms" ? "Аудитория недоступна" : "Группа или подгруппа недоступна")} в указанное время: {block.Input.Reason}.";
     }
+
+    internal static string Describe(UnavailabilityItem block) =>
+        $"{(block.Input.Kind == "teachers" ? "Преподаватель недоступен" : block.Input.Kind == "rooms" ? "Аудитория недоступна" : "Группа или подгруппа недоступна")} в указанное время: {block.Input.Reason}.";
+
     public async Task<IResult> Save(int? id, UnavailabilityChange change, HttpContext http, CancellationToken ct)
     {
         var input = change.Input;

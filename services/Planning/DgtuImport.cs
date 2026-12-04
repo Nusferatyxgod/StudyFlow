@@ -30,6 +30,10 @@ record ImportReport(int SourceRows, int Lessons, int Groups, int EmptyGroups, in
 
 static partial class DgtuImport
 {
+    internal const string ExcelSourceFormat = "excel-schedule";
+    internal static bool IsExcel(ImportDocument document) =>
+        document.Metadata.TryGetProperty("sourceFormat", out var format) && format.GetString() == ExcelSourceFormat;
+
     public const int MaxArchiveBytes = 128 * 1024 * 1024;
     private const long MaxExpandedBytes = 512L * 1024 * 1024;
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -158,7 +162,7 @@ static partial class DgtuImport
         SourceIndices = lessons.SelectMany(x => x.SourceIndices).Distinct().Order().ToArray(),
         SourceRowIds = lessons.SelectMany(x => x.SourceRowIds).Distinct().Order().ToArray()
     };
-    public static StreamCandidate[] Candidates(ImportDocument document) => document.Lessons
+    public static StreamCandidate[] Candidates(ImportDocument document) => IsExcel(document) ? [] : document.Lessons
         .Where(l => !string.IsNullOrWhiteSpace(l.SubjectLabel))
         .GroupBy(Signature).Where(g => g.Count() > 1 && g.SelectMany(x => x.Participants).Select(x => x.Name).Distinct().Count() > 1)
         .Select(g => new StreamCandidate(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join(',', g.Select(x => x.Id).Order())))),
@@ -220,6 +224,7 @@ static partial class DgtuImport
         && TimeOnly.TryParseExact(l.EndsAt, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var end) && start < end;
     public static ImportReport Report(ImportDocument document, Dictionary<string, CatalogItem[]> catalog)
     {
+        var excel = IsExcel(document);
         var mappings = Map(document, catalog);
         var lookup = mappings.ToDictionary(x => x.Key);
         var issues = new List<ImportIssue>();
@@ -236,7 +241,7 @@ static partial class DgtuImport
             if (DraftScheduler.Unavailable(l, document, lookup)) Issue("availability", "Занятие пересекается с заданной недоступностью преподавателя или аудитории.", l.Id);
             if (string.IsNullOrWhiteSpace(l.SubjectLabel)) Issue("subject", "Источник не указал дисциплину; строка сохранена для уточнения.", l.Id);
             if (!ValidTime(l)) Issue("time", "Некорректные дата или время; исходная запись сохранена.", l.Id);
-            if (l.WeekTypeName is null) Issue("week", $"Неизвестный тип недели источника: {l.WeekTypeId}.", l.Id);
+            if (l.WeekTypeName is null && !excel) Issue("week", $"Неизвестный тип недели источника: {l.WeekTypeId}.", l.Id);
             if (l.Kind == "Не определён") Issue("kind", "Вид занятия требует уточнения.", l.Id);
             if (l.Source is { } sourceKind && sourceKind.GetProperty("lessonType").GetProperty("code").ValueKind == JsonValueKind.Null && l.Kind != "Не определён")
                 Issue("kind", "Вид занятия источника не нормализован; подпись сохранена для уточнения.", l.Id);
@@ -296,12 +301,14 @@ static partial class DgtuImport
                 if (!pairs.Add(pair)) continue;
                 conflictCount++;
                 Issue(signatures[a.Id] == signatures[b.Id] ? "possibleStream" : "conflict",
+                    excel ? "Пересечение ресурсов. Проверьте строки Excel и код общей пары." :
                     "Пересечение ресурсов. Совпадающие пары разных групп требуют подтверждения общего занятия; автоматически не объединяются.", pair.Item1, pair.Item2);
             }
         }
         return new(document.Lessons.Concat(document.RemovedLessons ?? []).Sum(x => x.SourceIndices.Length), document.Lessons.Length, document.Groups.Length,
             document.Groups.Count(g => !document.Lessons.Any(l => l.Participants.Any(p => p.SourceGroupId == g.Id))),
-            document.Lessons.Where(x => x.Participants.Any(p => p.Subgroup > 0)).Sum(x => x.SourceIndices.Length),
+            excel ? document.Lessons.Sum(lesson => lesson.Source?.GetProperty("rows").EnumerateArray().Count(row => row.GetProperty("subgroup").GetInt32() > 0) ?? 0)
+                : document.Lessons.Where(x => x.Participants.Any(p => p.Subgroup > 0)).Sum(x => x.SourceIndices.Length),
             document.Lessons.Where(x => x.IsReplacement).Sum(x => x.SourceIndices.Length),
             mappings.Count(x => x.CatalogId is null || x.Status == "missing"), mappings.Count(x => x.Status == "ambiguous"),
             conflictCount, truncated, mappings, Candidates(document), issues.ToArray(), document.Warnings, issueCounts, scanIncomplete);
