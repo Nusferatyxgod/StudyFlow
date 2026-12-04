@@ -27,6 +27,7 @@ export default function PlanningPanel({ session, data, loadingCatalog, onCatalog
   const [refresh, setRefresh] = useState(0)
   const [availabilityRevision, setAvailabilityRevision] = useState(0)
   const [draftRevision, setDraftRevision] = useState(0)
+  const [workloadRevision, setWorkloadRevision] = useState(0)
   const [intervals, setIntervals] = useState('09:00-10:30, 10:45-12:15')
   const [suggestions, setSuggestions] = useState<Suggestions | null>(null)
   const canEdit = ['dispatcher', 'admin'].includes(session.user.role)
@@ -75,10 +76,17 @@ export default function PlanningPanel({ session, data, loadingCatalog, onCatalog
     <div className="planning-steps" aria-label="Этапы создания расписания"><div><b>01</b><span><strong>Подготовьте</strong><small>Нагрузка и календарь</small></span></div><div><b>02</b><span><strong>Рассчитайте</strong><small>Проверьте ограничения</small></span></div><div><b>03</b><span><strong>Опубликуйте</strong><small>После просмотра изменений</small></span></div></div>
     {Object.values(data).some(entries => entries.some(e => e.characteristics?.status === 'test')) && <p role="note" className="source-notice">Часть вместимости и оснащения заполнена предположительно. Перед публикацией уточните реальные условия.</p>}
     <div className="planning-sections">
-    <WorkloadPanel session={session} data={data} loadingCatalog={loadingCatalog} draftRevision={draftRevision} />
+    <WorkloadPanel session={session} data={data} loadingCatalog={loadingCatalog} draftRevision={draftRevision}
+      onBulkApplied={() => setWorkloadRevision(value => value + 1)} onOpenCalculation={() => {
+        const calculation = document.querySelector<HTMLDetailsElement>('#workload-calculation')
+        if (!calculation) return
+        calculation.open = true
+        calculation.querySelector('summary')?.focus({ preventScroll: true })
+        calculation.scrollIntoView({ block: 'start' })
+      }} />
     <CalendarPanel session={session} />
     <UnavailabilityPanel session={session} data={data} loadingCatalog={loadingCatalog} availabilityRevision={availabilityRevision} />
-    <WorkloadCalculationPanel session={session} data={data} onAvailabilityChanged={() => setAvailabilityRevision(value => value + 1)} onDraftChanged={() => setDraftRevision(value => value + 1)} />
+    <WorkloadCalculationPanel session={session} data={data} workloadRevision={workloadRevision} onAvailabilityChanged={() => setAvailabilityRevision(value => value + 1)} onDraftChanged={() => setDraftRevision(value => value + 1)} />
     </div>
     <div className="other-methods"><h3>Другие способы работы</h3><p>Добавляйте отдельные занятия вручную или работайте с ранее загруженными данными.</p></div>
     <ImportPanel session={session} data={data} onCatalogApplied={onCatalogApplied} />

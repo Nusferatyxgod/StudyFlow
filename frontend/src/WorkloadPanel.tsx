@@ -6,6 +6,7 @@ import StudyPlanPreview from './StudyPlanPreview'
 import type { WorkloadOrigin } from './StudyPlanPreview'
 import ObservedHoursPreview from './ObservedHoursPreview'
 import { mondayOf } from './academicWeek'
+import BulkWorkloadImport from './BulkWorkloadImport'
 
 type Participant = { groupId: number; subgroup: number }
 type WeekTarget = { weekStart: string; lessonCount: number }
@@ -13,7 +14,9 @@ type Input = { kind: string; subjectId: number; participants: Participant[]; tea
 type Item = { id: number; version: number; input: Input; assignedCount: number }
 const blank = (): Input => ({ kind: '', subjectId: 0, participants: [], teacherIds: [], from: '', to: '', lessonCount: 0, durationMinutes: 0, equipmentIds: [], maxPerWeek: null, weekLabels: [] })
 
-export default function WorkloadPanel({ session, data, loadingCatalog, draftRevision }: { session: Session; data: Data; loadingCatalog: boolean; draftRevision: number }) {
+export default function WorkloadPanel({ session, data, loadingCatalog, draftRevision, onBulkApplied, onOpenCalculation }: {
+  session: Session; data: Data; loadingCatalog: boolean; draftRevision: number; onBulkApplied: () => void; onOpenCalculation: () => void
+}) {
   const [items, setItems] = useState<Item[]>([])
   const [input, setInput] = useState<Input>(blank)
   const [academicHours, setAcademicHours] = useState('')
@@ -122,6 +125,7 @@ export default function WorkloadPanel({ session, data, loadingCatalog, draftRevi
   }
   return <details className="card planning-option"><summary><span className="option-icon" aria-hidden="true">01</span><span className="option-copy"><strong>Учебная нагрузка</strong><small>Укажите дисциплины, группы и количество занятий.</small></span></summary>
     <p>Здесь задаются потребности в занятиях для расчёта. Сохранение нагрузки не создаёт и не публикует расписание. Длительность указывается в астрономических минутах.</p>
+    {canEdit && <BulkWorkloadImport token={session.token} onApplied={() => { reload(); onBulkApplied() }} onOpenCalculation={onOpenCalculation} />}
     {canEdit && <StudyPlanPreview groups={data.groups} onPrepare={(kind, origin, groupId) => { reset(); setInput({ ...blank(), kind, lessonCount: origin.suggestedPairs, participants: groupId ? [{ groupId, subgroup: 0 }] : [], origin }); setAcademicHours(String(origin.suggestedPairs * 2)); setError(''); setMessage('Новая форма подготовлена. Проверьте группу, подгруппу и профиль; выберите дисциплину, период, длительность и преподавателей.') }} />}
     {canEdit && <ObservedHoursPreview groups={data.groups} onPrepare={(origin, groupId) => { reset(); setInput({ ...blank(), lessonCount: origin.suggestedPairs, participants: groupId ? [{ groupId, subgroup: 0 }] : [], origin }); setAcademicHours(String(origin.suggestedPairs * 2)); setError(''); setMessage('Подготовлена приблизительная оценка. Проверьте исходные данные, группу и подгруппу; задайте дисциплину, вид занятия, период и длительность.') }} />}
     {error && <p role="alert" className="error">{error}</p>}<p role="status">{loading ? 'Загружаем нагрузку…' : message}</p>
