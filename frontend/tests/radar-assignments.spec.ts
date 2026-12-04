@@ -34,6 +34,7 @@ function largeWordDocument(): Buffer {
   return Buffer.concat([...contents, ...directory, end])
 }
 
+const teacherLogin = process.env.RADAR_TEACHER_LOGIN ?? 'prep-demo'
 const teacherPassword = process.env.RADAR_TEACHER_PASSWORD
 test.skip(!teacherPassword, 'Запускается только на стенде с тестовой учёткой преподавателя')
 
@@ -55,9 +56,9 @@ test('ДЗ преподавателя попадает в Radar и отметк�
   expect((await request.post('/api/auth/register', { data: { login: studentLogin, password: studentPassword, displayName: 'Студент проверки ДЗ' } })).status()).toBe(201)
   const headers = await auth(studentLogin, studentPassword)
   const other = await auth('student', process.env.STUDENT_PASSWORD!)
-  const teacher = await auth('prep-demo', teacherPassword!)
+  const teacher = await auth(teacherLogin, teacherPassword!)
   await page.goto('/student')
-  await page.getByLabel('Логин', { exact: true }).fill('prep-demo')
+  await page.getByLabel('Логин', { exact: true }).fill(teacherLogin)
   await page.getByLabel('Пароль', { exact: true }).fill(teacherPassword!)
   await page.getByRole('button', { name: 'Войти', exact: true }).click()
   await page.getByLabel('Название', { exact: true }).fill(title)
