@@ -111,6 +111,31 @@ test('ДЗ преподавателя попадает в Radar и отметк�
       const saved = page.waitForEvent('download')
       await submittedCard.getByRole('button', { name: /Скачать/ }).click()
       expect((await saved).suggestedFilename()).toBe(file.name)
+
+      // Rejected uploads must never overwrite the existing submission.
+      const empty = { ...file, buffer: Buffer.alloc(0) }
+      expect((await request.post(submissionRoute, { headers, multipart: { file: empty } })).status()).toBe(400)
+      const maxBytes = 5 * 1024 * 1024
+      const overflow = { ...file, buffer: Buffer.alloc(maxBytes + 1, 0x62) }
+      expect((await request.post(submissionRoute, { headers, multipart: { file: overflow } })).status()).toBe(413)
+      expect(await (await request.get(submissionRoute, { headers })).body()).toEqual(file.buffer)
+
+      // Exactly 5 MiB is allowed. A second upload replaces the first, not adding another row.
+      const replacement = { ...file, name: 'reshenie-v2.txt', buffer: Buffer.alloc(maxBytes, 0x61) }
+      expect((await request.post(submissionRoute, { headers, multipart: { file: replacement } })).status()).toBe(200)
+      const afterReplacement = await request.get(teacherList, { headers: teacher })
+      expect(afterReplacement.ok()).toBeTruthy()
+      const current = await afterReplacement.json()
+      expect(current).toHaveLength(1)
+      expect(current[0]).toMatchObject({ fileName: replacement.name, sizeBytes: maxBytes })
+      expect(await (await request.get(submissionRoute, { headers })).body()).toEqual(replacement.buffer)
+
+      // Changing groups removes access without changing the saved submission.
+      expect((await request.put('/api/auth/student-preferences', { headers, data: { group: 'ДРУГАЯ' } })).status()).toBe(200)
+      expect((await request.get(submissionRoute, { headers })).status()).toBe(404)
+      expect((await request.put('/api/auth/student-preferences', { headers, data: { group } })).status()).toBe(200)
+      expect((await request.get(submissionRoute, { headers })).status()).toBe(200)
+
     } finally { await ctx.close() }
   } finally {
     if (fileId) expect((await request.delete('/api/radar/teacher/assignments/' + fileId, { headers: teacher })).status()).toBe(204)
