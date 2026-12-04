@@ -13,25 +13,27 @@ record WorkloadCalculationSnapshot(int CalendarId, int CalendarVersion, Workload
 record GeneratedLessonChange(int Version, DateOnly Date, TimeOnly StartsAt, TimeOnly EndsAt, int TeacherId, int RoomId, bool CheckOnly = false, bool ConfirmConflicts = false);
 record CalculationProgress(string Phase, int? Current = null, int? Total = null, int? Placed = null, int? Pass = null, CalculatedLesson? Lesson = null);
 
-sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog, OccupancyReader occupancy, PublishedClient published)
+sealed partial class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog, OccupancyReader occupancy, PublishedClient published)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
-    internal static async Task<Dictionary<int, int>> AssignedCounts(NpgsqlConnection connection, NpgsqlTransaction tx, int[] workloadIds, CancellationToken ct)
+    internal static async Task<Dictionary<int, int>> AssignedCounts(NpgsqlConnection connection, NpgsqlTransaction tx, int[] workloadIds, CancellationToken ct, Guid? excludeDraft = null)
     {
         if (workloadIds.Length == 0) return [];
-        await using var cmd = new NpgsqlCommand("SELECT (lesson->>'workloadId')::int,count(*)::int FROM generated_drafts d, jsonb_array_elements(d.payload) lesson WHERE (lesson->>'workloadId')::int=ANY($1) GROUP BY (lesson->>'workloadId')::int", connection, tx);
+        await using var cmd = new NpgsqlCommand("SELECT (lesson->>'workloadId')::int,count(*)::int FROM generated_drafts d, jsonb_array_elements(d.payload) lesson WHERE (lesson->>'workloadId')::int=ANY($1) AND ($2::uuid IS NULL OR d.id<>$2) GROUP BY (lesson->>'workloadId')::int", connection, tx);
         cmd.Parameters.AddWithValue(workloadIds);
+        cmd.Parameters.AddWithValue(NpgsqlDbType.Uuid, (object?)excludeDraft ?? DBNull.Value);
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         var counts = new Dictionary<int, int>();
         while (await reader.ReadAsync(ct)) counts.Add(reader.GetInt32(0), reader.GetInt32(1));
         return counts;
     }
     internal static DateOnly WeekStart(DateOnly date) => date.AddDays(-((int)date.DayOfWeek + 6) % 7);
-    internal static async Task<Dictionary<(int WorkloadId, DateOnly Week), int>> AssignedWeeks(NpgsqlConnection connection, NpgsqlTransaction tx, int[] workloadIds, CancellationToken ct)
+    internal static async Task<Dictionary<(int WorkloadId, DateOnly Week), int>> AssignedWeeks(NpgsqlConnection connection, NpgsqlTransaction tx, int[] workloadIds, CancellationToken ct, Guid? excludeDraft = null)
     {
         if (workloadIds.Length == 0) return [];
-        await using var cmd = new NpgsqlCommand("SELECT d.payload::text FROM generated_drafts d WHERE EXISTS (SELECT 1 FROM jsonb_array_elements(d.payload) lesson WHERE (lesson->>'workloadId')::int=ANY($1))", connection, tx);
+        await using var cmd = new NpgsqlCommand("SELECT d.payload::text FROM generated_drafts d WHERE ($2::uuid IS NULL OR d.id<>$2) AND EXISTS (SELECT 1 FROM jsonb_array_elements(d.payload) lesson WHERE (lesson->>'workloadId')::int=ANY($1))", connection, tx);
         cmd.Parameters.AddWithValue(workloadIds);
+        cmd.Parameters.AddWithValue(NpgsqlDbType.Uuid, (object?)excludeDraft ?? DBNull.Value);
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         var wanted = workloadIds.ToHashSet();
         var counts = new Dictionary<(int, DateOnly), int>();
@@ -40,11 +42,12 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
             { var key = (lesson.WorkloadId, WeekStart(lesson.Date)); counts[key] = counts.GetValueOrDefault(key) + 1; }
         return counts;
     }
-    internal static async Task<HashSet<(int WorkloadId, DateOnly Date)>> AssignedDays(NpgsqlConnection connection, NpgsqlTransaction tx, int[] workloadIds, CancellationToken ct)
+    internal static async Task<HashSet<(int WorkloadId, DateOnly Date)>> AssignedDays(NpgsqlConnection connection, NpgsqlTransaction tx, int[] workloadIds, CancellationToken ct, Guid? excludeDraft = null)
     {
         if (workloadIds.Length == 0) return [];
-        await using var cmd = new NpgsqlCommand("SELECT DISTINCT (lesson->>'workloadId')::int, lesson->>'date' FROM generated_drafts d, jsonb_array_elements(d.payload) lesson WHERE (lesson->>'workloadId')::int=ANY($1)", connection, tx);
+        await using var cmd = new NpgsqlCommand("SELECT DISTINCT (lesson->>'workloadId')::int, lesson->>'date' FROM generated_drafts d, jsonb_array_elements(d.payload) lesson WHERE (lesson->>'workloadId')::int=ANY($1) AND ($2::uuid IS NULL OR d.id<>$2)", connection, tx);
         cmd.Parameters.AddWithValue(workloadIds);
+        cmd.Parameters.AddWithValue(NpgsqlDbType.Uuid, (object?)excludeDraft ?? DBNull.Value);
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         var days = new HashSet<(int, DateOnly)>();
         while (await reader.ReadAsync(ct)) days.Add((reader.GetInt32(0), DateOnly.ParseExact(reader.GetString(1), "yyyy-MM-dd")));
@@ -112,6 +115,17 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
         await using var connection = await source.OpenConnectionAsync(ct);
         await using var tx = await connection.BeginTransactionAsync(ct);
         await PlanningStore.Lock(connection, tx, ct);
+        var result = await CaptureLocked(request, data, connection, tx, ct, progress, large);
+        if (result.Error is null) await tx.CommitAsync(ct);
+        return result;
+    }
+
+    private async Task<(PreparedCalculation? Input, IResult? Error)> CaptureLocked(WorkloadCalculationInput request,
+        Dictionary<string, CatalogItem[]> data, NpgsqlConnection connection, NpgsqlTransaction tx, CancellationToken ct,
+        Action<CalculationProgress>? progress = null, bool large = false, PartialDraft? partial = null)
+    {
+        if (request.CalendarId <= 0 || request.WorkloadIds is null || request.WorkloadIds.Length < 1 || request.WorkloadIds.Length > (large ? 1000 : 50) || request.WorkloadIds.Any(x => x <= 0) || request.WorkloadIds.Distinct().Count() != request.WorkloadIds.Length)
+            return (null, Results.BadRequest(new { message = $"Выберите календарь и от 1 до {(large ? 1000 : 50)} разных записей нагрузки." }));
         CalendarItem calendar;
         await using (var cmd = new NpgsqlCommand("SELECT version,payload::text FROM planning_calendars WHERE id=$1", connection, tx))
         {
@@ -128,9 +142,9 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
             while (await reader.ReadAsync(ct)) workloads.Add(new(reader.GetInt32(0), reader.GetInt32(1), JsonSerializer.Deserialize<WorkloadInput>(reader.GetString(2), Json)!));
         }
         if (workloads.Count != request.WorkloadIds.Length) return (null, Results.BadRequest(new { message = "Одна из записей нагрузки удалена. Обновите список." }));
-        var assigned = await AssignedCounts(connection, tx, request.WorkloadIds, ct);
-        var assignedDays = request.SpreadAcrossDays ? await AssignedDays(connection, tx, request.WorkloadIds, ct) : [];
-        var weeks = await AssignedWeeks(connection, tx, workloads.Where(w => w.Input.HasWeeklyLimit).Select(w => w.Id).ToArray(), ct);
+        var assigned = await AssignedCounts(connection, tx, request.WorkloadIds, ct, partial?.Id);
+        var assignedDays = request.SpreadAcrossDays ? await AssignedDays(connection, tx, request.WorkloadIds, ct, partial?.Id) : [];
+        var weeks = await AssignedWeeks(connection, tx, workloads.Where(w => w.Input.HasWeeklyLimit).Select(w => w.Id).ToArray(), ct, partial?.Id);
         if (workloads.Any(w => assigned.GetValueOrDefault(w.Id) > w.Input.LessonCount))
             return (null, Results.Conflict(new { message = "В черновиках уже больше занятий, чем указано в изменённой нагрузке. Сначала исправьте нагрузку или черновики." }));
         if (workloads.Any(w => w.Input.WeekTargets is not null && weeks.Any(week => week.Key.WorkloadId == w.Id && week.Value > w.Input.WeeklyLimit(week.Key.Week))))
@@ -147,8 +161,13 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
         var dates = slots.Select(s => s.Date.ToString("yyyy-MM-dd")).Distinct().ToArray();
         progress?.Invoke(new("occupancy"));
         var occupied = dates.Length == 0 ? [] : await occupancy.Read(connection, tx, data, dates, null, null, ct);
+        if (partial is not null)
+        {
+            var selected = request.WorkloadIds.ToHashSet();
+            var excluded = partial.Lessons.Where(x => selected.Contains(x.WorkloadId)).Select(x => Origin(partial.Id, x)).ToHashSet();
+            occupied = occupied.Where(x => x.OriginKey is null || !excluded.Contains(x.OriginKey)).ToArray();
+        }
         var blocks = await UnavailabilityStore.Read(connection, tx, ct);
-        await tx.CommitAsync(ct);
         return (new(request, calendar, workloads.ToArray(), data, assigned,
             assignedDays.Select(x => new AssignedDay(x.WorkloadId, x.Date)).ToArray(),
             weeks.Select(x => new AssignedWeek(x.Key.WorkloadId, x.Key.Week, x.Value)).ToArray(),
@@ -208,7 +227,7 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
             var rooms = data["rooms"].Where(r => CapacityPolicy.Allows(groups, r, request.AllowUnverifiedCapacity, out _) && (input.EquipmentIds.Length == 0 || r.EquipmentKnown && input.EquipmentIds.All(r.EquipmentIds.Contains))).OrderBy(r => { CapacityPolicy.Allows(groups, r, request.AllowUnverifiedCapacity, out var uncheckedCapacity); return uncheckedCapacity; }).ThenBy(r => r.Name).ThenBy(r => r.Id).ToArray();
             string? reason = invalid ? "Запись справочника удалена; исправьте нагрузку." : input.TeacherIds.Length == 0 ? "Допустимые преподаватели не указаны." :
                 teachers.Length != input.TeacherIds.Length ? "Выбранный преподаватель удалён или больше не закреплён за дисциплиной." : missingSize && !request.AllowUnverifiedCapacity ? "Численность группы неизвестна; вместимость проверить невозможно." :
-                rooms.Length == 0 ? request.AllowUnverifiedCapacity ? "Нет аудитории, подходящей по известной численности и подтверждённым требованиям к оснащению." : "Нет аудитории с подтверждённой вместимостью и необходимым оснащением." : null;
+                rooms.Length == 0 ? WorkloadEvidence.NoRoom(input, groups, data, request.AllowUnverifiedCapacity) : null;
             if (reason is not null) { unplaced.Add(new(workload.Id, remaining, reason)); continue; }
             var earlyBlocks = blocks.Where(b => b.Input.Kind == "groups" && input.Participants.Any(p => p.GroupId == b.Input.ResourceId) ||
                 b.Input.Kind == "teachers" && input.TeacherIds.Contains(b.Input.ResourceId)).ToArray();
@@ -217,12 +236,11 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
             for (var number = 1; number <= remaining; number++)
             {
                 CalculatedLesson? chosen = null;
-                string? firstUnavailable = null, firstConflict = null;
-                var weeklyLimit = false;
+                var evidence = new WorkloadEvidence();
                 foreach (var slot in matching)
                 {
                     if (input.WeeklyLimit(WeekStart(slot.Date)) is {} max && weeks.GetValueOrDefault((workload.Id, WeekStart(slot.Date))) + placed.Count(p => p.WorkloadId == workload.Id && WeekStart(p.Date) == WeekStart(slot.Date)) >= max)
-                    { weeklyLimit = true; continue; }
+                    { evidence.Weekly(slot.Date, slot.Start); continue; }
                     foreach (var teacher in teachers)
                     {
                         ct.ThrowIfCancellationRequested();
@@ -230,7 +248,7 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
                         var precheck = new StudyFlow.Shared.LessonInput(input.Participants[0].GroupId, teacher.Id, input.SubjectId, 0, slot.Date, slot.Start, end, input.EquipmentIds);
                         comparisons += earlyBlocks.Length;
                         if (++earlyChecks > 300000 || comparisons > 5000000) { limitReached = true; goto PassFinished; }
-                        if (UnavailabilityStore.Conflict(precheck, earlyBlocks, input.Participants) is {} unavailableEarly) { firstUnavailable ??= unavailableEarly; continue; }
+                        if (UnavailabilityStore.Conflict(precheck, earlyBlocks, input.Participants) is {} unavailableEarly) { evidence.Unavailable(slot.Date, slot.Start, unavailableEarly); continue; }
                         var dateKey = slot.Date.ToString("yyyy-MM-dd");
                         var earlyCandidate = new OccupiedLesson("результат расчёта", placed.Count + 1, dateKey, slot.Start.ToString("HH:mm"), end.ToString("HH:mm"),
                             input.Participants.Select(p => new OccupiedGroup([$"groups:id:{p.GroupId}"], p.Subgroup)).ToArray(), [$"teachers:id:{teacher.Id}"], []);
@@ -238,7 +256,7 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
                         comparisons += earlyNeighbours.Length;
                         if (comparisons > 5000000) { limitReached = true; goto PassFinished; }
                         var earlyResult = ScheduleOccupancy.Validate(earlyCandidate, null, earlyNeighbours);
-                        if (earlyResult.Error is {} earlyConflict) { firstConflict ??= earlyConflict; continue; }
+                        if (earlyResult.Error is {} earlyConflict) { evidence.Occupied(slot.Date, slot.Start, earlyConflict); continue; }
                         foreach (var room in rooms)
                         {
                             ct.ThrowIfCancellationRequested();
@@ -252,7 +270,7 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
                                 limitReached = true; goto PassFinished;
                             }
                             var manual = precheck with { RoomId = room.Id };
-                            if (UnavailabilityStore.Conflict(manual, roomBlocks, input.Participants) is {} unavailable) { firstUnavailable ??= unavailable; continue; }
+                            if (UnavailabilityStore.Conflict(manual, roomBlocks, input.Participants) is {} unavailable) { evidence.Unavailable(slot.Date, slot.Start, unavailable); continue; }
                             var candidate = new OccupiedLesson("результат расчёта", placed.Count + 1, slot.Date.ToString("yyyy-MM-dd"), slot.Start.ToString("HH:mm"), end.ToString("HH:mm"),
                                 input.Participants.Select(p => new OccupiedGroup([$"groups:id:{p.GroupId}"], p.Subgroup)).ToArray(), [$"teachers:id:{teacher.Id}"], [$"rooms:id:{room.Id}"]);
                             var neighbours = placedOccupancy.Neighbours(candidate);
@@ -262,7 +280,7 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
                                 limitReached = true; goto PassFinished;
                             }
                             var result = ScheduleOccupancy.Validate(candidate, null, neighbours);
-                            if (result.Error is not null) { firstConflict ??= result.Error; continue; }
+                            if (result.Error is {} conflict) { evidence.Occupied(slot.Date, slot.Start, conflict); continue; }
                             warnings.UnionWith(result.Warnings);
                             CapacityPolicy.Allows(groups, room, request.AllowUnverifiedCapacity, out var uncheckedCapacity);
                             chosen = new(workload.Id, number, input.SubjectId, input.Kind, input.Participants, teacher.Id, room.Id, slot.Date, slot.Start, end, input.EquipmentIds, CalendarStore.WeekLabel(calendar.Input, slot.Date), uncheckedCapacity);
@@ -275,9 +293,8 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
                 }
                 if (chosen is null)
                 {
-                    retryUseful |= firstConflict is not null;
-                    var detail = matching.Length == 0 ? "В периоде нагрузки нет интервала подходящей длительности на разрешённой размеченной неделе." :
-                        firstConflict is not null ? $"Один из конфликтов: {firstConflict}" : firstUnavailable is not null ? $"Одна из причин недоступности: {firstUnavailable}" : weeklyLimit ? "Достигнут максимум занятий в неделю." : "Подходящие варианты не найдены.";
+                    retryUseful |= evidence.HadOccupancy;
+                    var detail = matching.Length == 0 ? WorkloadEvidence.NoSlot(input, calendar.Input, slots) : evidence.Describe(matching.Length);
                     unplaced.Add(new(workload.Id, remaining - number + 1, $"{detail} Последовательный поиск не гарантирует, что решения не существует.")); break;
                 }
                 placed.Add(chosen);
@@ -384,7 +401,7 @@ sealed class WorkloadCalculation(NpgsqlDataSource source, CatalogClient catalog,
         await using var tx = await connection.BeginTransactionAsync(ct);
         await PlanningStore.Lock(connection, tx, ct);
         WorkloadCalculationSnapshot snapshot;
-        await using (var cmd = new NpgsqlCommand("SELECT payload::text,applied FROM workload_calculations WHERE id=$1 FOR UPDATE", connection, tx))
+        await using (var cmd = new NpgsqlCommand("SELECT payload::text,applied FROM workload_calculations WHERE id=$1 AND NOT (payload ? 'partialDraftId') FOR UPDATE", connection, tx))
         {
             cmd.Parameters.AddWithValue(id);
             await using var reader = await cmd.ExecuteReaderAsync(ct);
