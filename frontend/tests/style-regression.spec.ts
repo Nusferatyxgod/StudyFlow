@@ -38,3 +38,36 @@ for (const width of [320, 393, 1366]) {
     await expect(page.locator('html')).toHaveAttribute('data-sf-theme', 'dark')
   })
 }
+
+test('Тёмная тема не прячет рабочие элементы трёх ролей на ПК и телефоне', async ({ browser }) => {
+  const cases = [
+    { login: 'student', password: process.env.STUDENT_PASSWORD, route: '/student', surface: '.student-pane' },
+    { login: process.env.RADAR_TEACHER_LOGIN ?? 'prep-demo', password: process.env.RADAR_TEACHER_PASSWORD ?? process.env.PREVIEW_TEACHER,
+      route: '/student', surface: '.student-pane', date: 'Срок сдачи' },
+    { login: 'dispatcher', password: process.env.DISPATCHER_PASSWORD, route: '/planner', surface: '.planning-steps > div' },
+  ]
+  test.skip(cases.some(account => !account.password), 'Нужны пробные учётные записи всех трёх ролей')
+  for (const account of cases) {
+    const context = await browser.newContext({ colorScheme: 'dark', reducedMotion: 'reduce', viewport: { width: 1366, height: 900 } })
+    try {
+      const page = await context.newPage()
+      await page.goto(account.route)
+      await page.getByLabel('Логин', { exact: true }).fill(account.login)
+      await page.getByLabel('Пароль', { exact: true }).fill(account.password!)
+      await page.getByRole('button', { name: 'Войти', exact: true }).click()
+      for (const width of [1366, 393]) {
+        await page.setViewportSize({ width, height: 900 })
+        await expect(page.locator(account.surface).first()).toHaveCSS('background-color', 'rgb(24, 35, 55)')
+        if (account.date) {
+          const button = page.getByRole('button', { name: new RegExp('^' + account.date) })
+          await button.click()
+          const dialog = page.getByRole('dialog', { name: account.date, exact: true })
+          await expect(dialog).toHaveCSS('background-color', 'rgb(24, 35, 55)')
+          await expect(dialog).toHaveCSS('animation-name', 'none')
+          await page.keyboard.press('Escape')
+          await expect(button).toBeFocused()
+        }
+      }
+    } finally { await context.close() }
+  }
+})
