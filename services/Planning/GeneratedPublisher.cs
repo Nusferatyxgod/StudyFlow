@@ -96,23 +96,34 @@ sealed class GeneratedPublisher(NpgsqlDataSource source, CatalogClient catalog, 
         await using (var tx = await connection.BeginTransactionAsync(ct))
         {
             await PlanningStore.Lock(connection, tx, ct);
-            GeneratedPublicationPlan plan; long? existing;
-            await using (var cmd = new NpgsqlCommand("SELECT payload::text,publication_revision FROM generated_publication_plans WHERE id=$1 AND draft_id=$2 FOR UPDATE", connection, tx))
+            long? existing;
+            await using (var cmd = new NpgsqlCommand("SELECT publication_revision FROM generated_publication_plans WHERE id=$1 AND draft_id=$2 FOR UPDATE", connection, tx))
             {
                 cmd.Parameters.AddWithValue(planId); cmd.Parameters.AddWithValue(id);
                 await using var reader = await cmd.ExecuteReaderAsync(ct);
                 if (!await reader.ReadAsync(ct)) return Results.NotFound();
-                plan = JsonSerializer.Deserialize<GeneratedPublicationPlan>(reader.GetString(0), Json)!;
-                existing = reader.IsDBNull(1) ? null : reader.GetInt64(1);
+                existing = reader.IsDBNull(0) ? null : reader.GetInt64(0);
             }
             if (existing is long revision)
             {
-                await using var cmd = new NpgsqlCommand("SELECT payload::text FROM publications WHERE revision=$1", connection, tx);
+                await using var cmd = new NpgsqlCommand("SELECT convert_to(payload::text,'UTF8') FROM publications WHERE revision=$1", connection, tx);
                 cmd.Parameters.AddWithValue(revision);
-                snapshot = JsonSerializer.Deserialize<ScheduleSnapshot>((string)(await cmd.ExecuteScalarAsync(ct))!, Json)!;
+                await using var reader = await cmd.ExecuteReaderAsync(System.Data.CommandBehavior.SequentialAccess, ct);
+                if (!await reader.ReadAsync(ct)) return Results.NotFound();
+                await using var content = reader.GetStream(0);
+                snapshot = (await JsonSerializer.DeserializeAsync<ScheduleSnapshot>(content, Json, ct))!;
             }
             else
             {
+                GeneratedPublicationPlan plan;
+                await using (var cmd = new NpgsqlCommand("SELECT convert_to(payload::text,'UTF8') FROM generated_publication_plans WHERE id=$1", connection, tx))
+                {
+                    cmd.Parameters.AddWithValue(planId);
+                    await using var reader = await cmd.ExecuteReaderAsync(System.Data.CommandBehavior.SequentialAccess, ct);
+                    if (!await reader.ReadAsync(ct)) return Results.NotFound();
+                    await using var content = reader.GetStream(0);
+                    plan = (await JsonSerializer.DeserializeAsync<GeneratedPublicationPlan>(content, Json, ct))!;
+                }
                 CalculatedLesson[] lessons, removed; int version; Guid calculationId;
                 await using (var cmd = new NpgsqlCommand("SELECT payload::text,version,removed_payload::text,calculation_id FROM generated_drafts WHERE id=$1 FOR UPDATE", connection, tx))
                 {
@@ -200,15 +211,37 @@ sealed class GeneratedPublisher(NpgsqlDataSource source, CatalogClient catalog, 
                     if (result.Error is {} conflict) return Results.Conflict(new { message = $"Нагрузка №{lesson.WorkloadId}: {conflict}" });
                     if (result.Warnings.Length > 0) return Results.Conflict(new { message = "Есть неоднозначные ресурсы; полная проверка занятости невозможна. Уточните справочники." });
                 }
+                // A public archive can be loaded independently of Planning's revision sequence.
+                // All Planning publishers share the advisory lock acquired above.
+                if (plan.BaseRevision > 0)
+                {
+                    await using var advance = new NpgsqlCommand("""
+                        SELECT setval(pg_get_serial_sequence('publications','revision'),
+                                      GREATEST($1,last_value), true)
+                        FROM publications_revision_seq WHERE NOT is_called OR last_value < $1
+                        """, connection, tx);
+                    advance.Parameters.AddWithValue(plan.BaseRevision);
+                    await advance.ExecuteNonQueryAsync(ct);
+                }
                 await using var create = new NpgsqlCommand("INSERT INTO publications(payload) VALUES ('{}'::jsonb) RETURNING revision", connection, tx);
                 var next = (long)(await create.ExecuteScalarAsync(ct))!;
                 snapshot = plan.Snapshot with { Revision = next };
-                await using (var save = new NpgsqlCommand("UPDATE publications SET payload=$1 WHERE revision=$2", connection, tx))
-                { save.Parameters.AddWithValue(NpgsqlDbType.Jsonb, JsonSerializer.Serialize(snapshot, Json)); save.Parameters.AddWithValue(next); await save.ExecuteNonQueryAsync(ct); }
-                await using (var link = new NpgsqlCommand("UPDATE generated_publication_plans SET publication_revision=$1,payload=$2 WHERE id=$3", connection, tx))
+                // Reuse the saved preview in PostgreSQL rather than serializing two whole copies in Planning.
+                await using (var save = new NpgsqlCommand("""
+                    UPDATE publications p SET payload=jsonb_set(g.payload->'snapshot','{revision}',to_jsonb(p.revision))
+                    FROM generated_publication_plans g WHERE p.revision=$1 AND g.id=$2
+                    """, connection, tx))
+                {
+                    save.Parameters.AddWithValue(next); save.Parameters.AddWithValue(planId);
+                    await save.ExecuteNonQueryAsync(ct);
+                }
+                await using (var link = new NpgsqlCommand("""
+                    UPDATE generated_publication_plans
+                    SET publication_revision=$1,payload=jsonb_set(payload,'{approvedExceptions}',$2::jsonb) WHERE id=$3
+                    """, connection, tx))
                 {
                     link.Parameters.AddWithValue(next);
-                    var audit = plan with { ApprovedExceptions = forcedLessons.Select(l => Describe(l, data)).ToArray() };
+                    var audit = forcedLessons.Select(l => Describe(l, data)).ToArray();
                     link.Parameters.AddWithValue(NpgsqlDbType.Jsonb, JsonSerializer.Serialize(audit, Json));
                     link.Parameters.AddWithValue(planId);
                     await link.ExecuteNonQueryAsync(ct);

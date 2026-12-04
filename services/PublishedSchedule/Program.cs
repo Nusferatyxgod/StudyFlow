@@ -18,8 +18,21 @@ async Task<ScheduleSnapshot?> Snapshot(NpgsqlDataSource source,CancellationToken
     return await cmd.ExecuteScalarAsync(ct) is string value?JsonSerializer.Deserialize<ScheduleSnapshot>(value,json):null;
 }
 bool Authorized(HttpContext http) => CryptographicOperations.FixedTimeEquals(SHA256.HashData(Encoding.UTF8.GetBytes(http.Request.Headers["X-Publish-Key"].ToString())), SHA256.HashData(Encoding.UTF8.GetBytes(key)));
-app.MapGet("/api/internal/snapshot", async Task<IResult> (HttpContext http, NpgsqlDataSource source, CancellationToken ct) =>
-    Authorized(http) ? Results.Ok(await Snapshot(source, ct) ?? new ScheduleSnapshot(0, "Europe/Moscow", [])) : Results.Unauthorized());
+app.MapGet("/api/internal/snapshot", async (HttpContext http, NpgsqlDataSource source, CancellationToken ct) =>
+{
+    if (!Authorized(http)) { http.Response.StatusCode = StatusCodes.Status401Unauthorized; return; }
+    await using var cmd = source.CreateCommand("SELECT convert_to(payload::text,'UTF8') FROM public_snapshot WHERE singleton=true");
+    await using var reader = await cmd.ExecuteReaderAsync(System.Data.CommandBehavior.SequentialAccess, ct);
+    if (!await reader.ReadAsync(ct))
+    {
+        await http.Response.WriteAsJsonAsync(new ScheduleSnapshot(0, "Europe/Moscow", []), ct);
+        return;
+    }
+    // Write the stored JSON to HTTP in chunks, without rebuilding a second in-memory object graph.
+    http.Response.ContentType = "application/json; charset=utf-8";
+    await using var content = reader.GetStream(0);
+    await content.CopyToAsync(http.Response.Body, ct);
+});
 app.MapPost("/api/internal/occupancy",async Task<IResult> (string[] dates,HttpContext http,NpgsqlDataSource source,CancellationToken ct)=>
 {
     if(!Authorized(http))return Results.Unauthorized();
@@ -51,8 +64,8 @@ app.MapPut("/api/internal/snapshot",async Task<IResult> (ScheduleSnapshot snapsh
             || lesson.Participants is not null && (lesson.Participants.Length is < 1 or > 500 || lesson.Participants.Any(p => p is null || string.IsNullOrWhiteSpace(p.Group) || p.Group.Length > 150 || p.Subgroup < 0))
             || !DateOnly.TryParseExact(lesson.Date,"yyyy-MM-dd",out var date) || date.Year<2000 || date.Year>2100
             || !TimeOnly.TryParseExact(lesson.StartsAt,"HH:mm",out var start) || !TimeOnly.TryParseExact(lesson.EndsAt,"HH:mm",out var end) || start>=end)return Results.BadRequest();
-    var payload=JsonSerializer.Serialize(snapshot,json);
-    var checksum=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(payload)));
+    var payload=JsonSerializer.SerializeToUtf8Bytes(snapshot,json);
+    var checksum=Convert.ToHexString(SHA256.HashData(payload));
     await using var connection=await source.OpenConnectionAsync(ct);
     await using var tx=await connection.BeginTransactionAsync(ct);
     await using(var gate=new NpgsqlCommand("SELECT pg_advisory_xact_lock(402002)",connection,tx))await gate.ExecuteNonQueryAsync(ct);
@@ -74,8 +87,8 @@ app.MapPut("/api/internal/snapshot",async Task<IResult> (ScheduleSnapshot snapsh
     save.Parameters.AddWithValue(snapshot.Revision);save.Parameters.AddWithValue(checksum);save.Parameters.AddWithValue(NpgsqlDbType.Jsonb,payload);
     await save.ExecuteNonQueryAsync(ct);
     // Снимок и его поисковый индекс всегда переключаются в одной транзакции.
-    await using(var projection=new NpgsqlCommand("SELECT replace_public_search_projection($1)",connection,tx))
-    { projection.CommandTimeout=300; projection.Parameters.AddWithValue(NpgsqlDbType.Jsonb,payload); await projection.ExecuteNonQueryAsync(ct); }
+    await using(var projection=new NpgsqlCommand("SELECT replace_public_search_projection(payload) FROM public_snapshot WHERE singleton=true",connection,tx))
+    { projection.CommandTimeout=300; await projection.ExecuteNonQueryAsync(ct); }
     await tx.CommitAsync(ct);
     return Results.Ok(new {revision=snapshot.Revision});
 });
