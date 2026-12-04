@@ -72,6 +72,105 @@ function ScheduleSheet({ id, title, onDismiss, children }: { id: string; title: 
   </dialog>
 }
 
+function MonthCalendar({ today, month, from, to, onMonth, onDay, id, range }: {
+  today: string; month: string; from: string; to: string; onMonth: (month: string) => void; onDay: (day: string) => void
+  id?: string; range?: boolean
+}) {
+  const monthStart = month + '-01'
+  const first = utcDate(monthStart)
+  const gridStart = isoDay(mondayOf(monthStart))
+  const last = utcDate(monthStart)
+  last.setUTCMonth(last.getUTCMonth() + 1, 0)
+  const days = 7 * Math.ceil(((first.getUTCDay() + 6) % 7 + last.getUTCDate()) / 7)
+  const grid = useRef<HTMLDivElement>(null)
+  function navigate(step: number) {
+    const next = utcDate(monthStart)
+    next.setUTCMonth(next.getUTCMonth() + step)
+    onMonth(isoDay(next).slice(0, 7))
+  }
+  return <div id={id} className={range ? 'range-calendar__month' : 'student-calendar__month'} role="group"
+    aria-label={range ? 'Календарь периода' : 'Выбор даты расписания'}>
+    <div className="student-calendar__month-title">
+      <button type="button" aria-label="Предыдущий месяц" onClick={() => navigate(-1)}>‹</button>
+      <strong aria-live="polite">{monthName.format(first)}</strong>
+      <button type="button" aria-label="Следующий месяц" onClick={() => navigate(1)}>›</button>
+    </div>
+    <div className="student-calendar__month-grid" ref={grid} onKeyDown={event => {
+      if (!(event.target instanceof HTMLButtonElement) || !event.target.dataset.date) return
+      const step = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 :
+        event.key === 'ArrowUp' ? -7 : event.key === 'ArrowDown' ? 7 : 0
+      if (!step) return
+      const day = shiftDate(event.target.dataset.date, step)
+      const next = grid.current?.querySelector<HTMLButtonElement>('[data-date="' + day + '"]')
+      if (next) { event.preventDefault(); next.focus() }
+    }}>
+      {weekDays.map(name => <span key={name} aria-hidden="true">{name}</span>)}
+      {Array.from({ length: days }, (_, offset) => {
+        const day = shiftDate(gridStart, offset)
+        return <button key={day} type="button" aria-label={fullDayName.format(utcDate(day))} data-date={day}
+          aria-pressed={range ? day === from || day === to : Boolean(from && from === to && day === from)}
+          aria-current={day === today ? 'date' : undefined}
+          data-range={Boolean(from && to && from !== to && (range ? from < day && day < to : from <= day && day <= to)) || undefined}
+          data-other-month={!day.startsWith(month) || undefined} onClick={() => onDay(day)}>{Number(day.slice(8))}</button>
+      })}
+    </div>
+  </div>
+}
+
+const shortPeriodDate = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', timeZone: 'UTC' })
+function periodLabel(from: string, to: string) {
+  const label = (day: string) => shortPeriodDate.format(utcDate(day))
+  if (!from) return 'Все даты'
+  return from === to || !to ? label(from) : label(from) + ' – ' + label(to)
+}
+function ScheduleDateRange({ today, from, to, onApply }: {
+  today: string; from: string; to: string; onApply: (from: string, to: string) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const [first, setFirst] = useState(from)
+  const [last, setLast] = useState(to)
+  const [month, setMonth] = useState((from || today).slice(0, 7))
+  const id = useId()
+  const trigger = useRef<HTMLButtonElement>(null)
+  function close() {
+    setOpen(false)
+    trigger.current?.focus()
+  }
+  function apply(start: string, end: string) {
+    close()
+    onApply(start, end)
+  }
+  function select(day: string) {
+    if (!first || last) { setFirst(day); setLast('') }
+    else if (day < first) { setFirst(day); setLast(first) }
+    else setLast(day)
+    if (!day.startsWith(month)) setMonth(day.slice(0, 7))
+  }
+  return <div className="range-calendar">
+    <button ref={trigger} type="button" className="range-calendar__trigger" aria-label="Период" aria-expanded={open}
+      aria-controls={open ? id : undefined} onClick={() => {
+        if (!open) { setFirst(from); setLast(to); setMonth((from || today).slice(0, 7)) }
+        setOpen(!open)
+      }}>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
+        <rect x="3.5" y="5.5" width="17" height="15" rx="2.5"/><path d="M7.5 3.5v4m9-4v4m-13 3h17m-12 5h7"/>
+      </svg>
+      <span><strong>Период</strong><small>{periodLabel(from, to)}</small></span><i aria-hidden="true">⌄</i>
+    </button>
+    {open && <div id={id} className="range-calendar__panel" role="group" aria-label="Выбор периода"
+      onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close() } }}>
+      <div className="range-calendar__info"><strong>{periodLabel(first, last)}</strong>
+        <small aria-live="polite">{last ? 'Примени период или выбери новое начало' : !first ? 'Выбери начало периода' : 'Выбери последний день или примени один день'}</small></div>
+      <MonthCalendar today={today} from={first} to={last} month={month} onMonth={setMonth} onDay={select} range />
+      <div className="range-calendar__actions">
+        <button type="button" onClick={() => apply('', '')}>Все даты</button>
+        <button type="button" onClick={() => { setFirst(today); setLast(''); setMonth(today.slice(0, 7)) }}>Сегодня</button>
+        <button type="button" className="range-calendar__apply" disabled={!first} onClick={() => apply(first, last || first)}>Применить</button>
+      </div>
+    </div>}
+  </div>
+}
+
 function StudentCalendar({ today, from, to, onDay, compact, before }: {
   today: string; from: string; to: string; onDay: (day: string) => void; compact: boolean; before?: ReactNode
 }) {
@@ -83,12 +182,6 @@ function StudentCalendar({ today, from, to, onDay, compact, before }: {
   const trigger = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
   const [month, setMonth] = useState(anchor.slice(0, 7))
-  const monthStart = month + '-01'
-  const first = utcDate(monthStart)
-  const monthGrid = isoDay(mondayOf(monthStart))
-  const toMonthEnd = new Date(first.getTime())
-  toMonthEnd.setUTCMonth(toMonthEnd.getUTCMonth() + 1, 0)
-  const monthDays = 7 * Math.ceil(((first.getUTCDay() + 6) % 7 + toMonthEnd.getUTCDate()) / 7)
   const isInRange = (day: string) => Boolean(!selected && from && to && day >= from && day <= to)
 
   useEffect(() => {
@@ -104,32 +197,13 @@ function StudentCalendar({ today, from, to, onDay, compact, before }: {
     setOpen(false)
     requestAnimationFrame(() => trigger.current?.focus())
   }
-  function navigateMonth(step: number) {
-    const next = utcDate(monthStart)
-    next.setUTCMonth(next.getUTCMonth() + step)
-    setMonth(isoDay(next).slice(0, 7))
-  }
   function selectDay(day: string, fromMonth: boolean) {
     onDay(day)
     if (fromMonth) dismissMonth()
     else setOpen(false)
   }
-  const monthContent = <div id={compact ? undefined : id} className="student-calendar__month" role="group" aria-label="Выбор даты расписания">
-      <div className="student-calendar__month-title">
-        <button type="button" aria-label="Предыдущий месяц" onClick={() => navigateMonth(-1)}>‹</button>
-        <strong aria-live="polite">{monthName.format(first)}</strong>
-        <button type="button" aria-label="Следующий месяц" onClick={() => navigateMonth(1)}>›</button>
-      </div>
-      <div className="student-calendar__month-grid">
-        {weekDays.map(name => <span key={name} aria-hidden="true">{name}</span>)}
-        {Array.from({ length: monthDays }, (_, offset) => {
-          const day = shiftDate(monthGrid, offset)
-          return <button key={day} type="button" aria-label={fullDayName.format(utcDate(day))} aria-pressed={day === selected}
-            aria-current={day === today ? 'date' : undefined} data-range={isInRange(day) || undefined} data-other-month={!day.startsWith(month) || undefined}
-            onClick={() => selectDay(day, true)}>{Number(day.slice(8))}</button>
-        })}
-      </div>
-    </div>
+  const monthContent = <MonthCalendar id={compact ? undefined : id} today={today} from={from} to={to} month={month}
+    onMonth={setMonth} onDay={day => selectDay(day, true)} />
 
   return <div ref={shell} className={compact ? 'student-calendar is-compact' : 'student-calendar'} onKeyDown={event => {
     if (event.key === 'Escape' && open && !compact) {
@@ -311,7 +385,10 @@ function App() {
         {selected.length ? <button onClick={() => changeFilter(() => { setSelected([]); setResourceSearch('') })}>Показать все</button> : <small>Показаны все. Начните вводить название для выбора.</small>}
       </div>
       <label className="schedule-query">Поиск в расписании<input type="search" placeholder="Группа, преподаватель, аудитория или предмет" value={query} onChange={e => changeFilter(() => setQuery(e.target.value))} /></label>
-      <details><summary>Период</summary><div className="toolbar"><label>С даты<input type="date" value={from} onChange={e => changeFilter(() => { setQuickPeriod('custom'); setFrom(e.target.value) })} /></label><label>По дату<input type="date" value={to} min={from || undefined} onChange={e => changeFilter(() => { setQuickPeriod('custom'); setTo(e.target.value) })} /></label></div></details>
+      <ScheduleDateRange today={today} from={from} to={to} onApply={(start, end) => {
+        setPeriod(start ? 'custom' : 'all', start, end)
+        if (compact) dismissFilters()
+      }} />
       </div>
   return <div className={large ? 'app large' : 'app'}>
     <a className="skip" href="#schedule">Перейти к содержимому</a>

@@ -247,3 +247,38 @@ body:has(.schedule-sheet[open]) { overflow: hidden; }
   .schedule-sheet .student-calendar__month { position: static; width: auto; margin: 0; padding: 0; border: 0; box-shadow: none; }
   .schedule-sheet .student-calendar__month-grid { gap: 3px; }
 }
+
+/* The period filter uses the same month grid as the public timetable. */
+.range-calendar { border-top: 1px solid #e4e9f4; padding-top: 14px; }
+.range-calendar .range-calendar__trigger {
+  width: 100%; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center;
+  gap: 10px; text-align: left; padding: 9px 11px; background: #f5f7ff; border: 1px solid #dfe5f5; color: #2e3e73;
+}
+.range-calendar__trigger svg { width: 21px; height: 21px; }
+.range-calendar__trigger span { display: grid; gap: 2px; min-width: 0; }
+.range-calendar__trigger small { font-size: .79em; font-weight: 500; color: #53658b; }
+.range-calendar__trigger i { font-style: normal; font-size: 1.15em; line-height: 1; }
+.range-calendar__trigger[aria-expanded="true"] i { transform: rotate(180deg); }
+.range-calendar__panel { margin-top: 8px; padding: 10px; border: 1px solid #dfe5f5; border-radius: 14px; background: #f7f8ff; }
+.range-calendar__info { display: grid; gap: 3px; padding: 1px 3px 9px; color: #263568; }
+.range-calendar__info small { color: #53658b; font-size: .74em; }
+.range-calendar__month { min-width: 0; }
+.range-calendar__month .student-calendar__month-title button { min-height: 35px; width: 35px; border-color: #d7dff1; color: #344578; }
+.range-calendar__month .student-calendar__month-grid button {
+  min-height: 36px; border: 1px solid transparent; border-radius: 8px; background: #fff; color: #263568;
+}
+.range-calendar__month .student-calendar__month-grid button[data-other-month] { color: #66748f; background: #eef1fa; }
+.range-calendar__month .student-calendar__month-grid button:hover { border-color: #8290c5; }
+.range-calendar__month .student-calendar__month-grid button[data-range] { background: #e4e9ff; color: #2b3d78; }
+.range-calendar__month .student-calendar__month-grid button[aria-current="date"] { border-color: #6478be; }
+.range-calendar__month .student-calendar__month-grid button[aria-pressed="true"], .range-calendar__actions .range-calendar__apply:not(:disabled) {
+  background: #43579e; color: #fff; border-color: #43579e;
+}
+.range-calendar__actions { display: flex; flex-wrap: wrap; gap: 4px; padding-top: 9px; }
+.range-calendar__actions button { padding: .5em .48em; min-height: 34px; font-size: .76em; border-color: #d7dff1; }
+.range-calendar__actions .range-calendar__apply { margin-left: auto; }
+@media (max-width: 600px) {
+  .range-calendar__panel { padding: 10px; }
+  .range-calendar__month .student-calendar__month-grid button { min-height: 42px; }
+  .range-calendar__actions button { min-height: 40px; }
+}

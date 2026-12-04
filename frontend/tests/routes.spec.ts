@@ -129,3 +129,48 @@ test('На ПК поиск остаётся сбоку, а календарь о
   await expect(page.getByRole('group', { name: 'Выбор даты расписания' })).toHaveCount(0)
   await expect(calendar).toBeFocused()
 })
+
+test('Период расписания выбирается календарём на ПК и телефоне', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-04T12:00:00Z'))
+  await page.route('**/api/auth/resume', route => route.fulfill({ status: 401 }))
+  await page.route('**/api/public/notice', route => route.fulfill({ json: { notice: null } }))
+  await page.route('**/api/public/resources?*', route => route.fulfill({ json: [] }))
+  await page.route('**/api/public/search?*', route => route.fulfill({ json: { total: 0, lessons: [] } }))
+  for (const width of [1280, 393]) {
+    const mobile = width === 393
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto('/schedule')
+    if (mobile) await page.getByRole('button', { name: 'Поиск', exact: true }).click()
+    const period = page.getByRole('button', { name: 'Период', exact: true })
+    await period.click()
+    const calendar = page.getByRole('group', { name: 'Календарь периода', exact: true })
+    await expect(calendar).toBeVisible()
+    await expect(page.locator('.schedule-filters input[type=date]')).toHaveCount(0)
+    await calendar.getByRole('button', { name: 'Следующий месяц' }).click()
+    await calendar.getByRole('button', { name: /\b10 января 2027/ }).click()
+    await calendar.getByRole('button', { name: /\b6 января 2027/ }).click()
+    await expect(calendar.locator('[data-date="2027-01-08"]')).toHaveAttribute('data-range', 'true')
+    await expect(calendar.locator('[data-date="2027-01-06"]')).toHaveAttribute('aria-pressed', 'true')
+    const range = page.waitForRequest(request => {
+      const url = new URL(request.url())
+      return url.pathname === '/api/public/search' && url.searchParams.get('from') === '2027-01-06' &&
+        url.searchParams.get('to') === '2027-01-10'
+    })
+    await page.mouse.move(0, 0)
+    await page.getByRole('group', { name: 'Выбор периода', exact: true }).screenshot({
+      path: '../output/playwright/studyflow-range-' + width + '.png', animations: 'disabled', caret: 'hide',
+    })
+    await page.getByRole('button', { name: 'Применить', exact: true }).click()
+    await range
+    if (mobile) {
+      await expect(page.getByRole('dialog')).toHaveCount(0)
+      await page.getByRole('button', { name: 'Поиск', exact: true }).click()
+    }
+    await expect(period).toContainText('6 янв.')
+    await period.click()
+    await expect(calendar.getByText('январь 2027 г.', { exact: false })).toBeVisible()
+    await page.getByRole('group', { name: 'Выбор периода', exact: true }).getByRole('button', { name: 'Все даты', exact: true }).click()
+    if (mobile) await expect(page.getByRole('dialog')).toHaveCount(0)
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
+  }
+})
