@@ -8,6 +8,7 @@ foreach(var (name,key,fallback) in new[]{("identity","Identity:BaseUrl","http://
     builder.Services.AddHttpClient(name,client=>{client.BaseAddress=new Uri(builder.Configuration[key]??fallback);client.Timeout=TimeSpan.FromSeconds(name == "published" ? 300 : 5);});
 builder.Services.AddSingleton<PublishedClient>();builder.Services.AddSingleton<OccupancyReader>();builder.Services.AddSingleton<CatalogClient>();builder.Services.AddSingleton<PlanningStore>();builder.Services.AddSingleton<ImportStore>();builder.Services.AddSingleton<ImportPublisher>();
 builder.Services.AddSingleton<WorkloadStore>();
+builder.Services.AddSingleton<WorkloadBulkStore>();
 builder.Services.AddSingleton<UnavailabilityStore>();
 builder.Services.AddSingleton<CalendarStore>();
 builder.Services.AddSingleton<WorkloadCalculation>();
@@ -27,6 +28,8 @@ routes.AddEndpointFilter(async (context,next)=>
 });
 routes.MapGet("/lessons",async (PlanningStore store,CancellationToken ct)=>Results.Ok(await store.List(ct)));
 routes.MapPost("/suggestions",(SuggestionInput input,PlanningStore store,HttpContext http,CancellationToken ct)=>store.Suggest(input,http,ct));
+routes.MapPost("/workload/bulk/preview",(WorkloadBulkStore store,HttpContext http,CancellationToken ct)=>store.Handle(false,http,ct));
+routes.MapPost("/workload/bulk/apply",(WorkloadBulkStore store,HttpContext http,CancellationToken ct)=>store.Handle(true,http,ct));
 routes.MapGet("/workload",(WorkloadStore store,CancellationToken ct)=>store.List(ct));
 routes.MapPost("/workload",(WorkloadChange input,WorkloadStore store,HttpContext http,CancellationToken ct)=>store.Save(null,input,http,ct));
 routes.MapPut("/workload/{id:int}",(int id,WorkloadChange input,WorkloadStore store,HttpContext http,CancellationToken ct)=>store.Save(id,input,http,ct));

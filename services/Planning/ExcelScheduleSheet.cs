@@ -20,7 +20,8 @@ static class ExcelScheduleSheet
     internal record Row(int Number, Dictionary<string, Cell> Cells, Dictionary<string, Cell> SourceCells);
     internal record Sheet(string[] Sheets, string Name, int HeaderRow, Dictionary<string, string> Columns, Row[] Rows, bool Date1904);
 
-    internal static Sheet Read(byte[] file, CancellationToken ct, Options? options = null, bool inspect = false)
+    internal static Sheet Read(byte[] file, CancellationToken ct, Options? options = null, bool inspect = false,
+        IReadOnlyCollection<string>? requiredTitles = null, bool allowMissingSheet = false, bool allowEmptyRows = false)
     {
         if (file.Length is 0 or > MaxBytes) throw new InvalidDataException("Выберите книгу Excel размером до 16 МиБ.");
         using var content = new MemoryStream(file, false);
@@ -49,8 +50,12 @@ static class ExcelScheduleSheet
         if (string.IsNullOrWhiteSpace(name))
             name = sheets.FirstOrDefault(title => string.Equals(title, "Расписание", StringComparison.OrdinalIgnoreCase))
                 ?? (inspect ? sheets.FirstOrDefault() : null);
-        var sheet = visible.SingleOrDefault(entry => (string?)entry.Attribute("name") == name)
-            ?? throw new InvalidDataException("Выберите видимый лист расписания в книге.");
+        var sheet = visible.SingleOrDefault(entry => (string?)entry.Attribute("name") == name);
+        if (sheet is null)
+        {
+            if (allowMissingSheet && name is not null) return new(sheets, name, 0, [], [], false);
+            throw new InvalidDataException(name is null ? "Выберите видимый лист расписания в книге." : $"Не найден видимый лист «{name}».");
+        }
         var date1904 = (string?)book.Element(Main + "workbookPr")?.Attribute("date1904") is "1" or "true";
         if (inspect && string.IsNullOrWhiteSpace(options?.Sheet)) return new(sheets, name!, 0, [], [], date1904);
         var relations = ReadPart("xl/_rels/workbook.xml.rels").Elements(Package + "Relationship").ToArray();
@@ -119,7 +124,7 @@ static class ExcelScheduleSheet
             {
                 foreach (var (column, cell) in cells) headers.Add(column, cell.Value.Trim());
                 if (inspect) break;
-                fields = MapColumns(headers, options?.Mapping, headerRow);
+                fields = MapColumns(headers, options?.Mapping, headerRow, requiredTitles);
                 continue;
             }
             if (fields is null) throw new InvalidDataException($"Строка {headerRow}: укажите заголовки таблицы.");
@@ -134,18 +139,18 @@ static class ExcelScheduleSheet
                 cell => cell.Value);
             rows.Add(new(number, mapped, original));
         }
-        if (!inspect && rows.Count == 0) throw new InvalidDataException("Добавьте хотя бы одну строку расписания после заголовков.");
+        if (!inspect && !allowEmptyRows && rows.Count == 0) throw new InvalidDataException("Добавьте хотя бы одну строку расписания после заголовков.");
         return new(sheets, name!, headerRow, headers, rows.ToArray(), date1904);
     }
 
-    private static Dictionary<string, string> MapColumns(Dictionary<string, string> titles, Dictionary<string, string>? mapping, int headerRow)
+    private static Dictionary<string, string> MapColumns(Dictionary<string, string> titles, Dictionary<string, string>? mapping, int headerRow, IReadOnlyCollection<string>? requiredTitles)
     {
         if (mapping is null)
         {
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var title in titles.Values)
                 if (!seen.Add(title)) throw new InvalidDataException($"Строка {headerRow}: повтор заголовка «{title}».");
-            var missing = Required.Except(seen, StringComparer.OrdinalIgnoreCase).ToArray();
+            var missing = (requiredTitles ?? Required).Except(seen, StringComparer.OrdinalIgnoreCase).ToArray();
             if (missing.Length > 0) throw new InvalidDataException($"Строка {headerRow}: отсутствуют столбцы {string.Join(", ", missing)}.");
             return titles;
         }
