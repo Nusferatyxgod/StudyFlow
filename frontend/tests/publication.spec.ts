@@ -3,11 +3,11 @@ import { expect, test } from '@playwright/test'
 test('Ресурсы импортированной пары: поиск, сохранение и отдельная публикация', async ({ page, request }) => {
   test.skip(process.env.RUN_PUBLICATION_TEST !== '1', 'Нужен подготовленный API-сценарий ресурсов')
   test.setTimeout(90000)
-  let login = await request.post('/api/auth/login', { data: { login: 'dispatcher', password: process.env.DISPATCHER_PASSWORD } })
+  let login = await page.request.post('/api/auth/login', { data: { login: 'dispatcher', password: process.env.DISPATCHER_PASSWORD } })
   const deadline = Date.now() + 65000
   while (login.status() === 429 && Date.now() < deadline) {
     await new Promise(resolve => setTimeout(resolve, 2000))
-    login = await request.post('/api/auth/login', { data: { login: 'dispatcher', password: process.env.DISPATCHER_PASSWORD } })
+    login = await page.request.post('/api/auth/login', { data: { login: 'dispatcher', password: process.env.DISPATCHER_PASSWORD } })
   }
   expect(login.ok()).toBeTruthy()
   const headers = { Authorization: `Bearer ${(await login.json()).token}` }
@@ -25,12 +25,8 @@ test('Ресурсы импортированной пары: поиск, сох
   const before = await (await request.get(`${root}/lessons`, { headers })).json()
   const row = before.lessons[0]
   const publicBefore = await (await request.get('/api/public/version')).json()
-  await page.goto('/')
-  await page.getByRole('link', { name: 'Войти', exact: true }).click()
-  await page.getByLabel('Логин', { exact: true }).fill('dispatcher')
-  await page.getByLabel('Пароль', { exact: true }).fill(process.env.DISPATCHER_PASSWORD!)
-  await page.getByRole('button', { name: 'Войти', exact: true }).click()
-  await page.getByRole('link', { name: 'Составитель', exact: true }).click()
+  // Browser and page.request share the session cookie; do not log in twice.
+  await page.goto('/planner')
   await page.getByLabel('Сохранённые импорты').selectOption(draft.id)
   await page.getByRole('button', { name: `Изменить импортированное занятие №${row.id}`, exact: true }).click()
   await page.getByLabel('Найти преподавателя для импортированной пары').fill(teacherName)
@@ -58,7 +54,7 @@ test('Публикация снимка: просмотр, подтвержде�
   let token = ''
   const loginDeadline = Date.now() + 65000
   while (!token) {
-    const login = await request.post('/api/auth/login', { data: { login: 'dispatcher', password: process.env.DISPATCHER_PASSWORD } })
+    const login = await page.request.post('/api/auth/login', { data: { login: 'dispatcher', password: process.env.DISPATCHER_PASSWORD } })
     if (login.status() === 429 && Date.now() < loginDeadline) {
       await new Promise(resolve => setTimeout(resolve, 2000))
       continue
@@ -75,12 +71,8 @@ test('Публикация снимка: просмотр, подтвержде�
   const originalPublic = await (await request.get('/api/public/schedule?group=' + encodeURIComponent('Импорт-группа-1'))).json()
   const changed = await request.put(`${root}/lessons/${row.id}`, { headers, data: { version: rows.version, ...row, startsAt: '13:00', endsAt: '14:30' } })
   expect(changed.ok()).toBeTruthy()
-  await page.goto('/')
-  await page.getByRole('link', { name: 'Войти', exact: true }).click()
-  await page.getByLabel('Логин', { exact: true }).fill('dispatcher')
-  await page.getByLabel('Пароль', { exact: true }).fill(process.env.DISPATCHER_PASSWORD!)
-  await page.getByRole('button', { name: 'Войти', exact: true }).click()
-  await page.getByRole('link', { name: 'Составитель', exact: true }).click()
+  // Browser and page.request share the session cookie; do not log in twice.
+  await page.goto('/planner')
   await page.getByLabel('Сохранённые импорты').selectOption(draft.id)
   await page.getByLabel(`Выбрать для публикации занятие №${row.id}`, { exact: true }).press('Space')
   await page.getByLabel('Показать удалённые занятия', { exact: true }).check()
