@@ -139,3 +139,18 @@
     overflow-wrap: normal; word-break: normal;
   }
 }
+
+/* Keep the week grid in place while browsing the calendar on a wide map. */
+@container (min-width: 40rem) {
+  .cwm-week-control { position: relative; }
+  .cwm-calendar { position: absolute; z-index: 3; inset: 100% 0 auto; }
+}
+
+.cwm-calendar__header strong { text-transform: none; }
+.cwm-calendar__header strong::first-letter { text-transform: uppercase; }
+.cwm-week-trigger strong { font-size: .82em; }
+@container (min-width: 59rem) {
+  .cwm .cwm-lesson :is(strong, .cwm-lesson__room) {
+    display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+}
