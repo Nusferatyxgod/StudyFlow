@@ -117,6 +117,14 @@ static class PartitionedCalculation
         catch (OperationCanceledException) when (!ct.IsCancellationRequested && deadline.IsCancellationRequested)
         { budgetExhausted = true; }
         ct.ThrowIfCancellationRequested();
+        ScheduleQualityReport? qualityReport = null;
+        if (input.Request.BalanceStudentDay && current.Length > 0)
+        {
+            var remaining = Math.Max(0, Math.Min(5000, solverSeconds * 1000 - watch.ElapsedMilliseconds));
+            var balanced = StudentScheduleQuality.Improve(input, current, TimeSpan.FromMilliseconds(remaining), ct);
+            current = Normalize(balanced.Lessons);
+            qualityReport = balanced.Report;
+        }
         budgetExhausted |= Expired();
         if (budgetExhausted) warnings.Add("Достигнут общий предел времени расчёта по частям; сохранён целостный найденный вариант. Его можно продолжить.");
         warnings.Add("Расчёт выполнен по частям с ограниченным совместным пересчётом; оптимальность и отсутствие других решений не гарантируются.");
@@ -138,7 +146,7 @@ static class PartitionedCalculation
                 diagnostics = (SearchDiagnostics?)null, initialPlaced = initial.Length, resultPlaced = current.Length,
                 initialNewDays = (int?)null, resultNewDays = (int?)null, initialGroupDays = (int?)null, resultGroupDays = (int?)null,
                 initialGaps = (int?)null, resultGaps = (int?)null, initialStartMinutes = (int?)null, resultStartMinutes = (int?)null },
-            partitionReport, calendarId = snapshot.CalendarId, calendarVersion = snapshot.CalendarVersion,
+            qualityReport, partitionReport, calendarId = snapshot.CalendarId, calendarVersion = snapshot.CalendarVersion,
             workloadVersions = snapshot.WorkloadVersions, placed = snapshot.Placed, unplaced,
             weekCoverage = CalculationWeekCoverage.Build(input, current, unplaced, ct), warnings = snapshot.Warnings,
             alreadyScheduled = input.Workloads.Select(w => new { workloadId = w.Id, count = input.Assigned.GetValueOrDefault(w.Id), target = w.Input.LessonCount }),

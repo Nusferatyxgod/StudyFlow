@@ -1,8 +1,9 @@
+using System.Diagnostics;
 using System.Text.Json;
 using Npgsql;
 using NpgsqlTypes;
 
-record WorkloadCalculationInput(int CalendarId, int[] WorkloadIds, bool SpreadAcrossDays = false, bool SpreadGroupDays = false, bool MinimizeGroupGaps = false, bool PreferEarlier = false, bool AllowUnverifiedCapacity = false);
+record WorkloadCalculationInput(int CalendarId, int[] WorkloadIds, bool SpreadAcrossDays = false, bool SpreadGroupDays = false, bool MinimizeGroupGaps = false, bool PreferEarlier = false, bool AllowUnverifiedCapacity = false, bool BalanceStudentDay = false);
 record CalculatedLesson(int WorkloadId, int Number, int SubjectId, string Kind, WorkloadParticipant[] Participants,
     int TeacherId, int RoomId, DateOnly Date, TimeOnly StartsAt, TimeOnly EndsAt, int[] EquipmentIds, string? WeekLabel = null, bool CapacityUnchecked = false, string[]? ManualMoveWarnings = null);
 record UnplacedWeek(DateOnly WeekStart, int Count, string Reason);
@@ -178,6 +179,7 @@ sealed partial class WorkloadCalculation(NpgsqlDataSource source, CatalogClient 
         Action<CalculationProgress>? progress = null, int solverSeconds = 5,
         CalculationCheckpoint? resume = null, Action<CalculationCheckpoint>? checkpoint = null, bool includeWeekCoverage = true)
     {
+        var qualityWatch = Stopwatch.StartNew();
         var request = prepared.Request;
         var calendar = prepared.Calendar;
         var workloads = prepared.Workloads.ToList();
@@ -380,12 +382,21 @@ sealed partial class WorkloadCalculation(NpgsqlDataSource source, CatalogClient 
             else if (search.LimitReached) finalWarnings.Add("Ограниченный поиск остановлен по пределу; показан лучший сохранённый вариант.");
         }
         ct.ThrowIfCancellationRequested();
+        ScheduleQualityReport? qualityReport = null;
+        if (request.BalanceStudentDay && includeWeekCoverage && finalPlaced.Count > 0)
+        {
+            var remaining = Math.Max(0, Math.Min(5000, solverSeconds * 1000 - qualityWatch.ElapsedMilliseconds));
+            var balanced = StudentScheduleQuality.Improve(prepared, finalPlaced.ToArray(), TimeSpan.FromMilliseconds(remaining), ct);
+            finalPlaced = balanced.Lessons.ToList();
+            qualityReport = balanced.Report;
+            if (qualityReport.Moves > 0) checkpoint?.Invoke(new(balanced.Lessons, finalWarnings.ToArray()));
+        }
         progress?.Invoke(new("saving", Placed: finalPlaced.Count));
         finalUnplaced = DescribeUnplacedWeeks(prepared, finalPlaced, finalUnplaced).ToList();
         var weekCoverage = includeWeekCoverage ? CalculationWeekCoverage.Build(prepared, finalPlaced, finalUnplaced, ct) : [];
         var snapshot = new WorkloadCalculationSnapshot(calendar.Id, calendar.Version, workloads.Select(w => new WorkloadVersion(w.Id, w.Version)).ToArray(), finalPlaced.ToArray(), finalUnplaced.ToArray(), finalWarnings.ToArray(), workloads.ToDictionary(w => w.Id, w => assigned.GetValueOrDefault(w.Id)));
         return new(snapshot, new { calculationId, searchMethod, spreadAcrossDays = request.SpreadAcrossDays, spreadGroupDays = request.SpreadGroupDays, minimizeGroupGaps = request.MinimizeGroupGaps, preferEarlier = request.PreferEarlier, allowUnverifiedCapacity = request.AllowUnverifiedCapacity,
-            searchReport = new { attempted = searchAttempted, limitReached = searchLimitReached, diagnostics, initialPlaced, resultPlaced = finalPlaced.Count,
+            qualityReport, searchReport = new { attempted = searchAttempted, limitReached = searchLimitReached, diagnostics, initialPlaced, resultPlaced = finalPlaced.Count,
                 initialNewDays, resultNewDays = request.SpreadAcrossDays ? SpreadScore(finalPlaced) : (int?)null,
                 initialGroupDays, resultGroupDays = request.SpreadGroupDays ? GroupDays(finalPlaced) : (int?)null,
                 initialGaps, resultGaps = request.MinimizeGroupGaps ? GapScore(finalPlaced) : (int?)null,
