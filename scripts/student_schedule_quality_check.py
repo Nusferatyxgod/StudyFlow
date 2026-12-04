@@ -146,14 +146,17 @@ def run(name, total, groups, teachers, rooms, days, daily, pc_rooms, weeks=4, bl
         q = result.get("qualityReport")
         if quality and result["placed"]:
             assert q and q["after"] == score and score["penalty"] <= q["before"]["penalty"] and score["worstDay"] <= q["before"]["worstDay"], (name, q, score)
-        return dict(placed=len(result["placed"]), seconds=elapsed, score=score, report=q)
+        return dict(placed=len(result["placed"]), seconds=elapsed, score=score, report=q, fallback=result.get("fallbackReport"))
     baseline, balanced = calculate(False), calculate(True)
     assert baseline["placed"] == balanced["placed"], (name, baseline, balanced)
     assert balanced["score"]["penalty"] <= baseline["score"]["penalty"], name
     reserve = calculate(True, True) if fallback else None
     if reserve:
         assert reserve["placed"] >= balanced["placed"]
-        if name == "no-pc": assert reserve["placed"] == total and balanced["placed"] == total // 2
+        if name in {"no-pc", "no-pc-3k", "no-pc-10k"}:
+            assert reserve["placed"] == total and balanced["placed"] == sum(n // 2 + n % 2 for n in
+                (total // groups + int(i < total % groups) for i in range(groups)))
+            assert reserve["fallback"]["placed"] == total - balanced["placed"]
     print(json.dumps(dict(case=name, total=total, groups=groups, teachers=teachers, rooms=rooms, pcRooms=pc_rooms,
                           days=days, slotsPerDay=daily, weeks=weeks, block=block, baseline=baseline, balanced=balanced, reserve=reserve)), flush=True)
     return balanced["score"]["penalty"] < baseline["score"]["penalty"]
@@ -208,6 +211,17 @@ def targeted():
     published = call("public/search?kind=groups&page=1")
     assert published["total"] == 1
     assert published["lessons"][0]["replacementStatus"] == "computer-room-fallback"
+    # Different starts can still overlap: the room prefilter must not replace the full check.
+    shifted_group = entity("groups", "shifted-group", studentCount=30)
+    shifted_teacher = entity("teachers", "shifted-teacher", subjectIds=[sid])
+    shifted_calendar = planning("calendars", name="quality-overlapping-starts", **{"from":first}, to=first,
+        excludedDates=[], slots=[dict(weekday=1,startsAt="09:00",endsAt="10:30"),
+                                dict(weekday=1,startsAt="12:00",endsAt="13:30")])
+    shifted = dict(source, teacherIds=[shifted_teacher], participants=[dict(groupId=shifted_group,subgroup=0)])
+    shifted_load = planning("workload", **shifted, equipmentIds=[common,PC_ID])
+    shifted_result = preview(shifted_calendar,[shifted_load],True)
+    assert len(shifted_result["placed"]) == 1 and shifted_result["placed"][0]["startsAt"][:5] == "12:00"
+    assert shifted_result["placed"][0]["roomId"] == ordinary and shifted_result["placed"][0]["computerRoomFallback"]
     actual_pc = room("pc-thirty", 30, [common, PC_ID])
     pc_day = "2026-09-08"
     late_pc_cal = planning("calendars", name="quality-prefer-pc", **{"from": pc_day}, to="2026-09-09", excludedDates=[],

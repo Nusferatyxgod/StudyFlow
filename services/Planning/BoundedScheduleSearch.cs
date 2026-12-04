@@ -37,6 +37,7 @@ static class BoundedScheduleSearch
             if (!data["subjects"].Any(s => s.Id == input.SubjectId) || groups.Any(g => g is null) || input.TeacherIds.Length == 0 || teachers.Length != input.TeacherIds.Length ||
                 input.EquipmentIds.Any(id => !data["equipment"].Any(e => e.Id == id))) continue;
             var rooms = data["rooms"].Where(r => CapacityPolicy.Allows(groups, r, allowUnverifiedCapacity, out _) && (input.EquipmentIds.Length == 0 || r.EquipmentKnown && input.EquipmentIds.All(r.EquipmentIds.Contains))).OrderBy(r => { CapacityPolicy.Allows(groups, r, allowUnverifiedCapacity, out var uncheckedCapacity); return uncheckedCapacity; }).ThenBy(r => r.Name).ThenBy(r => r.Id).ToArray();
+            if (rooms.Length == 0) continue; // Другой интервал не создаст подходящую аудиторию.
             var candidates = new List<Candidate>();
             var earlyBlocks = blocks.Where(b => b.Input.Kind == "groups" && input.Participants.Any(p => p.GroupId == b.Input.ResourceId) ||
                 b.Input.Kind == "teachers" && input.TeacherIds.Contains(b.Input.ResourceId)).ToArray();

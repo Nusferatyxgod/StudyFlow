@@ -199,6 +199,10 @@ static class PartitionedCalculation
         var groups = input.Data["groups"].Where(g => target.Input.Participants.Any(p => p.GroupId == g.Id)).ToArray();
         var rooms = input.Data["rooms"].Where(r => CapacityPolicy.Allows(groups, r, input.Request.AllowUnverifiedCapacity, out _) &&
             (target.Input.EquipmentIds.Length == 0 || r.EquipmentKnown && target.Input.EquipmentIds.All(r.EquipmentIds.Contains))).Select(r => r.Id).ToHashSet();
+        // Relocating occupied lessons cannot create a missing compatible room or teacher.
+        // Leave these workloads to the reserve pass rather than repeating impossible searches.
+        if (rooms.Count == 0 || !input.Data["teachers"].Any(t => target.Input.TeacherIds.Contains(t.Id) && t.SubjectIds.Contains(target.Input.SubjectId)))
+            return [];
         int Score(CalculatedLesson lesson) =>
             (lesson.Participants.Any(p => target.Input.Participants.Any(q => p.GroupId == q.GroupId && (p.Subgroup == 0 || q.Subgroup == 0 || p.Subgroup == q.Subgroup))) ? 4 : 0) +
             (target.Input.TeacherIds.Contains(lesson.TeacherId) ? 2 : 0) + (rooms.Contains(lesson.RoomId) ? 1 : 0);

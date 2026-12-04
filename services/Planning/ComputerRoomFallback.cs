@@ -32,8 +32,30 @@ static class ComputerRoomFallback
         var didLimit = false;
         if (budget <= TimeSpan.Zero) return (seed, new(0, 0, 0, true));
         var index = new OccupancyIndex(input.Occupied);
+        // Reject same-start occupation with an O(1) lookup. The full overlap
+        // check below still catches longer/shifted intervals and ambiguous keys.
+        var roomsAtStart = new Dictionary<(DateOnly Date, TimeOnly Start), HashSet<int>>();
+        HashSet<int> RoomSet(DateOnly date, TimeOnly start)
+        {
+            if (!roomsAtStart.TryGetValue((date, start), out var busy)) roomsAtStart[(date, start)] = busy = [];
+            return busy;
+        }
+        foreach (var fixedLesson in input.Occupied)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!DateOnly.TryParseExact(fixedLesson.Date, "yyyy-MM-dd", out var date) ||
+                !TimeOnly.TryParseExact(fixedLesson.StartsAt, "HH:mm", out var start) ||
+                !TimeOnly.TryParseExact(fixedLesson.EndsAt, "HH:mm", out var end) || start >= end) continue;
+            foreach (var key in fixedLesson.Rooms)
+                if (key.StartsWith("rooms:id:", StringComparison.Ordinal) &&
+                    int.TryParse(key.AsSpan("rooms:id:".Length), out var roomId))
+                    RoomSet(date, start).Add(roomId);
+        }
         for (var i = 0; i < seed.Length; i++)
+        {
+            RoomSet(seed[i].Date, seed[i].StartsAt).Add(seed[i].RoomId);
             index.Add(WorkloadCalculation.ToOccupancy("основной расчёт", i + 1, seed[i]));
+        }
         var weeks = input.Weeks.ToDictionary(w => (w.WorkloadId, w.Week), w => w.Count);
         foreach (var l in seed)
         {
@@ -79,6 +101,7 @@ static class ComputerRoomFallback
                         !CalendarStore.AllowsWeek(input.Calendar.Input, load, slot.Date) || (slot.End - slot.Start).TotalMinutes < load.DurationMinutes ||
                         load.WeeklyLimit(week) is { } max && weeks.GetValueOrDefault((w.Id, week)) >= max) continue;
                     var end = slot.Start.AddMinutes(load.DurationMinutes);
+                    var busyAtStart = RoomSet(slot.Date, slot.Start);
                     CalculatedLesson? chosen = null;
                     foreach (var teacher in teachers)
                     {
@@ -91,6 +114,7 @@ static class ComputerRoomFallback
                         if (earlyCheck.Error is not null || earlyCheck.Warnings.Length != 0) continue;
                         foreach (var room in candidates)
                         {
+                            if (busyAtStart.Contains(room.Id)) continue;
                             if (++checks > 300000 || watch.Elapsed >= budget) { didLimit = true; goto Finish; }
                             if (UnavailabilityStore.Conflict(early with { RoomId = room.Id }, blocks[("rooms", room.Id)], load.Participants) is not null) continue;
                             var occupancy = earlyOcc with { Rooms = [$"rooms:id:{room.Id}"] };
@@ -98,6 +122,7 @@ static class ComputerRoomFallback
                             if (availability.Error is not null || availability.Warnings.Length != 0) continue;
                             chosen = new(w.Id, ordinal + 1, load.SubjectId, load.Kind, load.Participants, teacher.Id, room.Id, slot.Date, slot.Start, end,
                                 load.EquipmentIds, CalendarStore.WeekLabel(input.Calendar.Input, slot.Date), ComputerRoomFallback: status);
+                            busyAtStart.Add(room.Id);
                             index.Add(occupancy);
                             break;
                         }
