@@ -38,7 +38,8 @@ export default function StudentProfile({ displayName, login, token, onOpenSchedu
   const [prefReady, setPrefReady] = useState(false)
   const [groupsError, setGroupsError] = useState('')
   const [lessonsError, setLessonsError] = useState('')
-  const [result, setResult] = useState<{ group: string; lessons: ScheduleLesson[] } | null>(null)
+  const [result, setResult] = useState<{ group: string; lessons: ScheduleLesson[]; total: number } | null>(null)
+  const [dayOffset, setDayOffset] = useState<0 | 1>(0)
   const [retry, setRetry] = useState(0)
   useEffect(() => {
     const controller = new AbortController()
@@ -59,16 +60,21 @@ export default function StudentProfile({ displayName, login, token, onOpenSchedu
     if (!group) return
     const controller = new AbortController()
     const params = new URLSearchParams({ kind: 'groups', resource: group, from: today, to: addDays(today, 7) })
-    api<{ lessons: ScheduleLesson[] }>('/api/public/search?' + params, { signal: controller.signal })
-      .then(data => { if (!controller.signal.aborted) { setResult({ group, lessons: data.lessons }); setLessonsError('') } })
+    api<{ lessons: ScheduleLesson[]; total: number }>('/api/public/search?' + params, { signal: controller.signal })
+      .then(data => { if (!controller.signal.aborted) { setResult({ group, lessons: data.lessons, total: data.total }); setLessonsError('') } })
       .catch(() => { if (!controller.signal.aborted) setLessonsError('Не удалось загрузить ближайшие занятия.') })
     return () => controller.abort()
   }, [group, today, retry])
 
   const suggestions = groups.filter(name => normalize(name).includes(normalize(query))).slice(0, 7)
-  const upcoming = result?.group === group ? result.lessons.filter(row => row.replacementStatus !== 'cancelled'
-    && (row.date > today || (row.date === today && row.endsAt > time))).sort((a, b) => a.date.localeCompare(b.date) || a.startsAt.localeCompare(b.startsAt)) : []
-  const next = upcoming[0]
+  const ordered = result?.group === group ? [...result.lessons].sort((a, b) =>
+    a.date.localeCompare(b.date) || a.startsAt.localeCompare(b.startsAt) || a.id - b.id) : []
+  const next = ordered.find(row => row.replacementStatus !== 'cancelled'
+    && (row.date > today || (row.date === today && row.endsAt > time)))
+  const selectedDay = addDays(today, dayOffset)
+  const agenda = ordered.filter(row => row.date === selectedDay)
+  const maybeTruncated = result?.group === group && result.total > ordered.length &&
+    ordered[ordered.length - 1]?.date <= selectedDay
   async function chooseGroup(value: string) {
     setSaving(true); setGroupError('')
     try {
@@ -109,6 +115,26 @@ export default function StudentProfile({ displayName, login, token, onOpenSchedu
             {next.subject.trim() && <button className="student-add-deadline" type="button"
               onClick={() => radar.current?.addFromLesson(next.subject)}>+ Добавить дедлайн</button>}
           </div> : <p className="student-empty">Ближайших пар на неделю нет в опубликованном расписании.</p>)}
+        {group && !lessonsError && result?.group === group && <details className="student-day-agenda">
+          <summary>Пары на день</summary>
+          <div className="student-day-agenda__tabs" role="group" aria-label="День расписания">
+            <button type="button" aria-pressed={dayOffset === 0} onClick={() => setDayOffset(0)}>Сегодня</button>
+            <button type="button" aria-pressed={dayOffset === 1} onClick={() => setDayOffset(1)}>Завтра</button>
+          </div>
+          <p className="student-day-agenda__date" aria-live="polite">{shortDay.format(new Date(selectedDay + 'T00:00:00Z'))} · МСК</p>
+          {!agenda.length && !maybeTruncated && <p className="student-empty">На этот день пары не опубликованы.</p>}
+          <ul>{agenda.map(row => <li key={row.id}>
+            <span className="student-day-agenda__time">{row.startsAt}–{row.endsAt}</span>
+            <div className="student-day-agenda__info"><strong>{row.subject || 'Дисциплина не указана'}</strong>
+              <span>{[row.room && 'Ауд. ' + row.room, row.teacher].filter(Boolean).join(' · ') || 'Данные об аудитории и преподавателе не указаны'}</span>
+              {row.replacementStatus === 'cancelled' ? <span className="lesson-cancelled">Отменено</span>
+                : row.isReplacement && <span className="lesson-replacement">Замена</span>}
+            </div>
+            {row.replacementStatus !== 'cancelled' && row.subject.trim() && <button type="button" className="student-agenda-task"
+              aria-label={'Добавить дедлайн: ' + row.subject} onClick={() => radar.current?.addFromLesson(row.subject)}>+ Задача</button>}
+          </li>)}</ul>
+          {maybeTruncated && <p className="student-empty">Для полного списка откройте расписание.</p>}
+        </details>}
         <button type="button" className="student-schedule-link" onClick={() => onOpenSchedule(group ?? undefined)}>Открыть расписание</button>
       </section>
       <DeadlineRadar ref={radar} token={token} today={today} />
