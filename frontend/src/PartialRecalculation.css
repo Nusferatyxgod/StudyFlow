@@ -1,0 +1,12 @@
+.partial-recalc {
+  margin: .85rem 0;
+  padding: .7rem;
+  border: 1px solid #d8e0ef;
+  border-radius: .7rem;
+  overflow-wrap: anywhere;
+}
+.partial-recalc > summary { font-weight: 700; cursor: pointer; }
+.partial-recalc__review { padding: .7rem; margin-top: .75rem; background: #f2f5fb; border-radius: .55rem; }
+.partial-recalc__review h4 { margin-top: 0; }
+.partial-recalc__changes > li + li, .workload-diagnostics > li + li { margin-top: .8rem; }
+.partial-recalc__changes p, .workload-diagnostics p { margin: .3em 0; }

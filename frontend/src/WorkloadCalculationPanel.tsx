@@ -9,6 +9,9 @@ import type { CalculationBaseline } from './CalculationComparison'
 import CalculationWeekOverview from './CalculationWeekOverview'
 import CalculationResultMap from './CalculationResultMap'
 import DraftDayEditor from './DraftDayEditor'
+import PartialRecalculation from './PartialRecalculation'
+import { UnplacedList } from './WorkloadDiagnostics'
+import type { UnplacedWorkload } from './workloadPresentation'
 import type { WeekSelection, WorkloadWeekCoverage } from './CalculationWeekOverview'
 import { mondayOf } from './academicWeek'
 import { backgroundLimits, calculationStartMode, isValidBackgroundBudget } from './calculationStartMode'
@@ -18,7 +21,7 @@ type Workload = { id: number; version: number; assignedCount: number; input: { s
 export type Lesson = { workloadId: number; number: number; subjectId: number; kind: string; participants: { groupId: number; subgroup: number }[]; teacherId: number; roomId: number; date: string; startsAt: string; endsAt: string; weekLabel?: string | null; capacityUnchecked?: boolean; manualMoveWarnings?: string[] | null }
 export type CalculationRequest = { calendarId: number; workloadIds: number[]; spreadAcrossDays: boolean; spreadGroupDays: boolean; minimizeGroupGaps: boolean; preferEarlier: boolean; allowUnverifiedCapacity: boolean }
 type ResultSource = { kind: 'preview'; request: CalculationRequest } | { kind: 'background'; jobId: string; hasBaseline: boolean }
-export type Result = { calculationId: string; searchMethod: 'sequential' | 'cp-sat' | 'checkpoint' | 'partitioned'; spreadAcrossDays: boolean; spreadGroupDays: boolean; minimizeGroupGaps: boolean; preferEarlier: boolean; searchReport: { attempted: boolean; limitReached: boolean; diagnostics: { earlyChecks: number; candidatesChecked: number; candidatesAccepted: number; outcome: string } | null; initialPlaced: number | null; resultPlaced: number; initialNewDays: number | null; resultNewDays: number | null; initialGroupDays: number | null; resultGroupDays: number | null; initialGaps: number | null; resultGaps: number | null; initialStartMinutes: number | null; resultStartMinutes: number | null } | null; partitionReport?: { parts: number; repairAttempts: number; repairImprovements: number; elapsedMs: number; budgetExhausted: boolean }; placed: Lesson[]; weekCoverage?: WorkloadWeekCoverage[]; unplaced: { workloadId: number; count: number; reason: string; weeks?: { weekStart: string; count: number; reason: string }[] | null }[]; alreadyScheduled: { workloadId: number; count: number; target: number }[]; warnings: string[]; notice: string }
+export type Result = { calculationId: string; searchMethod: 'sequential' | 'cp-sat' | 'checkpoint' | 'partitioned'; spreadAcrossDays: boolean; spreadGroupDays: boolean; minimizeGroupGaps: boolean; preferEarlier: boolean; searchReport: { attempted: boolean; limitReached: boolean; diagnostics: { earlyChecks: number; candidatesChecked: number; candidatesAccepted: number; outcome: string } | null; initialPlaced: number | null; resultPlaced: number; initialNewDays: number | null; resultNewDays: number | null; initialGroupDays: number | null; resultGroupDays: number | null; initialGaps: number | null; resultGaps: number | null; initialStartMinutes: number | null; resultStartMinutes: number | null } | null; partitionReport?: { parts: number; repairAttempts: number; repairImprovements: number; elapsedMs: number; budgetExhausted: boolean }; placed: Lesson[]; weekCoverage?: WorkloadWeekCoverage[]; unplaced: UnplacedWorkload[]; alreadyScheduled: { workloadId: number; count: number; target: number }[]; warnings: string[]; notice: string }
 export type GeneratedDraft = { id: string; calendarId?: number; version: number; createdAt: string; lessons: Lesson[]; removedLessons: Lesson[] }
 type Edit = { draftId: string; workloadId: number; number: number; version: number; date: string; startsAt: string; endsAt: string; teacherId: number; roomId: number }
 type PublicRow = { id: number; date: string; startsAt: string; endsAt: string; subject: string; teacher: string; room: string; weekType?: string | null; participants: { group: string; subgroup: number }[] }
@@ -181,6 +184,8 @@ export default function WorkloadCalculationPanel({ session, data, workloadRevisi
   }
   function editValue(draft: GeneratedDraft, lesson: Lesson): Edit { return { draftId: draft.id, workloadId: lesson.workloadId, number: lesson.number, version: draft.version, date: lesson.date, startsAt: lesson.startsAt.slice(0, 5), endsAt: lesson.endsAt.slice(0, 5), teacherId: lesson.teacherId, roomId: lesson.roomId } }
   const name = (kind: keyof Data, id: number) => data[kind].find(x => x.id === id)?.name ?? `Удалённая запись №${id}`
+  const workloadById = new Map(workloads.map(row => [row.id, row.input]))
+  const workloadIdentity = (id: number) => workloadById.get(id)
   const matchingWorkloads = workloads.filter(w => `${w.id} ${name('subjects', w.input.subjectId)} ${w.input.kind} ${w.input.participants.map(p => name('groups', p.groupId)).join(' ')} ${w.input.teacherIds.map(id => name('teachers', id)).join(' ')}`.toLocaleLowerCase('ru-RU').includes(workloadSearch.toLocaleLowerCase('ru-RU')))
   const workloadPages = Math.max(1, Math.ceil(matchingWorkloads.length / 25)), visibleWorkloadPage = Math.min(workloadPage, workloadPages)
   const selectedIds = new Set(selected)
@@ -337,8 +342,10 @@ export default function WorkloadCalculationPanel({ session, data, workloadRevisi
         }} />}
       {result.warnings.map(w => <p role="note" key={w}>{w}</p>)}
       {result.placed.some(item => item.capacityUnchecked) && <div className="unplaced-panel" role="note" aria-label="Пары с непроверенной вместимостью"><h4>Вместимость не проверена</h4><p>Для этих пар неизвестна численность группы или вместимость аудитории. Уточните данные в справочниках и рассчитайте заново; этот результат нельзя сохранить.</p>{result.placed.filter(item => item.capacityUnchecked).length > 100 && <p>Ниже показаны первые 100 таких пар. Все пары доступны постранично в предложенных занятиях.</p>}<ul>{result.placed.filter(item => item.capacityUnchecked).slice(0, 100).map(item => <li key={`${item.workloadId}-${item.number}`}>{item.date} {item.startsAt.slice(0, 5)} · {name('subjects', item.subjectId)} · {item.participants.map(p => name('groups', p.groupId)).join(', ')} · {name('rooms', item.roomId)}</li>)}</ul></div>}
-      {!!result.unplaced.length && <div className="unplaced-panel"><h4>Не размещены</h4><p>Проверьте причины ниже, измените данные или ограничения и запустите расчёт снова. Частичный результат нельзя сохранить.</p><ul>{result.unplaced.map(item => <li key={item.workloadId}><strong>Нагрузка №{item.workloadId} · не размещено: {item.count}</strong><p>{item.reason}</p>{!!item.weeks?.length && <ul>{item.weeks.map(week =>
-        <li key={week.weekStart}>Неделя с {week.weekStart} · осталось {week.count * 2} уч. ч.{week.reason !== item.reason && ` ${week.reason}`}</li>)}</ul>}</li>)}</ul></div>}
+      {!!result.unplaced.length && <div className="unplaced-panel" aria-label="Причины неразмещённых пар">
+        <h4>Не размещены</h4><p>Ниже перечислены причины и что проверить. Неполный результат нового расчёта нельзя сохранить.</p>
+        <UnplacedList rows={result.unplaced} identity={workloadIdentity} name={name} />
+      </div>}
       {!!result.placed.length && <><h4 tabIndex={-1} ref={lessonsHeading}>Предложенные занятия</h4><p>Занятия сгруппированы по дням и расположены по времени. Общая пара показана одной карточкой со всеми участниками.</p><div className="result-filter">{activeWeek && <div className="actions">
         <p>Неделя с {activeWeek.weekStart}{activeWeek.workloadIds.length === 1 && ` · нагрузка №${activeWeek.workloadIds[0]}`}</p>
         <button type="button" onClick={() => { setSelectedResultWeek(null); setResultPage(1) }}>Показать все недели</button>
@@ -360,6 +367,17 @@ export default function WorkloadCalculationPanel({ session, data, workloadRevisi
             ...current, version, lessons: current.lessons.map(row => row.workloadId === lesson.workloadId && row.number === lesson.number ? lesson : row),
           }))
           setEditing(null); setRemoving(null); setPublication(null); onDraftChanged()
+        }} />}
+      {canEdit && draft.lessons.length > 0 && <PartialRecalculation key={draft.version + ":" + refresh} draft={draft} token={session.token}
+        name={name} identity={workloadIdentity} unavailable={busy || loading} onBusyChange={setBusy} onApplied={saved => {
+          setDrafts(previous => previous.map(current => current.id !== saved.id || current.version >= saved.version ? current : saved))
+          setEditing(value => value?.draftId === draft.id ? null : value)
+          setRemoving(value => value?.draftId === draft.id ? null : value)
+          setPublication(value => value?.draftId === draft.id ? null : value)
+          setSelectedLessons(values => values.filter(value => value.draftId !== draft.id))
+          setDayEditor(value => value === draft.id ? null : value)
+          setMessage('Выбранные занятия пересчитаны в черновике. Остальные пары и публикация не изменились.')
+          onDraftChanged()
         }} />}
       <p>Активные занятия занимают ресурсы в планировании. Удаление пары из черновика не снимает её с публикации; удаление нужно подтвердить отдельно.</p>
       <p>Найдено активных: {active.length}; страница {visible} из {pages}. Выбрано для публикации: {selectedCount}, включая скрытые поиском.</p>
