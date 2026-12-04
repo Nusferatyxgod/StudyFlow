@@ -212,6 +212,8 @@ jobs:
   scale-planning:
     # Все данные синтетические; отдельный runner и проект Compose.
     runs-on: ubuntu-latest
+    env:
+      COMPOSE_FILE: compose.yaml:infra/ci/compose-scale.yaml
     steps:
       - uses: actions/checkout@v4
       - run: cp .env.example .env
@@ -229,8 +231,41 @@ jobs:
           RUN_SCALE_TEST=1 python3 scripts/scale_planning_check.py
           RUN_SCALE_TEST=1 python3 scripts/cp_sat_scale_check.py
           RUN_PUBLIC_SCALE_TEST=1 python3 scripts/public_projection_migration_check.py
+      - name: Опубликовать 500 000 строк и проверить поиск
+        run: |
+          set -a
+          source .env
+          set +a
           RUN_PUBLIC_SCALE_TEST=1 python3 scripts/public_search_scale_check.py
-          RUN_PUBLIC_SCALE_TEST=1 python3 scripts/large_planning_publication_check.py
+      - name: Перезапустить только тестовые сервисы, сохранив снимок
+        run: |
+          docker compose -p studyflow-scale-ci restart published-db planning-db
+          for attempt in $(seq 1 60); do
+            if docker compose -p studyflow-scale-ci exec -T published-db pg_isready -U studyflow -d published >/dev/null && docker compose -p studyflow-scale-ci exec -T planning-db pg_isready -U studyflow -d planning >/dev/null; then break; fi
+            sleep 2
+          done
+          docker compose -p studyflow-scale-ci exec -T published-db pg_isready -U studyflow -d published
+          docker compose -p studyflow-scale-ci exec -T planning-db pg_isready -U studyflow -d planning
+          docker compose -p studyflow-scale-ci restart published planning
+          for attempt in $(seq 1 60); do
+            if curl -fsS --max-time 3 http://127.0.0.1:5103/health/ready >/dev/null && curl -fsS --max-time 3 http://127.0.0.1:5102/health/ready >/dev/null; then break; fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:5103/health/ready >/dev/null
+          curl -fsS http://127.0.0.1:5102/health/ready >/dev/null
+      - name: Добавить и перенести одну пару поверх 500 000 строк
+        run: |
+          set -a
+          source .env
+          set +a
+          RUN_PUBLIC_SCALE_TEST=1 python3 scripts/large_planning_publication_check.py &
+          test_pid=$!
+          while kill -0 "$test_pid" 2>/dev/null; do
+            free -m
+            docker stats --no-stream --format '{{.Name}} {{.MemUsage}}'
+            sleep 10
+          done
+          wait "$test_pid"
       - if: always()
         uses: actions/upload-artifact@v4
         with:

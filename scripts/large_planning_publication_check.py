@@ -43,6 +43,7 @@ plan = call('POST', root + '/publication-preview-selected', {'lessons': [{'workl
 preview_seconds = round(time.perf_counter() - started, 3)
 assert plan['baseRevision'] == 2 and plan['added'] == 1 and plan['updated'] == 0, plan
 assert call('GET', '/api/public/version')['revision'] == 2
+print(f'Add preview OK: {preview_seconds} s', flush=True)
 started = time.perf_counter()
 confirmed = call('POST', root + '/publication-plans/' + plan['id'] + '/confirm', token=token)
 confirm_seconds = round(time.perf_counter() - started, 3)
@@ -53,6 +54,7 @@ assert search('Тест масштаба: группа 00')['total'] == 1
 all_rows = call('GET', '/api/public/search?kind=groups')
 assert all_rows['total'] == 500000, all_rows['total']
 assert any(item['revision'] == 3 and item['delivered'] for item in call('GET', '/api/planning/publications', token=token))
+print(f'Add confirm OK: {confirm_seconds} s', flush=True)
 
 # Повторная публикация должна изменить ту же пару, не создать вторую.
 prior = search('Тест масштаба: группа 00')['lessons'][0]
@@ -68,6 +70,7 @@ edit = call('POST', root + '/publication-preview-selected', {'lessons': [{'workl
 edit_preview = round(time.perf_counter() - started, 3)
 assert edit['baseRevision'] == 3 and edit['added'] == 0 and edit['updated'] == 1, edit
 assert search('Тест масштаба: группа 00')['lessons'][0] == prior
+print(f'Edit preview OK: {edit_preview} s', flush=True)
 started = time.perf_counter()
 result = call('POST', root + '/publication-plans/' + edit['id'] + '/confirm', token=token)
 edit_confirm = round(time.perf_counter() - started, 3)

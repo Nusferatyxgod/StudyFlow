@@ -15,9 +15,13 @@ sealed class PublishedClient(IHttpClientFactory clients,IConfiguration config)
     {
         using var request=new HttpRequestMessage(HttpMethod.Get,"api/internal/snapshot");
         request.Headers.Add("X-Publish-Key",config["Publication:Key"]);
-        using var response=await clients.CreateClient("published").SendAsync(request,ct);
+        using var client=clients.CreateClient("published");
+        using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(client.Timeout);
+        // Keep the original deadline, but do not buffer a second copy of the large response body.
+        using var response=await client.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,deadline.Token);
         response.EnsureSuccessStatusCode();
-        return await response.Content.ReadFromJsonAsync<ScheduleSnapshot>(cancellationToken:ct)
+        return await response.Content.ReadFromJsonAsync<ScheduleSnapshot>(cancellationToken:deadline.Token)
             ?? throw new HttpRequestException("Пустой ответ опубликованного расписания.");
     }
 }

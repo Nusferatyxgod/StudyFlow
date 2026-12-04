@@ -1,0 +1,10 @@
+# Ограничение всплесков памяти .NET только для изолированного прогона GitHub Actions.
+services:
+  planning:
+    environment:
+      DOTNET_gcServer: "0"
+      DOTNET_GCConserveMemory: "7"
+  published:
+    environment:
+      DOTNET_gcServer: "0"
+      DOTNET_GCConserveMemory: "7"
