@@ -33,6 +33,7 @@ const groupPageSize = 24
 const weekdays = ['Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота', 'Воскресенье']
 const shortWeekdays = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс']
 const shortDate = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', timeZone: 'UTC' })
+const monthTitle = new Intl.DateTimeFormat('ru-RU', { month: 'long', year: 'numeric', timeZone: 'UTC' })
 const longDate = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })
 const isoDate = /^\d{4}-\d{2}-\d{2}$/
 
@@ -60,6 +61,93 @@ function weekLabel(monday: string) {
   return start && end ? `${shortDate.format(start)} – ${longDate.format(end)}` : monday
 }
 
+function CalendarIcon() {
+  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
+    <rect x="3.5" y="5.5" width="17" height="15" rx="2.5"/><path d="M7.5 3.5v4m9-4v4m-13 3h17m-12 4h3m2 0h3m-8 3h3"/>
+  </svg>
+}
+
+function Arrow({ right = false }: { right?: boolean }) {
+  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d={right ? 'm9 6 6 6-6 6' : 'm15 6-6 6 6 6'}/>
+  </svg>
+}
+
+function WeekCalendar({ weeks, selected, onSelect }: { weeks: string[]; selected: string; onSelect: (date: string) => void }) {
+  const panelId = useId()
+  const ref = useRef<HTMLDivElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const [browsingMonth, setBrowsingMonth] = useState('')
+  const [open, setOpen] = useState(false)
+  const firstMonth = weeks[0].slice(0, 7)
+  const lastMonth = addDays(weeks[weeks.length - 1], 6).slice(0, 7)
+  const month = browsingMonth && browsingMonth >= firstMonth && browsingMonth <= lastMonth ? browsingMonth : selected.slice(0, 7)
+  const firstDay = parseDate(month + '-01')!
+  const gridStart = weekStartFor(month + '-01')!
+  const daysInMonth = new Date(Date.UTC(firstDay.getUTCFullYear(), firstDay.getUTCMonth() + 1, 0)).getUTCDate()
+  const rows = Math.ceil(((firstDay.getUTCDay() + 6) % 7 + daysInMonth) / 7)
+  const selectedIndex = weeks.indexOf(selected)
+
+  useEffect(() => {
+    if (!open) return
+    const dismiss = (event: PointerEvent) => {
+      if (event.target instanceof Node && !ref.current?.contains(event.target)) setOpen(false)
+    }
+    document.addEventListener('pointerdown', dismiss)
+    return () => document.removeEventListener('pointerdown', dismiss)
+  }, [open])
+
+  function moveMonth(amount: number) {
+    const next = new Date(firstDay.getTime())
+    next.setUTCMonth(next.getUTCMonth() + amount)
+    setBrowsingMonth(next.toISOString().slice(0, 7))
+  }
+
+  return <div ref={ref} className="cwm-week-control" onKeyDown={event => {
+    if (open && event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      setOpen(false)
+      trigger.current?.focus()
+    }
+  }}>
+    <div className="cwm-week-control__bar">
+      <button type="button" className="cwm-icon-button" aria-label="Предыдущая учебная неделя" disabled={selectedIndex <= 0}
+        onClick={() => { onSelect(weeks[selectedIndex - 1]); setOpen(false) }}><Arrow /></button>
+      <button type="button" className="cwm-week-trigger" ref={trigger} aria-expanded={open} aria-controls={open ? panelId : undefined}
+        onClick={() => { if (!open) setBrowsingMonth(selected.slice(0, 7)); setOpen(!open) }}>
+        <CalendarIcon /><span><small>Учебная неделя</small><strong>{weekLabel(selected)}</strong></span>
+      </button>
+      <button type="button" className="cwm-icon-button" aria-label="Следующая учебная неделя" disabled={selectedIndex === weeks.length - 1}
+        onClick={() => { onSelect(weeks[selectedIndex + 1]); setOpen(false) }}><Arrow right /></button>
+    </div>
+    {open && <div id={panelId} className="cwm-calendar" role="group" aria-label="Календарь учебных недель">
+      <div className="cwm-calendar__header">
+        <button type="button" className="cwm-icon-button" aria-label="Предыдущий месяц" disabled={month === firstMonth} onClick={() => moveMonth(-1)}><Arrow /></button>
+        <strong aria-live="polite">{monthTitle.format(firstDay)}</strong>
+        <button type="button" className="cwm-icon-button" aria-label="Следующий месяц" disabled={month === lastMonth} onClick={() => moveMonth(1)}><Arrow right /></button>
+      </div>
+      <div className="cwm-calendar__days" aria-hidden="true">{shortWeekdays.map(day => <span key={day}>{day}</span>)}</div>
+      {Array.from({ length: rows }, (_, row) => {
+        const monday = addDays(gridStart, row * 7)
+        return <button key={monday} type="button" className="cwm-calendar__week" aria-label={weekLabel(monday)}
+          aria-pressed={monday === selected} disabled={!weeks.includes(monday)}
+          onClick={() => { onSelect(monday); setOpen(false); trigger.current?.focus() }}>
+          {shortWeekdays.map((day, index) => {
+            const date = addDays(monday, index)
+            return <span key={day} aria-hidden="true" className={date.startsWith(month) ? undefined : 'cwm-calendar__outside'}>{Number(date.slice(8))}</span>
+          })}
+        </button>
+      })}
+      <p>Выберите строку, чтобы открыть неделю расчёта.</p>
+    </div>}
+  </div>
+}
+
+function normalizeGroupName(value: string) {
+  return value.toLocaleLowerCase('ru').replace(/[\s\p{Pd}]+/gu, '')
+}
+
 function timeLabel(value: string) {
   return /^\d{2}:\d{2}/.test(value) ? value.slice(0, 5) : value
 }
@@ -75,8 +163,8 @@ function LessonCard({ lesson, selected, inspectorId, onSelect }: {
   return <button type="button" className={`cwm-lesson cwm-lesson--${lesson.source ?? 'proposed'}`}
     aria-pressed={selected} aria-controls={inspectorId} onClick={onSelect}>
     <span className="cwm-lesson__time"><time dateTime={start}>{start}</time>–<time dateTime={end}>{end}</time></span>
-    <strong>{lesson.subject}</strong>
-    <span className="cwm-lesson__room">{lesson.room || 'Аудитория не указана'}</span>
+    <strong title={lesson.subject}>{lesson.subject}</strong>
+    <span className="cwm-lesson__room" title={lesson.room || undefined}>{lesson.room || 'Аудитория не указана'}</span>
     {lesson.capacityUnchecked && <span className="cwm-lesson__warning">Вместимость не проверена</span>}
   </button>
 }
@@ -87,6 +175,7 @@ export default function CalculationWeekMap({
   const titleId = useId()
   const inspectorId = useId()
   const inspectorRef = useRef<HTMLElement | null>(null)
+  const searchRef = useRef<HTMLInputElement>(null)
   const [pickedLesson, setPickedLesson] = useState<{ key: string; group: number; week: string } | null>(null)
   const [onlyProblems, setOnlyProblems] = useState(false)
   const [groupQuery, setGroupQuery] = useState('')
@@ -106,8 +195,8 @@ export default function CalculationWeekMap({
   }, [onWeekChange, selectedWeek])
 
   const visibleGroups = onlyProblems ? groups.filter(hasProblems) : groups
-  const query = groupQuery.trim().toLocaleLowerCase('ru')
-  const matchingGroups = query ? visibleGroups.filter(group => group.name.toLocaleLowerCase('ru').includes(query)) : visibleGroups
+  const query = normalizeGroupName(groupQuery)
+  const matchingGroups = query ? visibleGroups.filter(group => normalizeGroupName(group.name).includes(query)) : visibleGroups
   const groupPages = Math.ceil(matchingGroups.length / groupPageSize)
   const selectedGroupPage = Math.max(0, Math.floor(matchingGroups.findIndex(group => group.id === groupId) / groupPageSize))
   const currentGroupPage = Math.min(groupPage?.groupId === groupId ? groupPage.page : selectedGroupPage, Math.max(0, groupPages - 1))
@@ -132,7 +221,7 @@ export default function CalculationWeekMap({
     setOnlyProblems(enabled)
     setGroupPage(null)
     if (enabled && !groups.some(group => group.id === groupId && hasProblems(group))) {
-      const firstProblem = groups.find(group => hasProblems(group) && group.name.toLocaleLowerCase('ru').includes(query))
+      const firstProblem = groups.find(group => hasProblems(group) && normalizeGroupName(group.name).includes(query))
         ?? groups.find(hasProblems)
       if (firstProblem) onGroupChange(firstProblem.id)
     }
@@ -164,12 +253,22 @@ export default function CalculationWeekMap({
             {faculties.map(faculty => <option key={faculty.id} value={faculty.id}>{faculty.name}</option>)}
           </select>
         </label>}
-        <label>Найти группу
-          <input type="search" value={groupQuery} onChange={event => {
-            setGroupQuery(event.currentTarget.value)
-            setGroupPage({ groupId, page: 0 })
-          }} placeholder="Например, ВИ-31" />
-        </label>
+        <div className="cwm-search" role="search" aria-label="Поиск групп расчёта">
+          <div className="cwm-search__field">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/></svg>
+            <input ref={searchRef} type="search" aria-label="Найти группу" placeholder="Поиск группы" value={groupQuery}
+              onChange={event => { setGroupQuery(event.currentTarget.value); setGroupPage({ groupId, page: 0 }) }}
+              onKeyDown={event => { if (event.key === 'Escape' && groupQuery) {
+                event.preventDefault()
+                setGroupQuery('')
+                setGroupPage(null)
+              } }} />
+            {groupQuery && <button type="button" aria-label="Очистить поиск группы" onClick={() => {
+              setGroupQuery(''); setGroupPage(null); searchRef.current?.focus()
+            }}>×</button>}
+          </div>
+          {query && matchingGroups.length > 0 && <span className="cwm-search__count" role="status">Найдено: {matchingGroups.length}</span>}
+        </div>
         <label className="cwm-toggle">
           <input type="checkbox" checked={onlyProblems} onChange={event => toggleProblems(event.currentTarget.checked)} />
           Только группы с проблемами
@@ -206,11 +305,7 @@ export default function CalculationWeekMap({
           <h4>{selectedGroup.name}</h4>
           {hasKnownExisting && <p className="cwm-legend"><span>Предложено</span><span>Уже в расписании</span></p>}
         </div>
-        {weeks.length > 0 && <label>Учебная неделя
-          <select value={selectedWeek} onChange={event => setChosenWeek(event.currentTarget.value)}>
-            {weeks.map(week => <option key={week} value={week}>{weekLabel(week)}</option>)}
-          </select>
-        </label>}
+        {selectedWeek && <WeekCalendar weeks={weeks} selected={selectedWeek} onSelect={setChosenWeek} />}
       </div>
       {overlayStatus && <p className="cwm-overlay" role="status">{
         { loading: 'Загружаем опубликованные занятия…', unavailable: 'Опубликованные занятия недоступны. На карте только предложения расчёта.',
