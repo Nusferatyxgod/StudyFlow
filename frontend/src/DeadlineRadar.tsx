@@ -1,4 +1,5 @@
 import { useEffect, useImperativeHandle, useRef, useState, type FormEvent, type Ref } from 'react'
+import DatePicker from './DatePicker'
 import { api, errorMessage } from './api'
 
 type Task = { id: number; title: string; subject: string; dueDate: string; completed: boolean }
@@ -91,6 +92,9 @@ export default function DeadlineRadar({ token, today, ref }: { token: string; to
     if (busy) return
     const title = draft.title.trim()
     if (!title) { setActionError('Введите название задачи.'); return }
+    if (!draft.dueDate || draft.dueDate < '2000-01-01' || draft.dueDate > '2100-12-31') {
+      setActionError('Выберите дату дедлайна.'); return
+    }
     setBusy(true); setActionError('')
     try {
       const url = editing ? endpoint + '/' + editing.id : endpoint
@@ -144,10 +148,11 @@ export default function DeadlineRadar({ token, today, ref }: { token: string; to
   }
   return <section className="student-pane radar" aria-labelledby="student-radar-title">
     <div className="student-pane__heading">
-      <div><p className="student-pane__kicker">УЧЁБА</p><h3 id="student-radar-title" ref={heading} tabIndex={-1}>Deadline Radar</h3></div>
+      <div><p className="student-pane__kicker">ЛИЧНЫЕ ЗАДАЧИ</p><h3 id="student-radar-title" ref={heading} tabIndex={-1}>Deadline Radar</h3></div>
       <button ref={addButton} type="button" className="student-primary" disabled={busy || loading || Boolean(loadError)}
         onClick={() => formOpen ? closeForm() : openForm(null)} aria-expanded={formOpen}>{formOpen ? 'Свернуть' : '+ Задача'}</button>
     </div>
+    <p className="homework-readonly">Здесь только ваши задачи. Их можно менять и переносить.</p>
     {!loading && !loadError && <p className="radar-summary">{urgent ? 'Горят задачи: ' + urgent : 'Нет дедлайнов сегодня и завтра.'} <span>Напоминания видны здесь.</span></p>}
     {loading && <p role="status">Загружаем задачи…</p>}
     {loadError && <div role="alert"><p>{loadError}</p><button type="button" onClick={() => { setLoading(true); setLoadError(''); setRetry(i => i + 1) }}>Повторить</button></div>}
@@ -157,7 +162,8 @@ export default function DeadlineRadar({ token, today, ref }: { token: string; to
       <fieldset disabled={busy}>
         <label>Название<input ref={titleField} value={draft.title} maxLength={120} required onChange={e => setDraft({ ...draft, title: e.target.value })} placeholder="Например, сдать лабу 6" /></label>
         <label>Предмет (необязательно)<input value={draft.subject} maxLength={80} onChange={e => setDraft({ ...draft, subject: e.target.value })} placeholder="ООП" /></label>
-        <label>К какому дню<input type="date" value={draft.dueDate} required onChange={e => setDraft({ ...draft, dueDate: e.target.value })} /></label>
+        <DatePicker label="К какому дню" value={draft.dueDate} today={today} min="2000-01-01" max="2100-12-31" required disabled={busy}
+          onChange={value => setDraft(current => ({ ...current, dueDate: value }))} />
         <div className="radar-date-shortcuts" role="group" aria-label="Быстрый выбор срока">
           <button type="button" onClick={() => setDraft({ ...draft, dueDate: today })}>Сегодня</button>
           <button type="button" onClick={() => setDraft({ ...draft, dueDate: tomorrow })}>Завтра</button>

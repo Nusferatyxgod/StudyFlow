@@ -6,7 +6,6 @@ import './StudentProfile.css'
 
 type StudentProfileProps = {
   displayName: string
-  login: string
   token: string
   onOpenSchedule: (group?: string) => void
 }
@@ -25,7 +24,7 @@ function moscowClock() {
   return { today: [get('year'), get('month'), get('day')].join('-'), time: [get('hour'), get('minute')].join(':') }
 }
 const normalize = (value: string) => value.toLocaleLowerCase('ru').replace(/[\s-]+/g, '')
-export default function StudentProfile({ displayName, login, token, onOpenSchedule }: StudentProfileProps) {
+export default function StudentProfile({ displayName, token, onOpenSchedule }: StudentProfileProps) {
   const titleId = useId()
   const pickerId = useId()
   const radar = useRef<RadarActions>(null)
@@ -138,9 +137,10 @@ export default function StudentProfile({ displayName, login, token, onOpenSchedu
         </details>}
         <button type="button" className="student-schedule-link" onClick={() => onOpenSchedule(group ?? undefined)}>Открыть расписание</button>
       </section>
-      <DeadlineRadar ref={radar} token={token} today={today} />
-      {group && <GroupHomework key={group} token={token} group={group} />}
+      <div className="student-work">
+        {group && <GroupHomework key={group} token={token} group={group} />}
+        <DeadlineRadar ref={radar} token={token} today={today} />
+      </div>
     </div>
-    <p className="student-profile__account">Ваш логин: <strong>{login}</strong></p>
   </section>
 }

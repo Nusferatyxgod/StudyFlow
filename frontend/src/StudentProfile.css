@@ -2,7 +2,7 @@
 .student-profile__intro { display: flex; justify-content: space-between; align-items: flex-start; gap: .75rem; flex-wrap: wrap; padding: clamp(1.1rem, 3vw, 2rem); background: linear-gradient(115deg,#e9edff,#f4f3fc); border-bottom: 1px solid #e0e4f1; }
 .student-profile__intro > div { min-width: 0; }
 .student-profile__intro h2 { font-size: clamp(1.55em, 3vw, 2.2em); margin: 0 0 .35rem; overflow-wrap: anywhere; }
-.student-profile__intro p, .student-profile__account { color: #4a5871; margin: 0; }
+.student-profile__intro p { color: #4a5871; margin: 0; }
 .student-profile__intro .student-profile__eyebrow, .student-pane__kicker { margin: 0 0 .4rem; color: #536199; font-size: .73rem; font-weight: 750; letter-spacing: .13em; }
 .student-profile__role { padding: .3rem .65rem; border-radius: 20px; background: #dce3fd; color: #263c88; font-size: .84em; font-weight: 750; }
 .student-profile__body { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 4fr); gap: 14px; padding: clamp(.85rem, 2.2vw, 1.65rem); align-items: start; }
@@ -22,7 +22,6 @@
 .student-group-picker li { min-width: 0; max-width: 100%; }
 .student-group-picker button { padding: .4rem .55rem; overflow-wrap: anywhere; }
 .student-empty { margin: .8rem 0 0; color: #52617b; }
-.student-profile__account { padding: 0 1.2rem 1rem; font-size: .83em; overflow-wrap: anywhere; }
 .radar-summary { margin: .65rem 0; color: #364766; font-size: .9em; }
 .radar-feedback { margin: .55rem 0; color: #264b3a; font-size: .9em; overflow-wrap: anywhere; }
 .radar-summary span { color: #596986; }
@@ -67,4 +66,6 @@
 .homework-load--heavy { background: #fff5e4; }
 .homework-load p { margin: .35rem 0; }
 .homework-instructions { margin: .25rem 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.group-homework { grid-column: 1 / -1; }
+.student-work { display: grid; gap: 14px; min-width: 0; }
+.group-homework { border-inline-start: 4px solid #405aa9; }
+.homework-readonly { color: #4a5871; margin: .35rem 0 .7rem; font-size: .9em; }

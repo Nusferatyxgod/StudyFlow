@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { api, errorMessage } from './api'
+import DatePicker from './DatePicker'
 import { addDays } from './DeadlineRadar'
 import './StudentProfile.css'
 
@@ -24,7 +25,9 @@ export default function TeacherHomework({ token }: { token: string }) {
   const [scopeIndex, setScopeIndex] = useState('')
   const [title, setTitle] = useState('')
   const [instructions, setInstructions] = useState('')
-  const [dueDate, setDueDate] = useState(() => addDays(moscowDay(), 1))
+  const today = moscowDay()
+  const latestDate = addDays(today, 90)
+  const [dueDate, setDueDate] = useState(() => addDays(today, 1))
   const [minutes, setMinutes] = useState('45')
   const [preview, setPreview] = useState<Workload | null>(null)
   const [busy, setBusy] = useState(false)
@@ -46,7 +49,7 @@ export default function TeacherHomework({ token }: { token: string }) {
   }, [token])
   const scope = scopeIndex === '' ? undefined : scopes[Number(scopeIndex)]
   const estimatedMinutes = Number(minutes)
-  const valid = Boolean(scope && dueDate && Number.isInteger(estimatedMinutes) && estimatedMinutes >= 5 && estimatedMinutes <= 480)
+  const valid = Boolean(scope && dueDate >= today && dueDate <= latestDate && Number.isInteger(estimatedMinutes) && estimatedMinutes >= 5 && estimatedMinutes <= 480)
   async function check(date = dueDate) {
     if (!scope || !valid || busy) return
     setBusy(true); setError(''); setMessage(''); setPreview(null)
@@ -88,8 +91,8 @@ export default function TeacherHomework({ token }: { token: string }) {
             </select></label>
             <label>Название<input value={title} onChange={e => setTitle(e.target.value)} required maxLength={120} /></label>
             <label>Что нужно сделать<textarea value={instructions} onChange={e => setInstructions(e.target.value)} maxLength={1200} rows={3} /></label>
-            <label>Срок сдачи<input type="date" required min={moscowDay()} max={addDays(moscowDay(), 90)} value={dueDate}
-              onChange={e => { setDueDate(e.target.value); setPreview(null) }} /></label>
+            <DatePicker label="Срок сдачи" required today={today} min={today} max={latestDate} disabled={busy}
+              value={dueDate} onChange={value => { setDueDate(value); setPreview(null) }} />
             <label>Время на ДЗ, минут<input type="number" min={5} max={480} step={1} required value={minutes}
               onChange={e => { setMinutes(e.target.value); setPreview(null) }} /></label>
             <button type="button" disabled={!valid} onClick={() => void check()}>Проверить нагрузку</button>
@@ -143,7 +146,9 @@ export function GroupHomework({ token, group }: { token: string; group: string }
     return () => controller.abort()
   }, [token, retry])
   return <section className="student-pane group-homework" aria-label="ДЗ от преподавателей">
+    <p className="student-pane__kicker">ЗАДАНИЯ ДЛЯ ГРУППЫ</p>
     <h3>ДЗ от преподавателей · {group}</h3>
+    <p className="homework-readonly">Только просмотр. Изменить задание или срок может преподаватель.</p>
     {loading ? <p role="status">Загружаем задания…</p> : error ? <div><p role="alert">{error}</p><button type="button"
       onClick={() => { setError(''); setLoading(true); setRetry(x => x + 1) }}>Повторить</button></div> :
       items.length ? <ul className="radar-list">{items.map(item => <li key={item.id}><AssignmentText item={item} /></li>)}</ul> :

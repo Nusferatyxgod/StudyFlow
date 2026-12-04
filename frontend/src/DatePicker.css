@@ -1,0 +1,15 @@
+.sf-date-field { display: grid; min-width: 0; gap: .28rem; }
+.sf-date-field > strong { color: #384663; font-size: .88em; }
+.sf-date-trigger { display: flex; width: 100%; gap: .6em; align-items: center; text-align: left; }
+.sf-date-trigger svg { width: 1.15em; height: 1.15em; color: #4a5a9c; flex: none; }
+.sf-date-dialog { padding: 0; width: min(94vw, 23rem); max-height: 92dvh; border: 1px solid #d5ddf0; border-radius: 1.2rem; background: #fff; color: #1d2d50; box-shadow: 0 16px 70px #18264a3b; overflow: auto; }
+.sf-date-dialog::backdrop { background: #151d3c66; }
+.sf-date-dialog__body { padding: 1rem; }
+.sf-date-dialog__title { display: flex; align-items: center; justify-content: space-between; gap: .65rem; margin-bottom: .6rem; font-size: 1.04em; }
+.sf-date-dialog__title button { min-width: 44px; padding: 0; }
+.sf-date-dialog__body > small { display: block; margin-top: .75rem; color: #4c5d85; }
+.sf-date-dialog .range-calendar__month { padding: .6rem; border-radius: .85rem; background: #f4f6fd; border: 1px solid #dee5f5; }
+.sf-date-dialog .range-calendar__month .student-calendar__month-grid button { min-height: 44px; }
+@media (max-width: 600px) {
+  .sf-date-dialog { top: auto; bottom: 0; margin: auto auto 0; border-radius: 1rem 1rem 0 0; width: 100%; max-width: 100%; }
+}

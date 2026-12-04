@@ -158,7 +158,7 @@ export default function CatalogPanel({ active, section, session, restored, sessi
       <button type="button" disabled={busy} onClick={() => switchAuthMode(true)}>Регистрация студента</button>
     </form> : <>
       <div className="toolbar"><p>{session.user.displayName} · {teacher ? 'Преподаватель' : canEdit ? 'Диспетчер' : 'Студент'}</p><button onClick={signOut} disabled={busy}>Выйти</button></div>
-      {student && active && <StudentProfile key={session.user.id} displayName={session.user.displayName} login={session.user.login} token={session.token} onOpenSchedule={onOpenSchedule} />}
+      {student && active && <StudentProfile key={session.user.id} displayName={session.user.displayName} token={session.token} onOpenSchedule={onOpenSchedule} />}
       {teacher && active && <TeacherHomework key={session.user.id} token={session.token} />}
       {canEdit && active && section === 'planning' && <PlanningPanel session={session} data={data} loadingCatalog={loading} onCatalogApplied={reload} />}
       {canEdit && active && section === 'catalog' && <div>
