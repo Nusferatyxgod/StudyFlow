@@ -24,7 +24,7 @@ test('Первое расписание: пустые справочники →
 
   await page.goto('/')
   await expect(page.getByRole('note').filter({ hasText: 'Это демонстрационное расписание.' })).toBeVisible()
-  await page.getByRole('link', { name: 'Справочники и вход' }).click()
+  await page.getByRole('link', { name: 'Войти' }).click()
   await page.getByLabel('Логин', { exact: true }).fill('dispatcher')
   await page.getByLabel('Пароль', { exact: true }).fill(process.env.DISPATCHER_PASSWORD!)
   await page.getByRole('button', { name: 'Войти', exact: true }).click()

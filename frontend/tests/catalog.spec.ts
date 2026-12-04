@@ -1,16 +1,16 @@
 import { expect, test } from '@playwright/test'
-test('Диспетчер добавляет, изменяет и удаляет аудиторию, студент имеет только чтение', async ({ page }) => {
+test('Диспетчер добавляет, изменяет и удаляет аудиторию, студент не видит служебный каталог', async ({ page }) => {
   await page.goto('/')
   await expect(page.getByRole('heading', { name: 'Расписание занятий.' })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Базы данных' })).toBeVisible()
   await page.screenshot({ path: '../output/playwright/public-schedule.png' })
   await page.getByRole('button', { name: 'Крупный текст' }).click()
   await expect(page.getByRole('button', { name: 'Крупный текст' })).toHaveAttribute('aria-pressed', 'true')
-  await page.getByRole('link', { name: 'Справочники и вход' }).click()
+  await page.getByRole('link', { name: 'Войти' }).click()
   await page.getByLabel('Логин', { exact: true }).fill('dispatcher')
   await page.getByLabel('Пароль', { exact: true }).fill(process.env.DISPATCHER_PASSWORD!)
   await page.getByRole('button', { name: 'Войти', exact: true }).click()
-  await expect(page.getByText('Редактирование доступно', { exact: false })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Справочники', exact: true })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Аудитория 201', exact: true })).toBeVisible()
   await page.getByLabel('Название', { exact: true }).fill('Браузерная аудитория')
   await page.getByLabel('Вместимость').fill('45')
@@ -30,8 +30,15 @@ test('Диспетчер добавляет, изменяет и удаляет 
   await page.getByLabel('Логин', { exact: true }).fill('student')
   await page.getByLabel('Пароль', { exact: true }).fill(process.env.STUDENT_PASSWORD!)
   await page.getByRole('button', { name: 'Войти', exact: true }).click()
-  await expect(page.getByText('Только просмотр', { exact: false })).toBeVisible()
-  await expect(page.getByRole('heading', { name: 'Аудитория 201', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Кабинет студента', exact: true })).toBeVisible()
+  await expect(page).toHaveURL(/\/student$/)
+  await expect(page.getByRole('link', { name: 'Составитель', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Аудитория 201', exact: true })).toHaveCount(0)
+  for (const route of ['/catalog', '/planner']) {
+    await page.goto(route)
+    await expect(page).toHaveURL(/\/student$/)
+    await expect(page.getByRole('heading', { name: 'Кабинет студента', exact: true })).toBeVisible()
+  }
   await expect(page.getByRole('button', { name: 'Сохранить', exact: true })).toHaveCount(0)
   await page.getByRole('button', { name: 'Выйти', exact: true }).click()
 })

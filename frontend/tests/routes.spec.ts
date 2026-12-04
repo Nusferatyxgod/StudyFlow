@@ -1,22 +1,25 @@
 import { expect, test } from '@playwright/test'
 
-test('Расписание и составитель открываются по отдельным адресам и в отдельных вкладках', async ({ context, page }) => {
+test('Служебные вкладки доступны диспетчеру, расписание открывается отдельно', async ({ context, page }) => {
   await page.goto('/schedule')
   const navigation = page.getByRole('navigation', { name: 'Основная навигация' })
   const schedule = navigation.getByRole('link', { name: 'Расписание', exact: true })
   const planner = navigation.getByRole('link', { name: 'Составитель', exact: true })
-  const catalog = navigation.getByRole('link', { name: 'Справочники и вход', exact: true })
+  const catalog = navigation.getByRole('link', { name: 'Справочники', exact: true })
   await expect(schedule).toHaveAttribute('href', '/schedule')
-  await expect(planner).toHaveAttribute('href', '/planner')
-  await expect(catalog).toHaveAttribute('href', '/catalog')
-  await expect(schedule).toHaveAttribute('aria-current', 'page')
+  await expect(navigation.getByRole('link', { name: 'Войти', exact: true })).toHaveAttribute('href', '/student')
+  await expect(planner).toHaveCount(0)
+  await expect(catalog).toHaveCount(0)
   await expect(page.getByRole('heading', { name: /Расписание занятий/ })).toBeVisible()
 
   const secondTab = await context.newPage()
   await secondTab.goto('/planner')
   await expect(secondTab.getByRole('heading', { name: 'Вход', exact: true })).toBeVisible()
+  await secondTab.getByLabel('Логин', { exact: true }).fill('dispatcher')
+  await secondTab.getByLabel('Пароль', { exact: true }).fill(process.env.DISPATCHER_PASSWORD!)
+  await secondTab.getByRole('button', { name: 'Войти', exact: true }).click()
+  await expect(secondTab.getByRole('heading', { name: 'Составитель расписания', exact: true })).toBeVisible()
   const publicOpening = context.waitForEvent('page')
-  await expect(secondTab.getByRole('link', { name: /Открыть готовое расписание в новой вкладке/ })).toHaveCount(0)
   await secondTab.getByRole('navigation', { name: 'Основная навигация' })
     .getByRole('link', { name: 'Расписание', exact: true }).click({ modifiers: ['ControlOrMeta'] })
   const publicTab = await publicOpening
@@ -24,11 +27,9 @@ test('Расписание и составитель открываются по
   await expect(publicTab.getByRole('heading', { name: /Расписание занятий/ })).toBeVisible()
   await expect(secondTab).toHaveURL(/\/planner$/)
   await publicTab.close()
-  await secondTab.reload()
-  await expect(secondTab.getByRole('heading', { name: 'Вход', exact: true })).toBeVisible()
-  await expect(page).toHaveURL(/\/schedule$/)
-  await expect(page.getByRole('heading', { name: /Расписание занятий/ })).toBeVisible()
-
+  await page.reload()
+  await expect(planner).toHaveAttribute('href', '/planner')
+  await expect(catalog).toHaveAttribute('href', '/catalog')
   await planner.click()
   await expect(page).toHaveURL(/\/planner$/)
   await expect(planner).toHaveAttribute('aria-current', 'page')
@@ -37,7 +38,7 @@ test('Расписание и составитель открываются по
   await expect(schedule).toHaveAttribute('aria-current', 'page')
   await page.goForward()
   await expect(page).toHaveURL(/\/planner$/)
-  await expect(page.getByRole('heading', { name: 'Вход', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Составитель расписания', exact: true })).toBeVisible()
 })
 
 test('Студент видит замену без номера недели и сохраняет свою группу', async ({ page }) => {

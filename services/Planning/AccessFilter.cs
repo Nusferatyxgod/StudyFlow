@@ -18,7 +18,7 @@ public sealed class AccessFilter(IHttpClientFactory clients) : IEndpointFilter
             if(!response.IsSuccessStatusCode) return Results.Json(new { message="Сервис входа временно недоступен." },statusCode:503);
             var user=await response.Content.ReadFromJsonAsync<SessionUser>(http.RequestAborted);
             if(user is null) return Results.Unauthorized();
-            if(user.Role == "student" || http.Request.Method!="GET" && user.Role is not ("dispatcher" or "admin")) return Results.StatusCode(403);
+            if(user.Role is not ("dispatcher" or "admin")) return Results.StatusCode(403);
             return await next(context);
         }
         catch(HttpRequestException) { return Results.Json(new { message="Сервис входа временно недоступен." },statusCode:503); }

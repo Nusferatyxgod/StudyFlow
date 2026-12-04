@@ -17,7 +17,7 @@ test('Преподаватели закрепляются через дисци�
       teacherIds.push((await response.json()).id)
     }
     await page.goto('/')
-    await page.getByRole('link', { name: 'Справочники и вход' }).click()
+    await page.getByRole('link', { name: 'Войти' }).click()
     await page.getByLabel('Логин', { exact: true }).fill('dispatcher')
     await page.getByLabel('Пароль', { exact: true }).fill(process.env.DISPATCHER_PASSWORD!)
     await page.getByRole('button', { name: 'Войти', exact: true }).click()
@@ -46,7 +46,7 @@ test('Преподаватели закрепляются через дисци�
     await expect(row).toContainText(`Закреплённые преподаватели: ${teacherNames[1]}`)
     await expect(row).not.toContainText(teacherNames[0])
 
-    await page.getByRole('button', { name: 'Планирование', exact: true }).click()
+    await page.getByRole('link', { name: 'Составитель', exact: true }).click()
     await page.getByText('Создание занятий вручную', { exact: true }).click()
     await page.getByLabel('Дисциплина занятия').selectOption({ label: subjectName })
     const teacherSelect = page.getByLabel('Преподаватель занятия')
@@ -55,7 +55,7 @@ test('Преподаватели закрепляются через дисци�
     await page.getByLabel('Дисциплина занятия').selectOption({ label: 'Базы данных' })
     await expect(teacherSelect).toHaveValue('')
     await expect(teacherSelect.getByRole('option', { name: teacherNames[1], exact: true })).toHaveCount(0)
-    await page.getByRole('button', { name: 'Управление справочниками', exact: true }).click()
+    await page.getByRole('link', { name: 'Справочники', exact: true }).click()
 
     await page.getByRole('button', { name: 'Преподаватели', exact: true }).click()
     await page.getByLabel('Поиск в справочнике').fill(teacherNames[1])

@@ -27,7 +27,8 @@ request("GET", "/api/auth/session", token="A" * 64, expected=401)
 assert request("GET", "/api/auth/session", token=dispatcher)["role"] == "dispatcher"
 for kind in ["rooms", "groups", "teachers", "subjects", "equipment"]:
     request("GET", "/api/catalog/" + kind, expected=401)
-    assert request("GET", "/api/catalog/" + kind, token=student)
+    request("GET", "/api/catalog/" + kind, token=student, expected=403)
+    assert request("GET", "/api/catalog/" + kind, token=dispatcher)
     for method in ["POST", "PUT", "DELETE"]:
         suffix = "" if method == "POST" else "/1"
         request(method, "/api/catalog/" + kind + suffix, {"name": "Forbidden"} if method != "DELETE" else None, student, expected=403)

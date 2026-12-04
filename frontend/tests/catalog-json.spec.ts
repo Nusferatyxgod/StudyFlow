@@ -2,12 +2,12 @@ import { expect, test } from '@playwright/test'
 
 test('Справочники JSON: просмотр, подтверждение и неизвестная вместимость', async ({ page }) => {
   await page.goto('/')
-  await page.getByRole('link', { name: 'Справочники и вход', exact: true }).click()
+  await page.getByRole('link', { name: 'Войти', exact: true }).click()
   await page.getByLabel('Логин', { exact: true }).fill('dispatcher')
   await page.getByLabel('Пароль', { exact: true }).fill(process.env.DISPATCHER_PASSWORD!)
   await page.getByRole('button', { name: 'Войти', exact: true }).click()
   await expect(page.getByText('Импорт справочников JSON', { exact: true })).toHaveCount(0)
-  await page.getByRole('button', { name: 'Планирование', exact: true }).click()
+  await page.getByRole('link', { name: 'Составитель', exact: true }).click()
   await page.getByText('Импорт справочников JSON', { exact: true }).click()
   await page.getByLabel('Постоянное название источника').fill('browser-catalog')
   await page.getByLabel('JSON справочников', { exact: true }).setInputFiles({ name: 'rooms.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ schemaVersion: '0.1', datasetId: 'browser-catalog', entityType: 'rooms', items: [{ id: 'room:browser', label: 'JSON браузерная аудитория', capacity: null, roomType: null, equipment: null }] })) })
@@ -16,7 +16,7 @@ test('Справочники JSON: просмотр, подтверждение 
   await expect(page.getByText('Будет: JSON браузерная аудитория · мест: неизвестно', { exact: false })).toBeVisible()
   await page.getByRole('button', { name: 'Подтвердить импорт справочников', exact: true }).click()
   await expect(page.getByText('Справочники импортированы. Расписание и публикация не изменены.', { exact: true })).toBeVisible()
-  await page.getByRole('button', { name: 'Управление справочниками', exact: true }).click()
+  await page.getByRole('link', { name: 'Справочники', exact: true }).click()
   await page.getByLabel('Поиск в справочнике', { exact: true }).fill('JSON браузерная аудитория')
   await page.getByRole('button', { name: 'Изменить JSON браузерная аудитория', exact: true }).click()
   await expect(page.getByLabel('Вместимость (пусто — неизвестна)', { exact: true })).toHaveValue('')

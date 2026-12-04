@@ -1,6 +1,7 @@
-import { useEffect, useId, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react'
 import './App.css'
-import CatalogPanel from './CatalogPanel'
+import CatalogPanel, { type Session } from './CatalogPanel'
+import { api, ApiError, errorMessage } from './api'
 import { lessonKindLabel } from './lessonKind'
 import { mondayOf } from './academicWeek'
 
@@ -190,12 +191,34 @@ function App() {
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
   const [large, setLarge] = useState(false)
-  const [view, setView] = useState(routeFromLocation)
+  const [requestedView, setView] = useState(routeFromLocation)
+  const [session, setSession] = useState<Session | null>(null)
+  const [restored, setRestored] = useState(false)
+  const [sessionError, setSessionError] = useState('')
+  const staff = session?.user.role === 'dispatcher' || session?.user.role === 'admin'
+  const view = !session || requestedView === 'schedule' ? requestedView
+    : staff ? requestedView === 'student' ? 'catalog' : requestedView : 'student'
+  const changeSession = useCallback((value: Session | null) => { setSession(value); setSessionError('') }, [])
   const [retry, setRetry] = useState(0)
   const [notice, setNotice] = useState<string | null>(null)
   useEffect(() => {
     try { localStorage.setItem(savedGroupKey, JSON.stringify(savedGroups)) } catch { /* browsing still works without storage */ }
   }, [savedGroups])
+  useEffect(() => {
+    const controller = new AbortController()
+    try { window.sessionStorage.removeItem('studyflow:session:v1') } catch { /* Storage may be disabled. */ }
+    api<Session>('/api/auth/resume', { signal: controller.signal, cache: 'no-store' })
+      .then(result => { if (!controller.signal.aborted) setSession(result) })
+      .catch(e => { if (!controller.signal.aborted && !(e instanceof ApiError && e.status === 401)) setSessionError(errorMessage(e)) })
+      .finally(() => { if (!controller.signal.aborted) setRestored(true) })
+    return () => controller.abort()
+  }, [])
+  useEffect(() => {
+    if (requestedView !== view) {
+      window.history.replaceState(null, '', paths[view])
+      setView(view)
+    }
+  }, [requestedView, view])
   useEffect(() => {
     function onPopState() {
       const route = routeFromLocation()
@@ -211,8 +234,9 @@ function App() {
     return () => window.removeEventListener('popstate', onPopState)
   }, [])
   useEffect(() => {
-    document.title = view === 'planner' ? 'Составитель · StudyFlow' : view === 'catalog' ? 'Справочники · StudyFlow' : view === 'student' ? 'Кабинет студента · StudyFlow' : 'Расписание · StudyFlow'
-  }, [view])
+    const page = view === 'schedule' ? 'Расписание' : !session ? 'Вход' : view === 'planner' ? 'Составитель' : view === 'catalog' ? 'Справочники' : 'Личный кабинет'
+    document.title = page + ' · StudyFlow'
+  }, [view, session])
   useEffect(() => {
     if (view !== 'schedule') return
     const controller = new AbortController()
@@ -291,10 +315,13 @@ function App() {
       </div>
   return <div className={large ? 'app large' : 'app'}>
     <a className="skip" href="#schedule">Перейти к содержимому</a>
-    <header className="site-header"><div className="header-inner"><div className="brand"><span className="brand-mark" aria-hidden="true">S<span>✳</span></span><span><strong>StudyFlow</strong><small>Расписание с ясностью</small></span></div><nav aria-label="Основная навигация"><a href={paths.schedule} aria-current={view === 'schedule' ? 'page' : undefined} onClick={event => followRoute(event, 'schedule')}>Расписание</a> <a href={paths.planner} aria-current={view === 'planner' ? 'page' : undefined} onClick={event => followRoute(event, 'planner')}>Составитель</a> <a href={paths.catalog} aria-current={view === 'catalog' ? 'page' : undefined} onClick={event => followRoute(event, 'catalog')}>Справочники и вход</a> <a href={paths.student} aria-label="Личный кабинет" aria-current={view === 'student' ? 'page' : undefined} onClick={event => followRoute(event, 'student')}>Кабинет</a></nav><button className="text-size" type="button" aria-pressed={large} onClick={() => setLarge(!large)}><span aria-hidden="true">Аа</span> Крупный текст</button></div></header>
+    <header className="site-header"><div className="header-inner"><div className="brand"><span className="brand-mark" aria-hidden="true">S<span>✳</span></span><span><strong>StudyFlow</strong><small>Расписание с ясностью</small></span></div><nav aria-label="Основная навигация"><a href={paths.schedule} aria-current={view === 'schedule' ? 'page' : undefined} onClick={event => followRoute(event, 'schedule')}>Расписание</a> {staff ? <>
+      <a href={paths.planner} aria-current={view === 'planner' ? 'page' : undefined} onClick={event => followRoute(event, 'planner')}>Составитель</a>
+      <a href={paths.catalog} aria-current={view === 'catalog' ? 'page' : undefined} onClick={event => followRoute(event, 'catalog')}>Справочники</a>
+    </> : <a href={paths.student} aria-current={view !== 'schedule' ? 'page' : undefined} onClick={event => followRoute(event, 'student')}>{session ? 'Кабинет' : 'Войти'}</a>}</nav><button className="text-size" type="button" aria-pressed={large} onClick={() => setLarge(!large)}><span aria-hidden="true">Аа</span> Крупный текст</button></div></header>
     <main id="schedule" tabIndex={-1}>
       <div hidden={view === 'schedule'}>
-        <CatalogPanel active={view !== 'schedule'} section={view === 'planner' ? 'planning' : view === 'student' ? 'student' : 'catalog'} onSectionChange={section => openRoute(section === 'planning' ? 'planner' : section === 'student' ? 'student' : 'catalog')} onOpenSchedule={group => { if (group) changeFilter(() => { setKind('groups'); setSavedGroups([group]); setResourceSearch(''); setQuery(''); setFrom(''); setTo(''); setQuickPeriod('all') }); openRoute('schedule') }} />
+        <CatalogPanel active={view !== 'schedule'} section={view === 'planner' ? 'planning' : view === 'student' ? 'student' : 'catalog'} session={session} restored={restored} sessionError={sessionError} setSession={changeSession} onOpenSchedule={group => { if (group) changeFilter(() => { setKind('groups'); setSavedGroups([group]); setResourceSearch(''); setQuery(''); setFrom(''); setTo(''); setQuickPeriod('all') }); openRoute('schedule') }} />
       </div>
       <div hidden={view !== 'schedule'}>
       <div className="page-intro"><div><p className="eyebrow"><span aria-hidden="true">✳</span> ВАШ УЧЕБНЫЙ ДЕНЬ</p><h1 id="schedule-heading" tabIndex={-1}>Расписание занятий<span className="title-dot">.</span></h1><p className="intro-copy">Всё, что нужно знать о занятиях, в одном месте. Найдите свою группу, преподавателя или аудиторию.</p></div><div className="intro-aside"><span className="intro-icon" aria-hidden="true">◷</span><span><strong>Время по Москве</strong><small>Расписание доступно без входа</small></span></div></div>

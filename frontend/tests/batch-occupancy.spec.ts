@@ -34,11 +34,11 @@ test('Восстановление пары: конфликт не меняет 
     // Используем уже выданную Identity сессию: повторный вход может попасть под ограничение частоты.
     await page.route('**/api/auth/login', route => route.fulfill({ status: 200, json: session }), { times: 1 })
     await page.goto('/')
-    await page.getByRole('link', { name: 'Справочники и вход', exact: true }).click()
+    await page.getByRole('link', { name: 'Войти', exact: true }).click()
     await page.getByLabel('Логин', { exact: true }).fill('dispatcher')
     await page.getByLabel('Пароль', { exact: true }).fill(process.env.DISPATCHER_PASSWORD!)
     await page.getByRole('button', { name: 'Войти', exact: true }).click()
-    await page.getByRole('button', { name: 'Планирование', exact: true }).click()
+    await page.getByRole('link', { name: 'Составитель', exact: true }).click()
     await page.getByLabel('Сохранённые импорты').selectOption(target!.id)
     await page.getByLabel('Показать удалённые занятия', { exact: true }).check()
     await page.getByRole('button', { name: `Восстановить импортированное занятие №${rowId}`, exact: true }).click()

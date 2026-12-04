@@ -31,9 +31,10 @@ call('PUT',path+'/characteristics',{**value,'evidence':[{**value['evidence'][0],
 call('PUT',path+'/characteristics',{**value,'evidence':[{**value['evidence'][0],'checkedOn':'2026-99-99'}]},dispatcher,400)
 call('PUT',path+'/characteristics',value,dispatcher)
 call('PUT',path,{**room,'capacity':25},dispatcher)
-saved=next(e for e in call('GET','/api/catalog/rooms',token=student) if e['id']==room['id'])
+call('GET','/api/catalog/rooms',token=student,expected=403)
+saved=next(e for e in call('GET','/api/catalog/rooms',token=dispatcher) if e['id']==room['id'])
 assert saved['characteristics']['status']=='test' and saved['capacity']==25 and saved['characteristics']['evidence']==value['evidence']
 call('DELETE',path,token=dispatcher,expected=204)
-assert all(e['id']!=room['id'] for e in call('GET','/api/catalog/rooms',token=student))
+assert all(e['id']!=room['id'] for e in call('GET','/api/catalog/rooms',token=dispatcher))
 assert public==call('GET','/api/public/version')
 print('Характеристики: права, валидация, происхождение при CRUD и сохранность публикации проверены.')

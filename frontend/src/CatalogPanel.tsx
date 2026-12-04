@@ -18,14 +18,12 @@ const labels: Record<Kind, string> = { rooms: 'Аудитории', groups: 'Г�
 const emptyData: Data = { rooms: [], groups: [], teachers: [], subjects: [], equipment: [] }
 function blank(): Draft { return { name: '', capacity: '', roomType: '', studentCount: '', code: '', equipmentIds: [], teacherIds: [], expectedTeacherIds: [], equipmentKnown: false } }
 
-export default function CatalogPanel({ active, section: requestedSection, onSectionChange, onOpenSchedule }: {
-  active: boolean; section: 'catalog' | 'planning' | 'student'; onSectionChange: (section: 'catalog' | 'planning' | 'student') => void; onOpenSchedule: (group?: string) => void
+export default function CatalogPanel({ active, section, session, restored, sessionError, setSession, onOpenSchedule }: {
+  active: boolean; section: 'catalog' | 'planning' | 'student'; session: Session | null; restored: boolean; sessionError: string
+  setSession: (session: Session | null) => void; onOpenSchedule: (group?: string) => void
 }) {
-  const [session, setSession] = useState<Session | null>(null)
-  const [restored, setRestored] = useState(false)
   const student = session?.user.role === 'student'
   const teacher = session?.user.role === 'teacher'
-  const section = student && requestedSection === 'planning' ? 'student' : requestedSection
   const [register, setRegister] = useState(false)
   const [displayName, setDisplayName] = useState('')
   const [confirmation, setConfirmation] = useState('')
@@ -47,18 +45,7 @@ export default function CatalogPanel({ active, section: requestedSection, onSect
   const [teacherPage, setTeacherPage] = useState(1)
   const canEdit = session?.user.role === 'dispatcher' || session?.user.role === 'admin'
   useEffect(() => {
-    if (!active || restored) return
-    const controller = new AbortController()
-    // Remove the old tab-scoped credential; a fresh session comes from Identity.
-    try { window.sessionStorage.removeItem('studyflow:session:v1') } catch { /* Storage may be disabled. */ }
-    api<Session>('/api/auth/resume', { signal: controller.signal, cache: 'no-store' })
-      .then(result => { if (!controller.signal.aborted) { setLoading(true); setSession(result) } })
-      .catch(e => { if (!controller.signal.aborted && !(e instanceof ApiError && e.status === 401)) setError(errorMessage(e)) })
-      .finally(() => { if (!controller.signal.aborted) setRestored(true) })
-    return () => controller.abort()
-  }, [active, restored])
-  useEffect(() => {
-    if (!session || !active || section === 'student' || teacher) return
+    if (!session || !active || !canEdit || section === 'student') return
     const controller = new AbortController()
     Promise.all(kinds.map(async k => [k, await api<Entry[]>(`/api/catalog/${k}`, { signal: controller.signal }, session.token)] as const))
       .then(entries => { setData(Object.fromEntries(entries) as Data); setLoading(false) })
@@ -68,7 +55,7 @@ export default function CatalogPanel({ active, section: requestedSection, onSect
         if (e instanceof ApiError && e.status === 401) { setSession(null); setData(emptyData) }
       })
     return () => controller.abort()
-  }, [session, active, refresh, section, teacher])
+  }, [session, active, refresh, section, canEdit, setSession])
   function reset() { setDraft(blank()); setEditing(null); setDeleting(null); setTeacherSearch(''); setTeacherPage(1) }
   function reload() { setLoading(true); setError(''); setRefresh(value => value + 1) }
   function failure(e: unknown) {
@@ -149,9 +136,9 @@ export default function CatalogPanel({ active, section: requestedSection, onSect
   const teacherPages = Math.max(1, Math.ceil(matchingTeachers.length / 25))
   const visibleTeacherPage = Math.min(teacherPage, teacherPages)
   return <section aria-labelledby="catalog-title" className="catalog">
-    <h1 id="catalog-title">{teacher ? 'Кабинет преподавателя' : (student || section === 'student') ? 'Кабинет студента' : session ? (section === 'planning' ? 'Составитель расписания' : 'Рабочее пространство') : 'Справочники и вход'}</h1>
-    <p>{teacher ? 'Выдавайте ДЗ своим группам и проверяйте нагрузку перед публикацией.' : session?.user.role === 'student' ? 'Опубликованные занятия доступны и без входа.' : session ? 'Управляйте данными и создавайте расписание в одном месте.' : 'Войдите в StudyFlow или создайте учётную запись студента.'}</p>
-    {error && <p role="alert" className="error">{error}</p>}
+    <h1 id="catalog-title">{teacher ? 'Кабинет преподавателя' : student ? 'Кабинет студента' : canEdit ? (section === 'planning' ? 'Составитель расписания' : 'Справочники') : 'Вход в StudyFlow'}</h1>
+    {!student && <p>{teacher ? 'Выдавайте ДЗ своим группам и проверяйте нагрузку перед публикацией.' : canEdit ? (section === 'planning' ? 'Готовьте черновик и публикуйте расписание.' : 'Управляйте аудиториями, группами и другими данными для составителя.') : 'Войдите в свой кабинет. Опубликованное расписание доступно без входа.'}</p>}
+    {(error || sessionError) && <p role="alert" className="error">{error || sessionError}</p>}
     <p role="status" aria-live="polite">{message}</p>
     {!restored ? <p role="status">Проверяем вход…</p> : !session ? register ? <form onSubmit={registerStudent} className="card">
       <h2>Регистрация студента</h2>
@@ -170,13 +157,11 @@ export default function CatalogPanel({ active, section: requestedSection, onSect
       <button type="submit" disabled={busy}>{busy ? 'Входим…' : 'Войти'}</button>
       <button type="button" disabled={busy} onClick={() => switchAuthMode(true)}>Регистрация студента</button>
     </form> : <>
+      <div className="toolbar"><p>{session.user.displayName} · {teacher ? 'Преподаватель' : canEdit ? 'Диспетчер' : 'Студент'}</p><button onClick={signOut} disabled={busy}>Выйти</button></div>
       {student && active && <StudentProfile key={session.user.id} displayName={session.user.displayName} login={session.user.login} token={session.token} onOpenSchedule={onOpenSchedule} />}
       {teacher && active && <TeacherHomework key={session.user.id} token={session.token} />}
-      {!teacher && !student && section === 'student' && <p>Личные задачи доступны только в учётной записи студента. Выйдите, чтобы войти как студент.</p>}
-      <div className="toolbar"><p>{session.user.displayName} · {teacher ? 'Преподаватель' : canEdit ? 'Редактирование доступно' : 'Только просмотр'}</p><button onClick={signOut} disabled={busy}>Выйти</button></div>
-      {!teacher && <nav aria-label="Управление"><button aria-pressed={section === 'catalog'} onClick={() => onSectionChange('catalog')}>{student ? 'Справочники' : 'Управление справочниками'}</button> {student && <button aria-pressed={section === 'student'} onClick={() => onSectionChange('student')}>Кабинет</button>} {!student && <button aria-pressed={section === 'planning'} onClick={() => onSectionChange('planning')}>Планирование</button>}</nav>}
-      <div hidden={teacher || section !== 'planning'}>{!teacher && session.user.role !== 'student' && section === 'planning' && <PlanningPanel session={session} data={data} loadingCatalog={loading} onCatalogApplied={reload} />}</div>
-      <div hidden={teacher || section !== 'catalog'}>
+      {canEdit && active && section === 'planning' && <PlanningPanel session={session} data={data} loadingCatalog={loading} onCatalogApplied={reload} />}
+      {canEdit && active && section === 'catalog' && <div>
       <nav aria-label="Справочники" className="tabs">{kinds.map(k => <button key={k} aria-pressed={kind === k} disabled={busy} onClick={() => { setKind(k); reset(); setSearch(''); setPage(1); setError(''); setMessage('') }}>{labels[k]}</button>)}</nav>
       <div className="toolbar"><h2>{labels[kind]}</h2><button onClick={reload} disabled={busy || loading}>Обновить справочники</button></div>
       <p role="status">{loading ? 'Загружаем справочники…' : ''}</p>
@@ -226,7 +211,7 @@ export default function CatalogPanel({ active, section: requestedSection, onSect
           <div className="actions"><button type="submit">{busy ? 'Сохраняем…' : 'Сохранить'}</button>{editing !== null && <button type="button" onClick={reset}>Отменить изменение</button>}</div>
         </fieldset>
       </form>}
-      </div>
+      </div>}
     </>}
   </section>
 }

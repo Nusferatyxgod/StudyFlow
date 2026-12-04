@@ -26,15 +26,13 @@ test('Фоновый результат доступен после закрыт
   const calendar = await planning('calendars', { name: tag, from: '2038-09-06', to: '2038-09-12', slots: [{ weekday: 1, startsAt: '09:00', endsAt: '10:30' }], excludedDates: [], weeks: [] })
   const workload = await planning('workload', { subjectId: subject, participants: [{ groupId: group, subgroup: 0 }], teacherIds: [teacher], kind: 'Практика', from: '2038-09-06', to: '2038-09-12', lessonCount: 1, durationMinutes: 90, equipmentIds: [equipment], weekLabels: [], weekTargets: [{ weekStart: '2038-09-06', lessonCount: 1 }] })
   async function openCalculation({ signIn }: { signIn: boolean }) {
-    await page.goto('/')
-    await page.getByRole('link', { name: 'Справочники и вход' }).click()
+    await page.goto('/planner')
     if (signIn) {
       await page.getByLabel('Логин', { exact: true }).fill('dispatcher')
       await page.getByLabel('Пароль', { exact: true }).fill(process.env.DISPATCHER_PASSWORD!)
       await page.getByRole('button', { name: 'Войти', exact: true }).click()
     }
     await expect(page.getByRole('button', { name: 'Выйти', exact: true })).toBeVisible()
-    await page.getByRole('button', { name: 'Планирование', exact: true }).click()
     await page.getByText('Расчёт по нагрузке', { exact: true }).click()
   }
   await openCalculation({ signIn: true })
