@@ -119,7 +119,11 @@ priority=request('POST','/api/planning/workload-calculation/preview',{'calendarI
 assert not priority['unplaced'] and {x['workloadId']:x['date'] for x in priority['placed']}=={constrained['id']:'2026-10-05',flexible['id']:'2026-10-12'},priority
 too_long=request('POST','/api/planning/workload',{'version':0,'input':{**flexible_input,'durationMinutes':120}},dispatcher)
 no_slot=request('POST','/api/planning/workload-calculation/preview',{'calendarId':created_calendar['id'],'workloadIds':[too_long['id']]},dispatcher)
-assert not no_slot['placed'] and 'длительности' in no_slot['unplaced'][0]['reason'],no_slot
+assert not no_slot['placed'] and len(no_slot['unplaced']) == 1, no_slot
+unplaced = no_slot['unplaced'][0]
+assert unplaced['workloadId'] == too_long['id'] and unplaced['count'] == 1, no_slot
+assert no_slot['searchReport']['diagnostics']['outcome'] == 'no_candidates', no_slot
+assert 'интервал от 120 мин' in unplaced['reason'] and 'доступный интервал: 90 мин' in unplaced['reason'], no_slot
 for row in (flexible,constrained,too_long): request('DELETE',f"/api/planning/workload/{row['id']}?version=1",token=dispatcher,expected=204)
 # Раннее начало — только третий приоритет: без перестановки вторая пара уходит на 16:00.
 early_calendar=request('POST','/api/planning/calendars',{'version':0,'input':{'name':'Ранние пары','from':'2028-03-06','to':'2028-03-06','slots':[{'weekday':1,'startsAt':'09:00','endsAt':'10:30'},{'weekday':1,'startsAt':'10:45','endsAt':'12:15'},{'weekday':1,'startsAt':'16:00','endsAt':'17:30'}],'excludedDates':[]}},dispatcher)
