@@ -94,14 +94,15 @@ tasks.MapPost(submissionRoute, async Task<IResult> (int id, HttpContext http, IH
     IFormCollection form;
     try { form = await http.Request.ReadFormAsync(ct); }
     catch (BadHttpRequestException e) when (e.StatusCode == 413) { return TooLarge(); }
-    catch (InvalidDataException) { return Results.BadRequest(new { message = "Не удалось прочитать файл. Максимальный размер — 5 МБ." }); }
+    catch (InvalidDataException) { return Results.BadRequest(new { message = "Не удалось прочитать файл. Максимальный размер — 50 МБ." }); }
     if (form.Files is not { Count: 1 } || form.Files.GetFile("file") is not { } file ||
         file.Length == 0 || !SubmissionStore.ValidName(file.FileName))
         return Results.BadRequest(new { message = "Выберите один непустой файл допустимого формата." });
     if (file.Length > SubmissionStore.MaxBytes) return TooLarge();
-    using var bytes = new MemoryStream((int)file.Length);
-    await file.CopyToAsync(bytes, ct);
-    var info = await store.Save(name, StudentAccessFilter.User(http), id, file.FileName, bytes.ToArray(), ct);
+    var bytes = new byte[(int)file.Length];
+    await using var upload = file.OpenReadStream();
+    await upload.ReadExactlyAsync(bytes, ct);
+    var info = await store.Save(name, StudentAccessFilter.User(http), id, file.FileName, bytes, ct);
     return info is null ? Results.NotFound() : Results.Ok(info);
 });
 tasks.MapGet(submissionRoute, async Task<IResult> (int id, HttpContext http, IHttpClientFactory clients,
@@ -164,7 +165,7 @@ static IResult Download(HttpContext http, StoredFile? file)
     return Results.File(file.Content, "application/octet-stream", file.FileName);
 }
 static IResult InPerson() => Results.Conflict(new { message = "Это задание сдаётся очно." });
-static IResult TooLarge() => Results.Json(new { message = "Максимальный размер файла — 5 МБ." }, statusCode: 413);
+static IResult TooLarge() => Results.Json(new { message = "Максимальный размер файла — 50 МБ." }, statusCode: 413);
 
 static DateOnly MoscowToday()
 {

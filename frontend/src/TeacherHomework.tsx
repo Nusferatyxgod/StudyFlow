@@ -14,7 +14,7 @@ type Day = { date: string; count: number; minutes: number }
 type Workload = { date: string; existingCount: number; existingMinutes: number; projectedMinutes: number; overloaded: boolean; alternatives: Day[] }
 const root = '/api/radar/teacher'
 const endpoint = root + '/assignments'
-const limit = 5 * 1024 * 1024
+const limit = 50 * 1024 * 1024
 const assignmentRoot = '/api/radar/group-assignments'
 const submissionDate = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Moscow' })
 function submissionText(item: Submission) {
@@ -286,7 +286,7 @@ function StudentSubmission({ assignment, token, onSaved }: { assignment: Assignm
   async function upload(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!file || busy) return
-    if (!file.size || file.size > limit) { setError('Выберите непустой файл не больше 5 МБ.'); return }
+    if (!file.size || file.size > limit) { setError('Выберите непустой файл не больше 50 МБ.'); return }
     const form = event.currentTarget
     const body = new FormData()
     body.append('file', file)
@@ -309,10 +309,10 @@ function StudentSubmission({ assignment, token, onSaved }: { assignment: Assignm
     {saved && <p><strong>Файл сдан:</strong> {saved.fileName} · {submissionText(saved)}{' '}
       <button type="button" disabled={busy} onClick={() => void download()}>Скачать свой файл</button></p>}
     <form onSubmit={upload}>
-      <label>{saved ? 'Выбрать другой файл (до 5 МБ)' : 'Выбрать файл для сдачи (до 5 МБ)'}
+      <label>{saved ? 'Выбрать другой файл (до 50 МБ)' : 'Выбрать файл для сдачи (до 50 МБ)'}
         <input type="file" disabled={busy} onChange={event => {
           const selected = event.target.files?.[0] ?? null
-          setFile(selected); setError(selected && (!selected.size || selected.size > limit) ? 'Выберите непустой файл не больше 5 МБ.' : '')
+          setFile(selected); setError(selected && (!selected.size || selected.size > limit) ? 'Выберите непустой файл не больше 50 МБ.' : '')
         }}/>
       </label>
       <button type="submit" disabled={busy || !file || !file.size || file.size > limit}>{saved ? 'Заменить файл' : 'Отправить файл'}</button>

@@ -1,11 +1,45 @@
 import { randomUUID } from 'node:crypto'
+import { crc32 } from 'node:zlib'
 import { expect, test } from '@playwright/test'
+
+// Minimal valid Word Open XML package, stored rather than deflated so the transfer
+// exercises a file above 20 MiB without committing a binary fixture.
+function largeWordDocument(): Buffer {
+  const members: [string, Buffer][] = [
+    ['[Content_Types].xml', Buffer.from('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')],
+    ['_rels/.rels', Buffer.from('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>')],
+    ['word/document.xml', Buffer.concat([
+      Buffer.from('<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Проверка загрузки</w:t></w:r></w:p></w:body></w:document>'),
+      Buffer.alloc(22 * 1024 * 1024, 0x20),
+    ])],
+  ]
+  const contents: Buffer[] = [], directory: Buffer[] = []
+  let offset = 0, directoryBytes = 0
+  for (const [name, data] of members) {
+    const fileName = Buffer.from(name), crc = crc32(data)
+    const local = Buffer.alloc(30), central = Buffer.alloc(46)
+    local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4)
+    local.writeUInt32LE(crc, 14); local.writeUInt32LE(data.length, 18); local.writeUInt32LE(data.length, 22)
+    local.writeUInt16LE(fileName.length, 26)
+    central.writeUInt32LE(0x02014b50, 0); central.writeUInt16LE(20, 4); central.writeUInt16LE(20, 6)
+    central.writeUInt32LE(crc, 16); central.writeUInt32LE(data.length, 20); central.writeUInt32LE(data.length, 24)
+    central.writeUInt16LE(fileName.length, 28); central.writeUInt32LE(offset, 42)
+    contents.push(local, fileName, data); directory.push(central, fileName)
+    offset += local.length + fileName.length + data.length
+    directoryBytes += central.length + fileName.length
+  }
+  const end = Buffer.alloc(22); end.writeUInt32LE(0x06054b50, 0)
+  end.writeUInt16LE(members.length, 8); end.writeUInt16LE(members.length, 10)
+  end.writeUInt32LE(directoryBytes, 12); end.writeUInt32LE(offset, 16)
+  return Buffer.concat([...contents, ...directory, end])
+}
 
 const teacherPassword = process.env.RADAR_TEACHER_PASSWORD
 test.skip(!teacherPassword, 'Запускается только на стенде с тестовой учёткой преподавателя')
 
 test('ДЗ преподавателя попадает в Radar и отметка видна только своему студенту', async ({ browser, page, request }) => {
-  page.setDefaultTimeout(7500)
+  test.setTimeout(90000)
+  page.setDefaultTimeout(12000)
   const title = 'ДЗ по ООП ' + randomUUID().slice(0, 8)
   const fileTitle = 'ДЗ файлом ' + randomUUID().slice(0, 8)
   let fileId: number | undefined
@@ -43,7 +77,8 @@ test('ДЗ преподавателя попадает в Radar и отметк�
     expect((await request.put('/api/auth/student-preferences', { headers: other, data: { group } })).status()).toBe(200)
     expect((await request.delete('/api/radar/teacher/assignments/' + id, { headers })).status()).toBe(403)
 
-    const file = { name: 'reshenie.txt', mimeType: 'text/plain', buffer: Buffer.from('пример решения\n'.repeat(1600)) }
+    const file = { name: 'reshenie.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', buffer: largeWordDocument() }
+    expect(file.buffer.length).toBeGreaterThan(20 * 1024 * 1024)
     const inPersonUpload = await request.post(route + '/' + id + '/submission', { headers, multipart: { file } })
     expect(inPersonUpload.status()).toBe(409)
     await page.getByLabel('Название', { exact: true }).fill(fileTitle)
@@ -115,12 +150,12 @@ test('ДЗ преподавателя попадает в Radar и отметк�
       // Rejected uploads must never overwrite the existing submission.
       const empty = { ...file, buffer: Buffer.alloc(0) }
       expect((await request.post(submissionRoute, { headers, multipart: { file: empty } })).status()).toBe(400)
-      const maxBytes = 5 * 1024 * 1024
+      const maxBytes = 50 * 1024 * 1024
       const overflow = { ...file, buffer: Buffer.alloc(maxBytes + 1, 0x62) }
       expect((await request.post(submissionRoute, { headers, multipart: { file: overflow } })).status()).toBe(413)
       expect(await (await request.get(submissionRoute, { headers })).body()).toEqual(file.buffer)
 
-      // Exactly 5 MiB is allowed. A second upload replaces the first, not adding another row.
+      // Exactly 50 MiB is allowed. A second upload replaces the first, not adding another row.
       const replacement = { ...file, name: 'reshenie-v2.txt', buffer: Buffer.alloc(maxBytes, 0x61) }
       expect((await request.post(submissionRoute, { headers, multipart: { file: replacement } })).status()).toBe(200)
       const afterReplacement = await request.get(teacherList, { headers: teacher })

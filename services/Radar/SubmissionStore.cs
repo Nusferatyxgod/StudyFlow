@@ -6,8 +6,8 @@ sealed record StoredFile(string FileName, byte[] Content);
 
 sealed class SubmissionStore(NpgsqlDataSource source)
 {
-    public const int MaxBytes = 5 * 1024 * 1024;
-    public const int MaxRequestBytes = 6 * 1024 * 1024;
+    public const int MaxBytes = 50 * 1024 * 1024;
+    public const int MaxRequestBytes = MaxBytes + 1024 * 1024;
     private static readonly HashSet<string> AllowedExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
         ".pdf", ".docx", ".txt", ".png", ".jpg", ".jpeg", ".zip", ".cpp", ".c", ".hpp", ".h",
