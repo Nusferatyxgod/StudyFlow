@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useImperativeHandle, useRef, useState, type FormEvent, type Ref } from 'react'
 import { api, errorMessage } from './api'
 
 type Task = { id: number; title: string; subject: string; dueDate: string; completed: boolean }
 type Draft = Pick<Task, 'title' | 'subject' | 'dueDate'>
 type Filter = 'today' | 'week' | 'overdue' | 'all' | 'completed'
+export type RadarActions = { addFromLesson: (subject: string) => void }
 const endpoint = '/api/radar/tasks'
 const tabs: [Filter, string][] = [
   ['today', 'Сегодня'], ['week', '7 дней'], ['overdue', 'Просрочено'], ['all', 'Все'], ['completed', 'Сданы'],
@@ -16,7 +17,7 @@ export function addDays(day: string, delta: number) {
 }
 const emptyDraft = (today: string): Draft => ({ title: '', subject: '', dueDate: today })
 
-export default function DeadlineRadar({ token, today }: { token: string; today: string }) {
+export default function DeadlineRadar({ token, today, ref }: { token: string; today: string; ref?: Ref<RadarActions> }) {
   const [tasks, setTasks] = useState<Task[]>([])
   const [filter, setFilter] = useState<Filter>('week')
   const [draft, setDraft] = useState(() => emptyDraft(today))
@@ -31,6 +32,22 @@ export default function DeadlineRadar({ token, today }: { token: string; today: 
   const [retry, setRetry] = useState(0)
   const titleField = useRef<HTMLInputElement>(null)
   const addButton = useRef<HTMLButtonElement>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const originButton = useRef<HTMLElement | null>(null)
+  useImperativeHandle(ref, () => ({
+    addFromLesson(subject) {
+      if (busy || loading || loadError) {
+        heading.current?.focus()
+        return
+      }
+      if (formOpen) {
+        titleField.current?.focus()
+        return
+      }
+      originButton.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+      openForm(null, subject)
+    },
+  }))
   const sixDays = addDays(today, 6)
   const tomorrow = addDays(today, 1)
   useEffect(() => {
@@ -53,9 +70,11 @@ export default function DeadlineRadar({ token, today }: { token: string; today: 
   }
   const visible = tasks.filter(task => matches(task, filter)).sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.id - b.id)
   const urgent = tasks.filter(task => !task.completed && task.dueDate <= tomorrow).length
-  function openForm(task: Task | null) {
+  function openForm(task: Task | null, lessonSubject?: string) {
     setEditing(task)
-    setDraft(task ? { title: task.title, subject: task.subject, dueDate: task.dueDate } : emptyDraft(today))
+    if (lessonSubject === undefined) originButton.current = null
+    setDraft(task ? { title: task.title, subject: task.subject, dueDate: task.dueDate }
+      : lessonSubject === undefined ? emptyDraft(today) : { title: '', subject: lessonSubject.trim().slice(0, 80), dueDate: '' })
     setActionError('')
     setDeleting(null)
     setFormOpen(true)
@@ -63,7 +82,9 @@ export default function DeadlineRadar({ token, today }: { token: string; today: 
   function closeForm() {
     setFormOpen(false)
     setEditing(null)
-    requestAnimationFrame(() => addButton.current?.focus())
+    const previous = originButton.current
+    originButton.current = null
+    requestAnimationFrame(() => (previous?.isConnected ? previous : addButton.current)?.focus())
   }
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -109,7 +130,7 @@ export default function DeadlineRadar({ token, today }: { token: string; today: 
   }
   return <section className="student-pane radar" aria-labelledby="student-radar-title">
     <div className="student-pane__heading">
-      <div><p className="student-pane__kicker">УЧЁБА</p><h3 id="student-radar-title">Deadline Radar</h3></div>
+      <div><p className="student-pane__kicker">УЧЁБА</p><h3 id="student-radar-title" ref={heading} tabIndex={-1}>Deadline Radar</h3></div>
       <button ref={addButton} type="button" className="student-primary" disabled={busy || loading || Boolean(loadError)}
         onClick={() => formOpen ? closeForm() : openForm(null)} aria-expanded={formOpen}>{formOpen ? 'Свернуть' : '+ Задача'}</button>
     </div>
@@ -123,6 +144,11 @@ export default function DeadlineRadar({ token, today }: { token: string; today: 
         <label>Название<input ref={titleField} value={draft.title} maxLength={120} required onChange={e => setDraft({ ...draft, title: e.target.value })} placeholder="Например, сдать лабу 6" /></label>
         <label>Предмет (необязательно)<input value={draft.subject} maxLength={80} onChange={e => setDraft({ ...draft, subject: e.target.value })} placeholder="ООП" /></label>
         <label>К какому дню<input type="date" value={draft.dueDate} required onChange={e => setDraft({ ...draft, dueDate: e.target.value })} /></label>
+        <div className="radar-date-shortcuts" role="group" aria-label="Быстрый выбор срока">
+          <button type="button" onClick={() => setDraft({ ...draft, dueDate: today })}>Сегодня</button>
+          <button type="button" onClick={() => setDraft({ ...draft, dueDate: tomorrow })}>Завтра</button>
+          <button type="button" onClick={() => setDraft({ ...draft, dueDate: addDays(today, 7) })}>Через неделю</button>
+        </div>
       </fieldset>
       <div className="radar-actions"><button type="submit" className="student-primary" disabled={busy}>Сохранить задачу</button>
         <button type="button" disabled={busy} onClick={closeForm}>Отмена</button></div>

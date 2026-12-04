@@ -1,6 +1,6 @@
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { api, errorMessage } from './api'
-import DeadlineRadar, { addDays } from './DeadlineRadar'
+import DeadlineRadar, { addDays, type RadarActions } from './DeadlineRadar'
 import './StudentProfile.css'
 
 type StudentProfileProps = {
@@ -27,6 +27,7 @@ const normalize = (value: string) => value.toLocaleLowerCase('ru').replace(/[\s-
 export default function StudentProfile({ displayName, login, token, onOpenSchedule }: StudentProfileProps) {
   const titleId = useId()
   const pickerId = useId()
+  const radar = useRef<RadarActions>(null)
   const { today, time } = moscowClock()
   const [group, setGroup] = useState<string | null>(null)
   const [groups, setGroups] = useState<string[]>([])
@@ -105,10 +106,12 @@ export default function StudentProfile({ displayName, login, token, onOpenSchedu
             <strong>{next.subject || 'Дисциплина не указана'}</strong>
             <p>{[next.room && 'Ауд. ' + next.room, next.teacher].filter(Boolean).join(' · ') || 'Аудитория и преподаватель не указаны'}</p>
             {next.isReplacement && <span className="lesson-replacement">Замена</span>}
+            {next.subject.trim() && <button className="student-add-deadline" type="button"
+              onClick={() => radar.current?.addFromLesson(next.subject)}>+ Добавить дедлайн</button>}
           </div> : <p className="student-empty">Ближайших пар на неделю нет в опубликованном расписании.</p>)}
         <button type="button" className="student-schedule-link" onClick={() => onOpenSchedule(group ?? undefined)}>Открыть расписание</button>
       </section>
-      <DeadlineRadar token={token} today={today} />
+      <DeadlineRadar ref={radar} token={token} today={today} />
     </div>
     <p className="student-profile__account">Ваш логин: <strong>{login}</strong></p>
   </section>

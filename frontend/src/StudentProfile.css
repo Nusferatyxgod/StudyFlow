@@ -43,3 +43,6 @@
   .student-profile__body { grid-template-columns: minmax(0,1fr); gap: 10px; }
   .student-pane { padding: .85rem; }
 }
+.student-next .student-add-deadline { margin-top: .65rem; padding: .4rem .7rem; font-size: .88em; color: #334889; background: #fff; }
+.radar-date-shortcuts { display: flex; flex-wrap: wrap; gap: .35rem; }
+.radar-date-shortcuts button { padding: .35rem .55rem; font-size: .86em; }
