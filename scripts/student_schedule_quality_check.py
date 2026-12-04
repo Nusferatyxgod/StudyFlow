@@ -266,6 +266,7 @@ def exact_room_grid():
     for i in range(32):
         scenarios.append((str(i), [rng.randrange(8) for _ in range(rng.randrange(2, 6))],
             [(rng.randrange(8), rng.choice((29, 30, 30)), rng.random() < .15) for _ in range(rng.randrange(2, 6))]))
+    counterexample = None
     for name, requirements, rooms in scenarios:
         def entity(kind, suffix, **fields):
             return call("catalog/" + kind, {"name":f"room-grid-{name}-{suffix}", **fields}, 201)["id"]
@@ -308,10 +309,23 @@ def exact_room_grid():
         print(json.dumps(dict(case=name,placed=len(placed),optimum=expect)),flush=True)
         assert len(placed) == expect == len({row["roomId"] for row in placed}), (name, len(placed), expect)
         assert sum(item["count"] for item in result["unplaced"]) + expect == len(work_ids), name
+        if name == "counterexample":
+            counterexample = result
         for row in placed:
             i,j = work_ids.index(row["workloadId"]),room_ids.index(row["roomId"])
             assert j in eligible[i] and row.get("computerRoomFallback"), (name, i, j)
-    print(json.dumps(dict(case="exact-room-grid", scenarios=len(scenarios))),flush=True)
+    assert counterexample
+    draft = call(f"planning/workload-calculation/{counterexample['calculationId']}/apply", {})["id"]
+    plan = call(f"planning/generated-drafts/{draft}/publication-preview", {})
+    assert len(plan["exceptions"]) == 2, plan
+    assert all(len(item["reasons"]) == 1 and "компьютеров" in item["reasons"][0].lower() for item in plan["exceptions"])
+    confirm = f"planning/generated-drafts/{draft}/publication-plans/{plan['id']}/confirm"
+    assert call(confirm, {}, 409)
+    selection = [dict(workloadId=p["workloadId"],number=p["number"]) for p in counterexample["placed"]]
+    assert call(confirm+"-exceptions", {"lessons":selection})["revision"] == 1
+    visible = call("public/search?kind=groups&page=1")
+    assert visible["total"] == 2 and all(r["replacementStatus"] == "computer-room-fallback" for r in visible["lessons"])
+    print(json.dumps(dict(case="exact-room-grid", scenarios=len(scenarios), published=visible["total"], warnings=2)),flush=True)
 
 if args.room_oracle_only:
     exact_room_grid()
