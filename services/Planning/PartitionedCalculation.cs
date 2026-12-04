@@ -16,10 +16,11 @@ static class PartitionedCalculation
             return WorkloadCalculation.Calculate(input, id, ct, progress, solverSeconds, resume, checkpoint);
         ct.ThrowIfCancellationRequested();
         var watch = Stopwatch.StartNew();
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(Math.Max(0, solverSeconds)));
+        var strictSeconds = input.Request.AllowComputerRoomFallback ? Math.Max(1, solverSeconds - Math.Clamp(solverSeconds / 4, 1, 5)) : solverSeconds;
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(Math.Max(0, strictSeconds)));
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
         var original = input.Workloads.ToDictionary(w => w.Id);
-        var current = Normalize(resume?.Lessons ?? []);
+        var current = Normalize((resume?.Lessons ?? []).Where(l => !l.ComputerRoomFallback));
         if (current.GroupBy(l => l.WorkloadId).Any(g => !original.TryGetValue(g.Key, out var workload) ||
             g.Count() > workload.Input.LessonCount - input.Assigned.GetValueOrDefault(g.Key)))
             throw new InvalidDataException("Контрольная точка не соответствует объёму исходной нагрузки.");
@@ -34,7 +35,7 @@ static class PartitionedCalculation
             CalendarStore.AllowsWeek(input.Calendar.Input, w.Input, s.Date) && (s.End - s.Start).TotalMinutes >= w.Input.DurationMinutes))
             .ThenBy(w => w.Input.TeacherIds.Length).ThenByDescending(w => w.Input.Participants.Length).ThenBy(w => w.Id).ToArray();
 
-        bool Expired() => watch.Elapsed.TotalSeconds >= solverSeconds || deadline.IsCancellationRequested;
+        bool Expired() => watch.Elapsed.TotalSeconds >= strictSeconds || deadline.IsCancellationRequested;
         int Remaining(int workloadId) => original[workloadId].Input.LessonCount - input.Assigned.GetValueOrDefault(workloadId) - current.Count(l => l.WorkloadId == workloadId);
         void Accept(CalculatedLesson[] fixedLessons, CalculationCheckpoint candidate)
         {
@@ -57,7 +58,7 @@ static class PartitionedCalculation
             var fixedLessons = current.Where(l => !removedKeys.Contains((l.WorkloadId, l.Number))).ToArray();
             var local = Prepare(input, original, quotas, fixedLessons);
             var seed = removed.Length == 0 ? null : new CalculationCheckpoint(Normalize(removed), warnings.ToArray());
-            var secondsLeft = Math.Max(1, (int)Math.Ceiling(solverSeconds - watch.Elapsed.TotalSeconds));
+            var secondsLeft = Math.Max(1, (int)Math.Ceiling(strictSeconds - watch.Elapsed.TotalSeconds));
             // Одна сложная часть не получает всё время многосоставной задачи.
             var result = WorkloadCalculation.Calculate(local, id, linked.Token, null, Math.Min(5, secondsLeft), seed,
                 candidate => Accept(fixedLessons, candidate), includeWeekCoverage: false);
@@ -117,6 +118,16 @@ static class PartitionedCalculation
         catch (OperationCanceledException) when (!ct.IsCancellationRequested && deadline.IsCancellationRequested)
         { budgetExhausted = true; }
         ct.ThrowIfCancellationRequested();
+        ComputerFallbackReport? fallbackReport = null;
+        if (input.Request.AllowComputerRoomFallback && current.Length < remainingTotal)
+        {
+            var left = Math.Clamp(solverSeconds * 1000 - watch.ElapsedMilliseconds, 0, 5000);
+            var filled = ComputerRoomFallback.Fill(input, current, TimeSpan.FromMilliseconds(left), ct);
+            current = Normalize(filled.Lessons);
+            fallbackReport = filled.Report;
+            if (fallbackReport.Placed > 0) warnings.Add(ComputerRoomFallback.Warning);
+            if (fallbackReport.LimitReached) warnings.Add("Резервный проход остановлен по пределу поиска; не все варианты проверены.");
+        }
         ScheduleQualityReport? qualityReport = null;
         if (input.Request.BalanceStudentDay && current.Length > 0)
         {
@@ -126,7 +137,9 @@ static class PartitionedCalculation
             qualityReport = balanced.Report;
         }
         budgetExhausted |= Expired();
-        if (budgetExhausted) warnings.Add("Достигнут общий предел времени расчёта по частям; сохранён целостный найденный вариант. Его можно продолжить.");
+        if (budgetExhausted) warnings.Add(input.Request.AllowComputerRoomFallback
+            ? "Достигнут предел времени основного расчёта; оставшееся время выделено на резервные аудитории."
+            : "Достигнут общий предел времени расчёта по частям; сохранён целостный найденный вариант. Его можно продолжить.");
         warnings.Add("Расчёт выполнен по частям с ограниченным совместным пересчётом; оптимальность и отсутствие других решений не гарантируются.");
         var counts = current.GroupBy(l => l.WorkloadId).ToDictionary(g => g.Key, g => g.Count());
         var unplaced = WorkloadCalculation.DescribeUnplacedWeeks(input, current, input.Workloads.Select(w => new UnplacedWorkload(w.Id,
@@ -146,7 +159,7 @@ static class PartitionedCalculation
                 diagnostics = (SearchDiagnostics?)null, initialPlaced = initial.Length, resultPlaced = current.Length,
                 initialNewDays = (int?)null, resultNewDays = (int?)null, initialGroupDays = (int?)null, resultGroupDays = (int?)null,
                 initialGaps = (int?)null, resultGaps = (int?)null, initialStartMinutes = (int?)null, resultStartMinutes = (int?)null },
-            qualityReport, partitionReport, calendarId = snapshot.CalendarId, calendarVersion = snapshot.CalendarVersion,
+            fallbackReport, qualityReport, partitionReport, calendarId = snapshot.CalendarId, calendarVersion = snapshot.CalendarVersion,
             workloadVersions = snapshot.WorkloadVersions, placed = snapshot.Placed, unplaced,
             weekCoverage = CalculationWeekCoverage.Build(input, current, unplaced, ct), warnings = snapshot.Warnings,
             alreadyScheduled = input.Workloads.Select(w => new { workloadId = w.Id, count = input.Assigned.GetValueOrDefault(w.Id), target = w.Input.LessonCount }),

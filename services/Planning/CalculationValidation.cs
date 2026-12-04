@@ -62,7 +62,9 @@ static class CalculationValidation
                 !rule.Teachers.Contains(lesson.TeacherId) || !catalog["teachers"].TryGetValue(lesson.TeacherId, out var teacher) ||
                 !teacher.SubjectIds.Contains(lesson.SubjectId) || !catalog["rooms"].TryGetValue(lesson.RoomId, out var room) ||
                 rule.Equipment.Any(id => !catalog["equipment"].ContainsKey(id)) ||
-                rule.Equipment.Count > 0 && (!room.EquipmentKnown || !rule.Equipment.IsSubsetOf(room.EquipmentIds)))
+                lesson.ComputerRoomFallback != !ComputerRoomFallback.HasAll(room, lesson.EquipmentIds) ||
+                lesson.ComputerRoomFallback && (!input.Request.AllowComputerRoomFallback || lesson.CapacityUnchecked ||
+                    !ComputerRoomFallback.Allows(room, lesson.EquipmentIds, catalog["equipment"].Values)))
                 return $"Ресурсы занятия нагрузки №{lesson.WorkloadId} не соответствуют справочникам.";
             if (!CapacityPolicy.Allows(rule.Groups, room, input.Request.AllowUnverifiedCapacity, out var uncheckedCapacity) ||
                 lesson.CapacityUnchecked != uncheckedCapacity)

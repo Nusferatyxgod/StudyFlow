@@ -4,9 +4,12 @@ import argparse
 import collections
 import datetime as dt
 import ipaddress
+import itertools
+import random
 import json
 import os
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -14,19 +17,29 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--origin", default="http://127.0.0.1:8080")
 parser.add_argument("--isolated-test", action="store_true", required=True)
 parser.add_argument("--include-max", action="store_true")
+parser.add_argument("--extended", action="store_true")
+parser.add_argument("--only-targeted", action="store_true")
+parser.add_argument("--large-reserve", action="store_true")
+parser.add_argument("--oracle-grid", action="store_true")
 args = parser.parse_args()
 origin = urllib.parse.urlsplit(args.origin)
 assert origin.scheme == "http" and ipaddress.ip_address(origin.hostname).is_loopback
 client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 token = None
 
-def call(path, body=None, status=200):
+def call(path, body=None, status=200, method=None):
     headers = {"Content-Type": "application/json"}
     if token: headers["Authorization"] = "Bearer " + token
     data = None if body is None else json.dumps(body).encode()
-    with client.open(urllib.request.Request(args.origin.rstrip("/") + "/api/" + path, data=data, headers=headers), timeout=120) as r:
-        assert r.status == status
-        return json.load(r)
+    req = urllib.request.Request(args.origin.rstrip("/") + "/api/" + path, data=data, headers=headers, method=method)
+    try:
+        with client.open(req, timeout=120) as r:
+            assert r.status == status
+            return json.load(r)
+    except urllib.error.HTTPError as error:
+        if error.code == status:
+            return json.load(error)
+        raise
 
 assert call("public/version")["revision"] == 0
 token = call("auth/login", {"login": "dispatcher", "password": os.environ["DISPATCHER_PASSWORD"]})["token"]
@@ -54,13 +67,13 @@ def student_score(rows):
         answer["worstDay"] = max(answer["worstDay"], penalty)
     return answer
 
-def run(name, total, groups, teachers, rooms, days, daily, pc_rooms, weeks=4, block=False):
+def run(name, total, groups, teachers, rooms, days, daily, pc_rooms, weeks=4, block=False, fallback=False):
     first = dt.date(2026, 9, 7)
     last = first + dt.timedelta(days=7 * weeks - 1)
     def catalog(kind, i, **kw):
         return call("catalog/" + kind, {"name": f"quality-{name}-{kind}-{i:03}", **kw}, 201)["id"]
     general = catalog("equipment", 1)
-    pcs = catalog("equipment", 2)
+    pcs = PC_ID
     subject = catalog("subjects", 1)
     staff = [catalog("teachers", i, subjectIds=[subject]) for i in range(teachers)]
     group_ids = [catalog("groups", i, studentCount=30) for i in range(groups)]
@@ -93,9 +106,9 @@ def run(name, total, groups, teachers, rooms, days, daily, pc_rooms, weeks=4, bl
                  "lessonCount": amount, "equipmentIds": [general, pcs] if pc else [general],
                  "weekTargets": [{"weekStart": w, "lessonCount": n} for w, n in targets.items()]}})
             workloads[load["id"]] = (t, g, pc, targets)
-    def calculate(quality):
+    def calculate(quality, allow_reserve=False):
         start = time.monotonic()
-        req = {"calendarId": cal["id"], "workloadIds": list(workloads), "balanceStudentDay": quality}
+        req = {"calendarId": cal["id"], "workloadIds": list(workloads), "balanceStudentDay": quality, "allowComputerRoomFallback": allow_reserve}
         if total <= 200 and len(workloads) <= 50:
             result = call("planning/workload-calculation/preview", req)
         else:
@@ -118,7 +131,9 @@ def run(name, total, groups, teachers, rooms, days, daily, pc_rooms, weeks=4, bl
             teacher, group, pc, targets = workloads[p["workloadId"]]
             assert p["teacherId"] == teacher and p["participants"] == [{"groupId": group, "subgroup": 0}]
             assert first <= date <= last and (starts, ends) in times and date.isoweekday() in weekdays
-            assert capacities.get(p["roomId"], 0) >= 30 and (not pc or p["roomId"] in room_ids_with_pc)
+            assert capacities.get(p["roomId"], 0) >= 30
+            assert bool(p.get("computerRoomFallback")) == (pc and p["roomId"] not in room_ids_with_pc)
+            assert not p.get("computerRoomFallback") or allow_reserve
             assert not (block and teacher == staff[0] and date.isoweekday() in (1, 2, 3) and starts < "13:35")
             count[p["workloadId"], monday] += 1
             assert count[p["workloadId"], monday] <= targets.get(monday, 0)
@@ -135,9 +150,130 @@ def run(name, total, groups, teachers, rooms, days, daily, pc_rooms, weeks=4, bl
     baseline, balanced = calculate(False), calculate(True)
     assert baseline["placed"] == balanced["placed"], (name, baseline, balanced)
     assert balanced["score"]["penalty"] <= baseline["score"]["penalty"], name
+    reserve = calculate(True, True) if fallback else None
+    if reserve:
+        assert reserve["placed"] >= balanced["placed"]
+        if name == "no-pc": assert reserve["placed"] == total and balanced["placed"] == total // 2
     print(json.dumps(dict(case=name, total=total, groups=groups, teachers=teachers, rooms=rooms, pcRooms=pc_rooms,
-                          days=days, slotsPerDay=daily, weeks=weeks, block=block, baseline=baseline, balanced=balanced)), flush=True)
+                          days=days, slotsPerDay=daily, weeks=weeks, block=block, baseline=baseline, balanced=balanced, reserve=reserve)), flush=True)
     return balanced["score"]["penalty"] < baseline["score"]["penalty"]
+
+PC_ID = call("catalog/equipment", {"name": "Компьютеры"}, 201)["id"]
+
+def targeted():
+    first = "2026-09-07"
+    def entity(kind, name, **kw):
+        return call("catalog/" + kind, {"name": "quality-targeted-" + name, **kw}, 201)["id"]
+    def planning(endpoint, **kw):
+        return call("planning/" + endpoint, {"version": 0, "input": kw})["id"]
+    sid = entity("subjects", "subject")
+    gid = entity("groups", "group", studentCount=30)
+    tid = entity("teachers", "teacher", subjectIds=[sid])
+    common = entity("equipment", "exclusive")
+    projectors = entity("equipment", "projector")
+    def room(name, cap, equipment):
+        return entity("rooms", name, capacity=cap, equipmentKnown=True, equipmentIds=equipment)
+
+    room("pc-too-small", 29, [common, PC_ID])
+    ordinary = room("room", 30, [common])
+    first_cal = planning("calendars", name="quality-fallback", **{"from": first}, to=first, excludedDates=[],
+                         slots=[{"weekday": 1, "startsAt": "10:00", "endsAt": "11:30"}])
+    source = dict(kind="Лабораторная", subjectId=sid, teacherIds=[tid], participants=[dict(groupId=gid, subgroup=0)],
+                  **{"from": first}, to=first, lessonCount=1, durationMinutes=90)
+    fallback_id = planning("workload", **source, equipmentIds=[common, PC_ID])
+    protected = planning("workload", **source, equipmentIds=[common, PC_ID, projectors])
+    def preview(cal, ids, fallback, balance=False):
+        return call("planning/workload-calculation/preview", dict(calendarId=cal, workloadIds=ids,
+                    allowComputerRoomFallback=fallback, balanceStudentDay=balance))
+    assert not preview(first_cal, [fallback_id], False)["placed"]
+    assert not preview(first_cal, [protected], True)["placed"]
+    flow = preview(first_cal, [fallback_id], True)
+    row = flow["placed"][0]
+    assert not flow["unplaced"] and row["roomId"] == ordinary and row["computerRoomFallback"]
+    draft = call(f"planning/workload-calculation/{flow['calculationId']}/apply", {})["id"]
+    plan = call(f"planning/generated-drafts/{draft}/publication-preview", {})
+    assert len(plan["exceptions"]) == 1 and "компьютеров" in plan["exceptions"][0]["reasons"][0].lower()
+    confirm = f"planning/generated-drafts/{draft}/publication-plans/{plan['id']}/confirm"
+    assert call(confirm, {}, 409)
+    assert call(confirm+"-exceptions", {"lessons":[{"workloadId":protected,"number":1}]}, 400)
+    # A new legitimate room block after generating the plan cannot be waived
+    # by the equipment exception. It has to be removed before test publication.
+    block_id = planning("unavailability", kind="rooms", resourceId=ordinary, date=first,
+                        startsAt="10:00", endsAt="11:30", reason="Later test block")
+    key = dict(lessons=[dict(workloadId=fallback_id, number=row["number"])])
+    assert call(confirm+"-exceptions", key, 409)
+    req = urllib.request.Request(args.origin+"/api/planning/unavailability/"+str(block_id)+"?version=1", headers={"Authorization":"Bearer "+token}, method="DELETE")
+    with client.open(req,timeout=10) as r: assert r.status == 204
+    assert call(confirm+"-exceptions", key)["revision"] == 1
+    published = call("public/search?kind=groups&page=1")
+    assert published["total"] == 1
+    assert published["lessons"][0]["replacementStatus"] == "computer-room-fallback"
+    actual_pc = room("pc-thirty", 30, [common, PC_ID])
+    pc_day = "2026-09-08"
+    late_pc_cal = planning("calendars", name="quality-prefer-pc", **{"from": pc_day}, to="2026-09-09", excludedDates=[],
+                         slots=[{"weekday": d, "startsAt": "10:00", "endsAt": "11:30"} for d in (2,3)])
+    planning("unavailability", kind="rooms", resourceId=actual_pc, date=pc_day,
+             startsAt="10:00",endsAt="11:30",reason="Computer room closed on Tuesday")
+    extra = dict(source, **{"from":pc_day,"to":"2026-09-09"})
+    pc_load = planning("workload", **extra, equipmentIds=[common,PC_ID])
+    pc_result = preview(late_pc_cal,[pc_load],True)
+    assert len(pc_result["placed"]) == 1
+    assert pc_result["placed"][0]["date"] == "2026-09-09" and pc_result["placed"][0]["roomId"] == actual_pc
+    assert not pc_result["placed"][0].get("computerRoomFallback")
+    group_pair = entity("groups", "paired-group", studentCount=30)
+    teacher_pair = entity("teachers", "paired-teacher", subjectIds=[sid])
+    cal = planning("calendars", name="quality-paired", **{"from": first}, to="2026-09-12", excludedDates=[],
+                   slots=[dict(weekday=day,startsAt=start,endsAt=end) for day, choices in
+                          [(1,[("17:45","19:15"),("19:30","21:00")]),(6,[("10:00","11:30"),("11:45","13:15")])] for start,end in choices])
+    separate = dict(source, teacherIds=[teacher_pair], participants=[dict(groupId=group_pair,subgroup=0)], to="2026-09-12")
+    pair_ids = [planning("workload", **separate, equipmentIds=[common]) for _ in range(2)]
+    default = preview(cal,pair_ids,False)
+    assert len(default["placed"]) == 2 and all(r["date"]==first for r in default["placed"])
+    improved = preview(cal,pair_ids,False,True)
+    assert len(improved["placed"]) == 2 and all(r["date"]=="2026-09-12" for r in improved["placed"])
+    q = improved["qualityReport"]
+    assert q["pairedMoves"] == 1 and q["before"]["penalty"] == 10 and q["after"]["penalty"] == 8
+    print(json.dumps(dict(case="targeted", exception="manual approval and renewed conflict validation", paired="10→8")),flush=True)
+
+def exact_grid():
+    rng = random.Random(4809)
+    first, last = "2026-09-07", "2026-09-12"
+    def entity(kind, **fields):
+        return call("catalog/" + kind, {"name":"quality-grid-" + kind, **fields}, 201)["id"]
+    subject = entity("subjects")
+    group = entity("groups", studentCount=30)
+    teacher = entity("teachers", subjectIds=[subject])
+    equipment = entity("equipment")
+    entity("rooms", capacity=30, equipmentKnown=True, equipmentIds=[equipment])
+    population = [(day, a, b) for day in (1, 2, 6) for a,b in
+                  [("08:30","10:05"),("10:15","11:50"),("12:00","13:35"),("14:15","15:50"),
+                   ("16:00","17:35"),("17:45","19:20"),("19:30","21:05")]]
+    hit = total_before = total_after = total_best = 0
+    worst_gap = 0
+    for i in range(36):
+        options = sorted(rng.sample(population, rng.randint(8,13)))
+        quantity = rng.randint(3, min(len(options), 9))
+        # Room has enough capacity and all intervals are non-overlapping. Every
+        # subset of this size is feasible, so this is a genuine brute-force minimum.
+        def score(selection):
+            return student_score([dict(date=(dt.date.fromisoformat(first) + dt.timedelta(days=d-1)).isoformat(),
+                startsAt=a, endsAt=b, participants=[dict(groupId=group)]) for d,a,b in selection])["penalty"]
+        best = min(map(score, itertools.combinations(options, quantity)))
+        cal = call("planning/calendars", {"version":0,"input":{"name":f"quality-grid-{i}", "from":first,"to":last,
+                   "excludedDates":[],"slots":[dict(weekday=d,startsAt=a,endsAt=b) for d,a,b in options]}})["id"]
+        work = call("planning/workload", {"version":0,"input":{"kind":"Лабораторная","subjectId":subject,
+                    "teacherIds":[teacher], "participants":[dict(groupId=group,subgroup=0)],"from":first,"to":last,
+                    "lessonCount":quantity, "durationMinutes":95, "equipmentIds":[equipment]}})["id"]
+        result = call("planning/workload-calculation/preview",dict(calendarId=cal,workloadIds=[work],balanceStudentDay=True))
+        quality = result["qualityReport"]
+        assert quantity == len(result["placed"]) == len({(r["date"],r["startsAt"]) for r in result["placed"]})
+        before, after = quality["before"]["penalty"], quality["after"]["penalty"]
+        assert best <= after <= before and after==student_score(result["placed"])["penalty"]
+        hit += int(after==best)
+        worst_gap = max(worst_gap, after-best)
+        total_before += before; total_after += after; total_best += best
+    print(json.dumps(dict(case="exact-grid", scenarios=36, optimumHits=hit, baseline=total_before,
+                          balanced=total_after, exact=total_best, worstGap=worst_gap)), flush=True)
 
 cases = [
     ("small", 64, 6, 6, 5, 6, 7, 3),
@@ -147,11 +283,25 @@ cases = [
     ("rooms", 240, 6, 6, 2, 6, 7, 1),
     ("slots", 240, 6, 6, 5, 5, 5, 3),
     ("equipment", 240, 6, 6, 5, 6, 7, 1),
-    ("no-pc", 240, 6, 6, 5, 6, 7, 0),
+    ("no-pc", 240, 6, 6, 5, 6, 7, 0, 4, False, True),
     ("blocked", 240, 6, 6, 5, 6, 7, 3, 4, True),
     ("load1k", 1000, 20, 20, 14, 6, 7, 7, 5),
     ("load3k", 3000, 35, 25, 16, 6, 7, 7, 10),
 ]
 if args.include_max: cases.append(("max10k", 10000, 100, 60, 35, 6, 7, 16, 12))
-assert any(list(map(lambda case: run(*case), cases))), "No scenario improved."
-assert call("public/version")["revision"] == 0
+if not args.only_targeted:
+    assert any(list(map(lambda case: run(*case), cases))), "No scenario improved."
+    assert call("public/version")["revision"] == 0
+
+    if args.extended:
+        # Vary scarcity and calendar pressure; each case uses equipment unique to its own rooms.
+        for i, (rooms, pc, days, daily) in enumerate([(2, 0, 6, 7), (2, 1, 5, 5), (3, 0, 5, 5), (3, 1, 5, 6),
+                (3, 2, 6, 5), (4, 0, 5, 6), (4, 1, 6, 7), (4, 2, 5, 5), (4, 3, 6, 7), (5, 0, 5, 7),
+                (5, 1, 5, 6), (5, 2, 6, 7), (5, 4, 4, 6), (8, 1, 4, 5), (8, 0, 6, 7)]):
+            run(f"mixed-{i}", 192 + i * 4, 8, 3 + i % 4, rooms, days, daily, pc, 4, i % 3 == 0, True)
+if args.large_reserve:
+    run("no-pc-3k", 3000, 35, 25, 16, 6, 7, 0, 10, False, True)
+    run("no-pc-10k", 10000, 100, 60, 35, 6, 7, 0, 12, False, True)
+if args.oracle_grid:
+    exact_grid()
+targeted()

@@ -126,6 +126,7 @@ export default function StudentProfile({ displayName, token, onOpenSchedule }: S
               <span>{[row.room && 'Ауд. ' + row.room, row.teacher].filter(Boolean).join(' · ') || 'Данные об аудитории и преподавателе не указаны'}</span>
               {row.replacementStatus === 'cancelled' ? <span className="lesson-cancelled">Отменено</span>
                 : row.isReplacement && <span className="lesson-replacement">Замена</span>}
+              {row.replacementStatus === 'computer-room-fallback' && <span className="lesson-replacement">Пара состоится · ПК не подтверждены</span>}
             </div>
           </li>)}</ul>
           {maybeTruncated && <p className="student-empty">Для полного списка откройте расписание.</p>}

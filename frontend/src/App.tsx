@@ -392,6 +392,7 @@ function App() {
           {lesson.replacementStatus === 'cancelled'
             ? <strong className="lesson-cancelled">Занятие отменено по данным источника</strong>
             : lesson.isReplacement && <strong className="lesson-replacement">Замена</strong>}
+          {lesson.replacementStatus === 'computer-room-fallback' && <strong className="lesson-replacement">Пара состоится · ПК не подтверждены</strong>}
         </div>
         <h3>{lesson.subject || 'Дисциплина не указана'}</h3><p className="lesson-meta"><strong>{lesson.room || 'Аудитория не указана'}</strong><span>{lesson.teacher || 'Преподаватель не указан'}</span></p>
         <p className="lesson-groups">{lesson.participants?.length ? lesson.participants.map(p => `${p.group}${p.subgroup ? ` · п/г ${p.subgroup}` : ''}`).join('; ') : lesson.group}</p>

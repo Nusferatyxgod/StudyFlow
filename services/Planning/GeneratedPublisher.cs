@@ -18,15 +18,15 @@ sealed class GeneratedPublisher(NpgsqlDataSource source, CatalogClient catalog, 
         var groups = lesson.Participants.Select(p => data["groups"].FirstOrDefault(g => g.Id == p.GroupId)).ToArray();
         if (!data["subjects"].Any(s => s.Id == lesson.SubjectId) || teacher is null || !teacher.SubjectIds.Contains(lesson.SubjectId) || room is null ||
             groups.Any(g => g?.StudentCount is null) || room.Capacity is null || groups.DistinctBy(g => g!.Id).Sum(g => g!.StudentCount!.Value) > room.Capacity ||
-            lesson.EquipmentIds.Any(e => !data["equipment"].Any(x => x.Id == e)) || lesson.EquipmentIds.Length > 0 && (!room.EquipmentKnown || lesson.EquipmentIds.Any(e => !room.EquipmentIds.Contains(e))))
+            lesson.EquipmentIds.Any(e => !data["equipment"].Any(x => x.Id == e)) || !ComputerRoomFallback.HasAll(room, lesson.EquipmentIds) && (!lesson.ComputerRoomFallback || !ComputerRoomFallback.Allows(room, lesson.EquipmentIds, data["equipment"])))
             return $"Справочники изменились для нагрузки №{lesson.WorkloadId}; исправьте данные и выполните новый расчёт.";
         return null;
     }
     private static GeneratedLessonKey Key(CalculatedLesson lesson) => new(lesson.WorkloadId, lesson.Number);
-    private static bool CanApprove(CalculatedLesson lesson) => lesson.ManualMoveWarnings is { Length: > 0 };
+    private static bool CanApprove(CalculatedLesson lesson) => lesson.ComputerRoomFallback || lesson.ManualMoveWarnings is { Length: > 0 };
     private static GeneratedPublicationException Describe(CalculatedLesson lesson, Dictionary<string, CatalogItem[]> data) =>
         new(lesson.WorkloadId, lesson.Number, data["subjects"].Single(s => s.Id == lesson.SubjectId).Name,
-            lesson.Date, lesson.StartsAt, lesson.EndsAt, lesson.ManualMoveWarnings!);
+            lesson.Date, lesson.StartsAt, lesson.EndsAt, (lesson.ManualMoveWarnings ?? []).Concat(lesson.ComputerRoomFallback ? [ComputerRoomFallback.Warning] : Array.Empty<string>()).ToArray());
     private static GeneratedPublicationPlan Build(Guid draftId, int draftVersion, CalculatedLesson[] lessons, CalculatedLesson[] removed, ScheduleSnapshot current, Dictionary<string, CatalogItem[]> data, GeneratedLessonKey[]? selection = null)
     {
         var keys = lessons.Concat(removed).Select(l => WorkloadCalculation.Origin(draftId, l)).ToHashSet(StringComparer.Ordinal);
@@ -43,7 +43,7 @@ sealed class GeneratedPublisher(NpgsqlDataSource source, CatalogClient catalog, 
             string Name(string kind, int id) => data[kind].Single(x => x.Id == id).Name;
             rows.Add(new(old?.Id ?? checked(++max), participants[0].Group, lesson.Date.ToString("dd.MM.yyyy"), lesson.StartsAt.ToString("HH:mm"), lesson.EndsAt.ToString("HH:mm"),
                 Name("subjects", lesson.SubjectId), Name("teachers", lesson.TeacherId), Name("rooms", lesson.RoomId), lesson.Date.ToString("yyyy-MM-dd"),
-                participants, lesson.Kind, WeekType: lesson.WeekLabel, OriginKey: key, TeacherId: lesson.TeacherId, RoomId: lesson.RoomId, GroupId: participants[0].GroupId));
+                participants, lesson.Kind, WeekType: lesson.WeekLabel, OriginKey: key, ReplacementStatus: lesson.ComputerRoomFallback && !ComputerRoomFallback.HasAll(data["rooms"].Single(r => r.Id == lesson.RoomId), lesson.EquipmentIds) ? ComputerRoomFallback.PublicStatus : null, TeacherId: lesson.TeacherId, RoomId: lesson.RoomId, GroupId: participants[0].GroupId));
         }
         var all = current.Lessons.Where(l => l.OriginKey is null || !keys.Contains(l.OriginKey)).Concat(rows).OrderBy(l => l.Id).ToArray();
         var groups = (current.Groups ?? []).Concat(all.SelectMany(l => l.Participants?.Select(p => p.Group) ?? [l.Group])).Distinct().Order().ToArray();
@@ -138,9 +138,9 @@ sealed class GeneratedPublisher(NpgsqlDataSource source, CatalogClient catalog, 
                 var candidates = lessons.Where(CanApprove).Select(Key).ToHashSet();
                 var allowed = approved?.ToHashSet() ?? [];
                 if (approved is not null && (approved.Length is < 1 or > 200 || allowed.Count != approved.Length || !allowed.IsSubsetOf(candidates)))
-                    return Results.BadRequest(new { message = "Подтвердите только отмеченные конфликтные пары из этого просмотра." });
+                    return Results.BadRequest(new { message = "Подтвердите только отмеченные исключения из этого просмотра." });
                 if (!candidates.SetEquals(allowed))
-                    return Results.Conflict(new { message = "Подтвердите каждую конфликтную пару или подготовьте публикацию без неё." });
+                    return Results.Conflict(new { message = "Подтвердите каждое исключение или подготовьте публикацию без неё." });
                 foreach (var lesson in lessons) if (Validate(lesson, data) is {} error) return Results.Conflict(new { message = error });
                 var workloadIds = lessons.Select(l => l.WorkloadId).Distinct().ToArray();
                 var workloadData = new Dictionary<int, WorkloadInput>();
@@ -160,7 +160,8 @@ sealed class GeneratedPublisher(NpgsqlDataSource source, CatalogClient catalog, 
                     if (await cmd.ExecuteScalarAsync(ct) is not string value) return Results.Conflict(new { message = "Исходный календарь удалён. Публикация невозможна." });
                     calendar = JsonSerializer.Deserialize<CalendarInput>(value, Json)!;
                 }
-                bool IsException(CalculatedLesson lesson) => allowed.Contains(Key(lesson));
+                // Computer-room waiver never waives the calendar, attendance, or conflict checks.
+                bool IsException(CalculatedLesson lesson) => lesson.ManualMoveWarnings is { Length: > 0 } && allowed.Contains(Key(lesson));
                 foreach (var lesson in lessons)
                 {
                     var workload = workloadData[lesson.WorkloadId];

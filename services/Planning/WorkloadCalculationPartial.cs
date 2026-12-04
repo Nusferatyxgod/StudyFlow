@@ -88,7 +88,7 @@ sealed partial class WorkloadCalculation
 
     private static bool SamePlacement(CalculatedLesson a, CalculatedLesson b) =>
         a.SubjectId == b.SubjectId && a.Kind == b.Kind && a.Date == b.Date && a.StartsAt == b.StartsAt && a.EndsAt == b.EndsAt &&
-        a.TeacherId == b.TeacherId && a.RoomId == b.RoomId && a.CapacityUnchecked == b.CapacityUnchecked &&
+        a.TeacherId == b.TeacherId && a.RoomId == b.RoomId && a.CapacityUnchecked == b.CapacityUnchecked && a.ComputerRoomFallback == b.ComputerRoomFallback &&
         a.WeekLabel == b.WeekLabel && a.Participants.SequenceEqual(b.Participants) && a.EquipmentIds.SequenceEqual(b.EquipmentIds);
 
     public async Task<IResult> PreviewPartial(Guid draftId, PartialRecalculationInput request, HttpContext http, CancellationToken ct)

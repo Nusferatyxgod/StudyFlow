@@ -3,9 +3,9 @@ using System.Text.Json;
 using Npgsql;
 using NpgsqlTypes;
 
-record WorkloadCalculationInput(int CalendarId, int[] WorkloadIds, bool SpreadAcrossDays = false, bool SpreadGroupDays = false, bool MinimizeGroupGaps = false, bool PreferEarlier = false, bool AllowUnverifiedCapacity = false, bool BalanceStudentDay = false);
+record WorkloadCalculationInput(int CalendarId, int[] WorkloadIds, bool SpreadAcrossDays = false, bool SpreadGroupDays = false, bool MinimizeGroupGaps = false, bool PreferEarlier = false, bool AllowUnverifiedCapacity = false, bool BalanceStudentDay = false, bool AllowComputerRoomFallback = false);
 record CalculatedLesson(int WorkloadId, int Number, int SubjectId, string Kind, WorkloadParticipant[] Participants,
-    int TeacherId, int RoomId, DateOnly Date, TimeOnly StartsAt, TimeOnly EndsAt, int[] EquipmentIds, string? WeekLabel = null, bool CapacityUnchecked = false, string[]? ManualMoveWarnings = null);
+    int TeacherId, int RoomId, DateOnly Date, TimeOnly StartsAt, TimeOnly EndsAt, int[] EquipmentIds, string? WeekLabel = null, bool CapacityUnchecked = false, string[]? ManualMoveWarnings = null, bool ComputerRoomFallback = false);
 record UnplacedWeek(DateOnly WeekStart, int Count, string Reason);
 record UnplacedWorkload(int WorkloadId, int Count, string Reason, UnplacedWeek[]? Weeks = null);
 record WorkloadVersion(int Id, int Version);
@@ -181,6 +181,8 @@ sealed partial class WorkloadCalculation(NpgsqlDataSource source, CatalogClient 
     {
         var qualityWatch = Stopwatch.StartNew();
         var request = prepared.Request;
+        if (resume is not null && request.AllowComputerRoomFallback)
+            resume = resume with { Lessons = resume.Lessons.Where(l => !l.ComputerRoomFallback).ToArray() };
         var calendar = prepared.Calendar;
         var workloads = prepared.Workloads.ToList();
         var data = prepared.Data;
@@ -361,7 +363,7 @@ sealed partial class WorkloadCalculation(NpgsqlDataSource source, CatalogClient 
         if (finalUnplaced.Count > 0 || (request.SpreadAcrossDays || request.SpreadGroupDays || request.MinimizeGroupGaps || request.PreferEarlier || request.AllowUnverifiedCapacity && UncheckedCount(finalPlaced) > 0) && finalPlaced.Count > 0)
         {
             searchAttempted = true;
-            var search = BoundedScheduleSearch.Find(workloads.ToArray(), assigned, slots.ToArray(), calendar.Input, data, byDate, blocks, weeks, assignedDays, occupiedGroupDays, gapContext, request.SpreadAcrossDays, request.SpreadGroupDays, request.MinimizeGroupGaps, ct, progress, request.PreferEarlier, request.AllowUnverifiedCapacity, finalPlaced, solverSeconds, SaveCheckpoint);
+            var search = BoundedScheduleSearch.Find(workloads.ToArray(), assigned, slots.ToArray(), calendar.Input, data, byDate, blocks, weeks, assignedDays, occupiedGroupDays, gapContext, request.SpreadAcrossDays, request.SpreadGroupDays, request.MinimizeGroupGaps, ct, progress, request.PreferEarlier, request.AllowUnverifiedCapacity, finalPlaced, request.AllowComputerRoomFallback && includeWeekCoverage ? Math.Max(1, solverSeconds - Math.Clamp(solverSeconds / 4, 1, 5)) : solverSeconds, SaveCheckpoint);
             searchLimitReached |= search.LimitReached;
             diagnostics = search.Diagnostics;
             if (search.Diagnostics.Outcome == "model_invalid") finalWarnings.Add("Дополнительный поиск не выполнен: модель решателя недействительна; показан последовательный результат.");
@@ -382,6 +384,17 @@ sealed partial class WorkloadCalculation(NpgsqlDataSource source, CatalogClient 
             else if (search.LimitReached) finalWarnings.Add("Ограниченный поиск остановлен по пределу; показан лучший сохранённый вариант.");
         }
         ct.ThrowIfCancellationRequested();
+        ComputerFallbackReport? fallbackReport = null;
+        if (request.AllowComputerRoomFallback && includeWeekCoverage && finalUnplaced.Count > 0)
+        {
+            var left = Math.Clamp(solverSeconds * 1000 - qualityWatch.ElapsedMilliseconds, 0, 5000);
+            var filled = ComputerRoomFallback.Fill(prepared, finalPlaced.ToArray(), TimeSpan.FromMilliseconds(left), ct);
+            fallbackReport = filled.Report;
+            finalPlaced = filled.Lessons.ToList();
+            finalUnplaced = UnplacedAfterLimit(workloads, assigned, finalPlaced, finalUnplaced);
+            if (fallbackReport.Placed > 0) finalWarnings.Add(ComputerRoomFallback.Warning);
+            if (fallbackReport.LimitReached) finalWarnings.Add("Резервный проход остановлен по пределу поиска; не все варианты проверены.");
+        }
         ScheduleQualityReport? qualityReport = null;
         if (request.BalanceStudentDay && includeWeekCoverage && finalPlaced.Count > 0)
         {
@@ -396,7 +409,7 @@ sealed partial class WorkloadCalculation(NpgsqlDataSource source, CatalogClient 
         var weekCoverage = includeWeekCoverage ? CalculationWeekCoverage.Build(prepared, finalPlaced, finalUnplaced, ct) : [];
         var snapshot = new WorkloadCalculationSnapshot(calendar.Id, calendar.Version, workloads.Select(w => new WorkloadVersion(w.Id, w.Version)).ToArray(), finalPlaced.ToArray(), finalUnplaced.ToArray(), finalWarnings.ToArray(), workloads.ToDictionary(w => w.Id, w => assigned.GetValueOrDefault(w.Id)));
         return new(snapshot, new { calculationId, searchMethod, spreadAcrossDays = request.SpreadAcrossDays, spreadGroupDays = request.SpreadGroupDays, minimizeGroupGaps = request.MinimizeGroupGaps, preferEarlier = request.PreferEarlier, allowUnverifiedCapacity = request.AllowUnverifiedCapacity,
-            qualityReport, searchReport = new { attempted = searchAttempted, limitReached = searchLimitReached, diagnostics, initialPlaced, resultPlaced = finalPlaced.Count,
+            fallbackReport, qualityReport, searchReport = new { attempted = searchAttempted, limitReached = searchLimitReached, diagnostics, initialPlaced, resultPlaced = finalPlaced.Count,
                 initialNewDays, resultNewDays = request.SpreadAcrossDays ? SpreadScore(finalPlaced) : (int?)null,
                 initialGroupDays, resultGroupDays = request.SpreadGroupDays ? GroupDays(finalPlaced) : (int?)null,
                 initialGaps, resultGaps = request.MinimizeGroupGaps ? GapScore(finalPlaced) : (int?)null,
@@ -466,7 +479,7 @@ sealed partial class WorkloadCalculation(NpgsqlDataSource source, CatalogClient 
             var groups = lesson.Participants.Select(p => data["groups"].FirstOrDefault(g => g.Id == p.GroupId)).ToArray();
             if (!data["subjects"].Any(s => s.Id == lesson.SubjectId) || teacher is null || !teacher.SubjectIds.Contains(lesson.SubjectId) || room is null ||
                 groups.Any(g => g?.StudentCount is null) || room.Capacity is null || groups.DistinctBy(g => g!.Id).Sum(g => g!.StudentCount!.Value) > room.Capacity ||
-                lesson.EquipmentIds.Any(e => !data["equipment"].Any(x => x.Id == e)) || lesson.EquipmentIds.Length > 0 && (!room.EquipmentKnown || lesson.EquipmentIds.Any(e => !room.EquipmentIds.Contains(e))))
+                lesson.EquipmentIds.Any(e => !data["equipment"].Any(x => x.Id == e)) || !ComputerRoomFallback.HasAll(room, lesson.EquipmentIds) && (!lesson.ComputerRoomFallback || !ComputerRoomFallback.Allows(room, lesson.EquipmentIds, data["equipment"])))
                 return Results.Conflict(new { message = $"Справочники изменились для нагрузки №{lesson.WorkloadId}. Выполните расчёт снова." });
             var input = new StudyFlow.Shared.LessonInput(lesson.Participants[0].GroupId, lesson.TeacherId, lesson.SubjectId, lesson.RoomId, lesson.Date, lesson.StartsAt, lesson.EndsAt, lesson.EquipmentIds);
             var relevantBlocks = blocks[("teachers", lesson.TeacherId)].Concat(blocks[("rooms", lesson.RoomId)])
@@ -618,7 +631,8 @@ sealed partial class WorkloadCalculation(NpgsqlDataSource source, CatalogClient 
             if (count >= maximum) conflicts.Add("Для этой нагрузки уже достигнут максимум занятий в неделю.");
         }
         var updated = original with { Date = change.Date, StartsAt = change.StartsAt, EndsAt = change.EndsAt, TeacherId = change.TeacherId,
-            RoomId = change.RoomId, WeekLabel = CalendarStore.WeekLabel(calendar, change.Date), ManualMoveWarnings = null };
+            RoomId = change.RoomId, WeekLabel = CalendarStore.WeekLabel(calendar, change.Date), ManualMoveWarnings = null,
+            ComputerRoomFallback = original.ComputerRoomFallback && data["rooms"].Any(r => r.Id == change.RoomId && ComputerRoomFallback.Allows(r, original.EquipmentIds, data["equipment"])) };
         if (GeneratedPublisher.Validate(updated, data) is {} invalid) return Results.Conflict(new { message = invalid });
         var input = new StudyFlow.Shared.LessonInput(updated.Participants[0].GroupId, updated.TeacherId, updated.SubjectId, updated.RoomId, updated.Date, updated.StartsAt, updated.EndsAt, updated.EquipmentIds);
         if (UnavailabilityStore.Conflict(input, await UnavailabilityStore.Read(connection, tx, ct, updated.Date), updated.Participants) is {} blocked) conflicts.Add(blocked);

@@ -2,7 +2,7 @@ using System.Diagnostics;
 using StudyFlow.Shared;
 
 record QualityScore(int Penalty, int Late, int Saturdays, int Windows, int Sixth, int BeyondSixth, int WorstDay);
-record ScheduleQualityReport(QualityScore Before, QualityScore After, int Moves, int CandidatesChecked, long ElapsedMs, bool LimitReached);
+record ScheduleQualityReport(QualityScore Before, QualityScore After, int Moves, int PairedMoves, int CandidatesChecked, long ElapsedMs, bool LimitReached);
 
 static class StudentScheduleQuality
 {
@@ -90,6 +90,7 @@ static class StudentScheduleQuality
         var before = Snapshot();
         var moves = 0;
         var checks = 0;
+        var pairedMoves = 0;
         var limited = false;
         int WelfareDelta(int i, CalculatedLesson from, CalculatedLesson to)
         {
@@ -116,6 +117,39 @@ static class StudentScheduleQuality
             return delta;
         }
 
+        IEnumerable<UnavailabilityItem> Relevant(CalculatedLesson l) => blocks[("teachers", l.TeacherId)].Concat(blocks[("rooms", l.RoomId)])
+            .Concat(l.Participants.Select(p => p.GroupId).Distinct().SelectMany(id => blocks[("groups", id)]));
+        bool Fits(CalculatedLesson l, WorkloadInput w, CalculationSlot slot) => slot.Date >= w.From && slot.Date <= w.To &&
+            CalendarStore.AllowsWeek(input.Calendar.Input, w, slot.Date) && (slot.End - slot.Start).TotalMinutes >= (l.EndsAt - l.StartsAt).TotalMinutes;
+        CalculatedLesson At(CalculatedLesson l, WorkloadInput w, CalculationSlot slot) => l with { Date = slot.Date, StartsAt = slot.Start,
+            EndsAt = slot.Start.AddMinutes(w.DurationMinutes), WeekLabel = CalendarStore.WeekLabel(input.Calendar.Input, slot.Date) };
+        bool CanPlace(CalculatedLesson candidate, OccupiedLesson occ, IEnumerable<UnavailabilityItem> relevant, int i, int skip)
+        {
+            var check = new LessonInput(candidate.Participants[0].GroupId, candidate.TeacherId, candidate.SubjectId, candidate.RoomId,
+                candidate.Date, candidate.StartsAt, candidate.EndsAt, candidate.EquipmentIds);
+            if (UnavailabilityStore.Conflict(check, relevant, candidate.Participants) is not null) return false;
+            var staticCheck = ScheduleOccupancy.Validate(occ, null, fixedOccupancy.Neighbours(occ));
+            if (staticCheck.Error is not null || staticCheck.Warnings.Length != 0) return false;
+            var neighbours = GetDate(candidate.Date).Where(j => j != i && j != skip && candidate.StartsAt < lessons[j].EndsAt &&
+                lessons[j].StartsAt < candidate.EndsAt).Select(j => occupancies[j]);
+            return ScheduleOccupancy.Validate(occ, null, neighbours).Error is null;
+        }
+        void Place(int i, CalculatedLesson candidate, OccupiedLesson occ)
+        {
+            var previous = lessons[i];
+            GetDate(previous.Date).Remove(i); GetDate(candidate.Date).Add(i);
+            foreach (var p in peopleByLesson[i])
+            {
+                GetDay((p.Group, p.Subgroup, previous.Date)).RemoveAll(x => x.Index == i);
+                GetDay((p.Group, p.Subgroup, candidate.Date)).Add(new(candidate.StartsAt, candidate.EndsAt, i));
+            }
+            lessons[i] = candidate;
+            occupancies[i] = occ;
+            moves++;
+        }
+
+        var singlesBudget = TimeSpan.FromTicks(budget.Ticks * 4 / 5);
+        var singlesLimited = false;
         for (var pass = 0; pass < 3; pass++)
         {
             var previousMoves = moves;
@@ -127,50 +161,85 @@ static class StudentScheduleQuality
                 ct.ThrowIfCancellationRequested();
                 var current = lessons[i];
                 var w = workloads[current.WorkloadId];
-                var relevantBlocks = blocks[("teachers", current.TeacherId)].Concat(blocks[("rooms", current.RoomId)])
-                    .Concat(current.Participants.Select(p => p.GroupId).Distinct().SelectMany(id => blocks[("groups", id)])).ToArray();
+                var relevantBlocks = Relevant(current).ToArray();
                 var bestDelta = 0;
                 CalculatedLesson? best = null;
                 OccupiedLesson? bestOccupancy = null;
                 foreach (var slot in slots[WorkloadCalculation.WeekStart(current.Date)])
                 {
-                    if (checks >= 180000 || watch.Elapsed >= budget) { limited = true; break; }
+                    if (checks >= 160000 || watch.Elapsed >= singlesBudget) { singlesLimited = true; break; }
                     if ((++checks & 127) == 0) ct.ThrowIfCancellationRequested();
-                    if ((slot.Date == current.Date && slot.Start == current.StartsAt) ||
-                        slot.Date < w.From || slot.Date > w.To || !CalendarStore.AllowsWeek(input.Calendar.Input, w, slot.Date) ||
-                        (slot.End - slot.Start).TotalMinutes < w.DurationMinutes) continue;
-                    var candidate = current with { Date = slot.Date, StartsAt = slot.Start, EndsAt = slot.Start.AddMinutes(w.DurationMinutes),
-                        WeekLabel = CalendarStore.WeekLabel(input.Calendar.Input, slot.Date) };
+                    if ((slot.Date == current.Date && slot.Start == current.StartsAt) || !Fits(current, w, slot)) continue;
+                    var candidate = At(current, w, slot);
                     var delta = WelfareDelta(i, current, candidate);
                     if (delta >= bestDelta) continue;
-                    var check = new LessonInput(current.Participants[0].GroupId, current.TeacherId, current.SubjectId, current.RoomId,
-                        candidate.Date, candidate.StartsAt, candidate.EndsAt, current.EquipmentIds);
-                    if (UnavailabilityStore.Conflict(check, relevantBlocks, current.Participants) is not null) continue;
                     var occ = WorkloadCalculation.ToOccupancy("улучшение расчёта", i + 1, candidate);
-                    var staticCheck = ScheduleOccupancy.Validate(occ, null, fixedOccupancy.Neighbours(occ));
-                    if (staticCheck.Error is not null || staticCheck.Warnings.Length != 0) continue;
-                    var neighbours = GetDate(candidate.Date).Where(j => j != i && candidate.StartsAt < lessons[j].EndsAt &&
-                        lessons[j].StartsAt < candidate.EndsAt).Select(j => occupancies[j]);
-                    if (ScheduleOccupancy.Validate(occ, null, neighbours).Error is not null) continue;
+                    if (!CanPlace(candidate, occ, relevantBlocks, i, -1)) continue;
                     best = candidate; bestDelta = delta; bestOccupancy = occ;
                 }
-                if (best is not null)
+                if (best is not null) Place(i, best, bestOccupancy!);
+                if (singlesLimited) break;
+            }
+            if (singlesLimited || previousMoves == moves) break;
+        }
+        ct.ThrowIfCancellationRequested();
+        // A trip to Saturday may cost more than moving either late lesson alone,
+        // but less than leaving both late. Try the two as one atomic candidate.
+        if (watch.Elapsed < budget)
+        {
+            var bySource = Enumerable.Range(0, lessons.Length).Where(i => lessons[i].StartsAt >= LateStart && lessons[i].Date.DayOfWeek != DayOfWeek.Saturday)
+                .GroupBy(i => (lessons[i].Date, string.Join(";", peopleByLesson[i].Order().Select(p => $"{p.Group}/{p.Subgroup}")))).ToArray();
+            foreach (var batch in bySource)
+            {
+                ct.ThrowIfCancellationRequested();
+                foreach (var (i, j) in batch.SelectMany((i, n) => batch.Skip(n + 1).Select(j => (i, j))))
                 {
-                    GetDate(current.Date).Remove(i); GetDate(best.Date).Add(i);
-                    foreach (var p in peopleByLesson[i])
+                    if (watch.Elapsed >= budget || checks >= 180000) { limited = true; break; }
+                    var first = lessons[i]; var second = lessons[j];
+                    if (first.Date != batch.Key.Date || second.Date != batch.Key.Date) continue;
+                    var firstWork = workloads[first.WorkloadId]; var secondWork = workloads[second.WorkloadId];
+                    var firstBlocks = Relevant(first).ToArray(); var secondBlocks = Relevant(second).ToArray();
+                    var saturday = slots[WorkloadCalculation.WeekStart(first.Date)].Where(s =>
+                        s.Date.DayOfWeek == DayOfWeek.Saturday && s.Start < LateStart).ToArray();
+                    foreach (var a in saturday.Where(a => Fits(first, firstWork, a)))
                     {
-                        GetDay((p.Group, p.Subgroup, current.Date)).RemoveAll(x => x.Index == i);
-                        GetDay((p.Group, p.Subgroup, best.Date)).Add(new(best.StartsAt, best.EndsAt, i));
+                        if (++checks > 180000 || watch.Elapsed >= budget) { limited = true; break; }
+                        var nextA = At(first, firstWork, a);
+                        var occA = WorkloadCalculation.ToOccupancy("парный перенос", i + 1, nextA);
+                        if (!CanPlace(nextA, occA, firstBlocks, i, j)) continue;
+                        foreach (var b in saturday.Where(b => b.Date == a.Date && Fits(second, secondWork, b)))
+                        {
+                            if (++checks > 180000 || watch.Elapsed >= budget) { limited = true; break; }
+                            var nextB = At(second, secondWork, b);
+                            if (nextA.StartsAt < nextB.EndsAt && nextB.StartsAt < nextA.EndsAt) continue;
+                            var delta = 0;
+                            foreach (var p in peopleByLesson[i])
+                            {
+                                var src = GetDay((p.Group, p.Subgroup, first.Date));
+                                var dst = GetDay((p.Group, p.Subgroup, a.Date));
+                                var prevA = Score(first.Date, src).Penalty;
+                                var prevB = Score(a.Date, dst).Penalty;
+                                var afterA = Score(first.Date, src.Where(l => l.Index != i && l.Index != j)).Penalty;
+                                var afterB = Score(a.Date, dst.Append(new(nextA.StartsAt, nextA.EndsAt, i)).Append(new(nextB.StartsAt, nextB.EndsAt, j))).Penalty;
+                                if (Math.Max(afterA, afterB) > Math.Max(prevA, prevB)) { delta = 0; break; }
+                                delta += afterA + afterB - prevA - prevB;
+                            }
+                            if (delta >= 0) continue;
+                            var occB = WorkloadCalculation.ToOccupancy("парный перенос", j + 1, nextB);
+                            if (!CanPlace(nextB, occB, secondBlocks, i, j)) continue;
+                            Place(i, nextA, occA);
+                            Place(j, nextB, occB);
+                            pairedMoves++;
+                            break;
+                        }
+                        if (lessons[i].Date != first.Date || limited) break;
                     }
-                    lessons[i] = best;
-                    occupancies[i] = bestOccupancy!;
-                    moves++;
+                    if (limited) break;
                 }
                 if (limited) break;
             }
-            if (limited || previousMoves == moves) break;
         }
         ct.ThrowIfCancellationRequested();
-        return (lessons, new(before, Snapshot(), moves, checks, watch.ElapsedMilliseconds, limited));
+        return (lessons, new(before, Snapshot(), moves, pairedMoves, Math.Min(checks, 180000), watch.ElapsedMilliseconds, limited || singlesLimited));
     }
 }
