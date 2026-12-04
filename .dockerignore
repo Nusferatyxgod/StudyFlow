@@ -4,3 +4,5 @@
 **/bin
 **/obj
 .env
+
+.studyflow-release-seed.pending

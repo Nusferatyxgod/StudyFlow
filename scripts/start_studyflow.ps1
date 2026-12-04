@@ -1,4 +1,4 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param(
     [switch]$CheckOnly,
     [switch]$AllowDemoEnvironment,
@@ -12,6 +12,9 @@ $root = Split-Path -Parent $PSScriptRoot
 $composePath = Join-Path $root 'compose.yaml'
 $envPath = Join-Path $root '.env'
 $samplePath = Join-Path $root '.env.example'
+$releasePath = Join-Path $root 'compose.release.yaml'
+$archivePath = Join-Path $root 'database/snapshots/dgtu-2026-11-09.named.jsonl.gz'
+$seedPending = Join-Path $root '.studyflow-release-seed.pending'
 $project = 'studyflow'
 $web = 'http://127.0.0.1:8080'
 $keys = @('POSTGRES_PASSWORD', 'DISPATCHER_PASSWORD', 'STUDENT_PASSWORD', 'PUBLICATION_KEY')
@@ -123,6 +126,26 @@ if ($CheckOnly) {
     return
 }
 
+$seedArchive = $false
+if (Test-Path -LiteralPath $releasePath -PathType Leaf) {
+    $expectedArchive = '6ac372719849034b7a73b6c35ad95975b523092755cfec8bfd0ebf5b3f6fa9dd'
+    if (-not (Test-Path -LiteralPath $archivePath -PathType Leaf) -or
+        (Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash -ine $expectedArchive) {
+        throw 'Нет полного снимка ДГТУ или его SHA-256 не совпадает. Распакуйте проверенный комплект заново.'
+    }
+    # The marker lets a genuinely fresh installation resume after an interrupted seed.
+    # An existing volume without this marker is never eligible, even if it is on revision zero.
+    $envFingerprint = (Get-FileHash -LiteralPath $envPath -Algorithm SHA256).Hash
+    $publicVolumes = & docker volume ls --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.volume=published-data" --quiet
+    if ($LASTEXITCODE -ne 0) { throw 'Не удалось определить, есть ли прежнее расписание. Загрузка снимка отменена.' }
+    if (-not $publicVolumes -and -not (Test-Path -LiteralPath $seedPending)) {
+        [IO.File]::WriteAllText($seedPending, $envFingerprint, [Text.Encoding]::ASCII)
+    }
+    if (Test-Path -LiteralPath $seedPending -PathType Leaf) {
+        $seedArchive = ((Get-Content -Raw -LiteralPath $seedPending).Trim() -ceq $envFingerprint)
+    }
+}
+
 & docker @compose up --build -d
 if ($LASTEXITCODE -ne 0) { throw 'Сборка или запуск завершились с ошибкой. Существующие тома не удалялись.' }
 
@@ -144,6 +167,21 @@ do {
         } catch { $notReady += $item.Key }
     }
     if ($notReady.Count -eq 0) {
+        if ($seedArchive) {
+            $publication = Invoke-RestMethod -Uri "$web/api/public/version" -TimeoutSec 10
+            if ($publication.revision -eq 0) {
+                Write-Host 'Загружаем полный снимок ДГТУ от 9 ноября 2026 года (338 628 строк)...'
+                $seedCompose = @($compose) + @('--file', $releasePath)
+                & docker @seedCompose run --rm --no-deps release-archive
+                if ($LASTEXITCODE -ne 0) { throw 'Загрузка снимка прервана. Повторите запуск: существующая публикация не будет заменена.' }
+                $imported = Invoke-RestMethod -Uri "$web/api/public/search?kind=groups&page=1" -TimeoutSec 30
+                if ($imported.total -ne 338628) { throw 'Проверка количества строк после загрузки архива не прошла.' }
+                Write-Host 'Полное расписание ДГТУ загружено и готово к просмотру.'
+            } else {
+                Write-Host 'В базе есть публикация. Полный снимок её не заменяет.'
+            }
+            Remove-Item -LiteralPath $seedPending -ErrorAction Stop
+        }
         Write-Host "StudyFlow запущен: $web/"
         if ($OpenBrowser) { Start-Process "$web/" }
         return

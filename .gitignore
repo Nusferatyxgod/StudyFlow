@@ -24,3 +24,5 @@ backups/before-restore-*/
 
 # Локальные исходные страницы и отчёты об учебных планах
 output/reference/
+
+.studyflow-release-seed.pending

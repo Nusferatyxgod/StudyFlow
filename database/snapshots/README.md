@@ -33,4 +33,4 @@ python scripts/dgtu_public_archive.py verify database/snapshots/dgtu-2026-11-09.
 python scripts/dgtu_public_archive.py seed database/snapshots/dgtu-2026-11-09.named.jsonl.gz --port 5103 --fresh-local
 ```
 
-Снимок не обновляется автоматически. Команда загрузки предназначена для чистой локальной копии и не меняет живое расписание. SHA-256 именованного архива: `6ac372719849034b7a73b6c35ad95975b523092755cfec8bfd0ebf5b3f6fa9dd`.
+Именованный файл входит в приватный релиз для Windows. Штатный `scripts/start_studyflow.ps1` загружает его при первой чистой установке; существующая публикация не заменяется. Снимок не обновляется автоматически. Ручная команда загрузки также предназначена для чистой локальной копии. SHA-256 именованного архива: `6ac372719849034b7a73b6c35ad95975b523092755cfec8bfd0ebf5b3f6fa9dd`.

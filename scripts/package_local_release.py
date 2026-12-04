@@ -10,12 +10,17 @@ ROOT = Path(__file__).resolve().parents[1]
 INCLUDED = (
     '.dockerignore', '.env.example', '.gitignore', 'Directory.Build.props', 'compose.yaml',
     'README.md', 'frontend', 'infra', 'services', 'docs', 'scripts/start_studyflow.ps1',
+    'compose.release.yaml', 'scripts/dgtu_public_archive.py',
+    'database/snapshots/dgtu-2026-11-09.named.jsonl.gz',
     'scripts/backup_databases.py', 'scripts/verify_database_backup.py',
 )
 EXCLUDED_SUFFIXES = {'.dump', '.sqlite', '.sqlite3', '.db', '.pfx', '.key', '.pem', '.zip'}
 REQUIRED = {'StudyFlow/compose.yaml', 'StudyFlow/.env.example', 'StudyFlow/README.md',
             'StudyFlow/frontend/package-lock.json', 'StudyFlow/services/Dockerfile',
-            'StudyFlow/docs/windows-release.md'}
+            'StudyFlow/docs/windows-release.md', 'StudyFlow/compose.release.yaml',
+            'StudyFlow/scripts/dgtu_public_archive.py', 'StudyFlow/database/snapshots/dgtu-2026-11-09.named.jsonl.gz'}
+ARCHIVE_NAME = 'StudyFlow/database/snapshots/dgtu-2026-11-09.named.jsonl.gz'
+ARCHIVE_SHA256 = '6ac372719849034b7a73b6c35ad95975b523092755cfec8bfd0ebf5b3f6fa9dd'
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -46,9 +51,13 @@ def main():
             names = set(archive.namelist())
             if not REQUIRED.issubset(names):
                 raise ValueError('В комплекте отсутствуют обязательные файлы')
+            if hashlib.sha256(archive.read(ARCHIVE_NAME)).hexdigest() != ARCHIVE_SHA256:
+                raise ValueError('Не совпадает контрольная сумма полного снимка ДГТУ')
             for name in names:
                 path = PurePosixPath(name)
-                if (any(part in {'.git', 'node_modules', 'backups', 'database'} for part in path.parts)
+                allowed_snapshot_path = name in {ARCHIVE_NAME, 'StudyFlow/database/', 'StudyFlow/database/snapshots/'}
+                if (any(part in {'.git', 'node_modules', 'backups'} for part in path.parts)
+                    or ('database' in path.parts and not allowed_snapshot_path)
                     or path.suffix.lower() in EXCLUDED_SUFFIXES
                     or (path.name.lower().startswith('.env') and path.name != '.env.example')):
                     raise ValueError('Недопустимый файл в комплекте: ' + name)

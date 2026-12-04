@@ -1,0 +1,12 @@
+# One-shot bootstrap used only by the Windows release launcher.
+services:
+  release-archive:
+    profiles: [release-archive]
+    image: python:3.12-alpine
+    network_mode: "service:published"
+    environment:
+      PUBLICATION_KEY: ${PUBLICATION_KEY:?Add PUBLICATION_KEY to .env}
+    volumes:
+      - ./scripts/dgtu_public_archive.py:/release/seed.py:ro
+      - ./database/snapshots/dgtu-2026-11-09.named.jsonl.gz:/release/dgtu.jsonl.gz:ro
+    command: ["python", "/release/seed.py", "seed", "/release/dgtu.jsonl.gz", "--port", "8080", "--fresh-local"]
