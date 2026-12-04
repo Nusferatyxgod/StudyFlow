@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type MouseEvent } from 'react'
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react'
 import './App.css'
 import CatalogPanel from './CatalogPanel'
 import { lessonKindLabel } from './lessonKind'
@@ -41,7 +41,39 @@ function shiftDate(day: string, days: number) {
   return isoDay(date)
 }
 
-function StudentCalendar({ today, from, to, onDay }: { today: string; from: string; to: string; onDay: (day: string) => void }) {
+const compactSchedule = '(max-width: 600px)'
+function trackCompactSchedule(change: () => void) {
+  const media = window.matchMedia(compactSchedule)
+  media.addEventListener('change', change)
+  return () => media.removeEventListener('change', change)
+}
+function compactScheduleMatches() { return window.matchMedia(compactSchedule).matches }
+
+function ScheduleSheet({ id, title, onDismiss, children }: { id: string; title: string; onDismiss: () => void; children: ReactNode }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const titleId = useId()
+  useEffect(() => {
+    const element = dialog.current
+    if (!element) return
+    element.showModal()
+    return () => element.close()
+  }, [])
+  return <dialog id={id} ref={dialog} className="schedule-sheet" aria-labelledby={titleId}
+    onCancel={event => { event.preventDefault(); onDismiss() }}
+    onClick={event => { if (event.target === event.currentTarget) onDismiss() }}>
+    <div className="schedule-sheet__inner">
+      <div className="schedule-sheet__heading">
+        <h2 id={titleId}>{title}</h2>
+        <button type="button" className="schedule-sheet__close" aria-label="Закрыть окно" onClick={onDismiss}>×</button>
+      </div>
+      {children}
+    </div>
+  </dialog>
+}
+
+function StudentCalendar({ today, from, to, onDay, compact, before }: {
+  today: string; from: string; to: string; onDay: (day: string) => void; compact: boolean; before?: ReactNode
+}) {
   const selected = from && from === to ? from : ''
   const anchor = from || today
   const week = isoDay(mondayOf(anchor))
@@ -59,14 +91,18 @@ function StudentCalendar({ today, from, to, onDay }: { today: string; from: stri
   const isInRange = (day: string) => Boolean(!selected && from && to && day >= from && day <= to)
 
   useEffect(() => {
-    if (!open) return
+    if (!open || compact) return
     const dismiss = (event: PointerEvent) => {
       if (event.target instanceof Node && !shell.current?.contains(event.target)) setOpen(false)
     }
     document.addEventListener('pointerdown', dismiss)
     return () => document.removeEventListener('pointerdown', dismiss)
-  }, [open])
+  }, [open, compact])
 
+  function dismissMonth() {
+    setOpen(false)
+    requestAnimationFrame(() => trigger.current?.focus())
+  }
   function navigateMonth(step: number) {
     const next = utcDate(monthStart)
     next.setUTCMonth(next.getUTCMonth() + step)
@@ -74,40 +110,10 @@ function StudentCalendar({ today, from, to, onDay }: { today: string; from: stri
   }
   function selectDay(day: string, fromMonth: boolean) {
     onDay(day)
-    setOpen(false)
-    if (fromMonth) trigger.current?.focus()
+    if (fromMonth) dismissMonth()
+    else setOpen(false)
   }
-
-  return <div ref={shell} className="student-calendar" onKeyDown={event => {
-    if (event.key === 'Escape' && open) {
-      event.preventDefault()
-      setOpen(false)
-      trigger.current?.focus()
-    }
-  }}>
-    <div className="student-calendar__heading">
-      <strong>{monthName.format(utcDate(anchor))}</strong>
-      <button ref={trigger} type="button" className="student-calendar__trigger" aria-label="Открыть календарь расписания"
-        aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => {
-          if (!open) setMonth(anchor.slice(0, 7))
-          setOpen(!open)
-        }}>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
-          <rect x="3.5" y="5.5" width="17" height="15" rx="2.5"/><path d="M7.5 3.5v4m9-4v4m-13 3h17m-12 4h3m2 0h3m-8 3h3"/>
-        </svg>
-        Календарь
-      </button>
-    </div>
-    <div className="student-calendar__strip" role="group" aria-label="Дни выбранной недели">
-      {weekDays.map((name, offset) => {
-        const day = shiftDate(week, offset)
-        return <button key={day} type="button" aria-label={fullDayName.format(utcDate(day))} aria-pressed={day === selected}
-          aria-current={day === today ? 'date' : undefined} data-range={isInRange(day) || undefined} onClick={() => selectDay(day, false)}>
-          <small>{name}</small><strong>{Number(day.slice(8))}</strong>
-        </button>
-      })}
-    </div>
-    {open && <div id={id} className="student-calendar__month" role="group" aria-label="Выбор даты расписания">
+  const monthContent = <div id={compact ? undefined : id} className="student-calendar__month" role="group" aria-label="Выбор даты расписания">
       <div className="student-calendar__month-title">
         <button type="button" aria-label="Предыдущий месяц" onClick={() => navigateMonth(-1)}>‹</button>
         <strong aria-live="polite">{monthName.format(first)}</strong>
@@ -118,15 +124,54 @@ function StudentCalendar({ today, from, to, onDay }: { today: string; from: stri
         {Array.from({ length: monthDays }, (_, offset) => {
           const day = shiftDate(monthGrid, offset)
           return <button key={day} type="button" aria-label={fullDayName.format(utcDate(day))} aria-pressed={day === selected}
-            aria-current={day === today ? 'date' : undefined} data-other-month={!day.startsWith(month) || undefined}
+            aria-current={day === today ? 'date' : undefined} data-range={isInRange(day) || undefined} data-other-month={!day.startsWith(month) || undefined}
             onClick={() => selectDay(day, true)}>{Number(day.slice(8))}</button>
         })}
       </div>
+    </div>
+
+  return <div ref={shell} className={compact ? 'student-calendar is-compact' : 'student-calendar'} onKeyDown={event => {
+    if (event.key === 'Escape' && open && !compact) {
+      event.preventDefault()
+      dismissMonth()
+    }
+  }}>
+    <div className="student-calendar__heading">
+      {compact ? before : <strong>{monthName.format(utcDate(anchor))}</strong>}
+      <button ref={trigger} type="button" className="student-calendar__trigger" aria-label="Открыть календарь расписания"
+        aria-expanded={open} aria-controls={open ? id : undefined} aria-haspopup={compact ? 'dialog' : undefined} onClick={() => {
+          if (!open) setMonth(anchor.slice(0, 7))
+          setOpen(!open)
+        }}>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
+          <rect x="3.5" y="5.5" width="17" height="15" rx="2.5"/><path d="M7.5 3.5v4m9-4v4m-13 3h17m-12 4h3m2 0h3m-8 3h3"/>
+        </svg>
+        Календарь
+      </button>
+    </div>
+    {!compact && <div className="student-calendar__strip" role="group" aria-label="Дни выбранной недели">
+      {weekDays.map((name, offset) => {
+        const day = shiftDate(week, offset)
+        return <button key={day} type="button" aria-label={fullDayName.format(utcDate(day))} aria-pressed={day === selected}
+          aria-current={day === today ? 'date' : undefined} data-range={isInRange(day) || undefined} onClick={() => selectDay(day, false)}>
+          <small>{name}</small><strong>{Number(day.slice(8))}</strong>
+        </button>
+      })}
     </div>}
+    {compact && selected && <p className="student-calendar__selection" aria-label="Выбранная дата">{fullDayName.format(utcDate(selected))}</p>}
+    {open && (compact ? <ScheduleSheet id={id} title="Календарь" onDismiss={dismissMonth}>{monthContent}</ScheduleSheet> : monthContent)}
   </div>
 }
 
 function App() {
+  const compact = useSyncExternalStore(trackCompactSchedule, compactScheduleMatches, () => false)
+  const [filterOpen, setFilterOpen] = useState(false)
+  const filterTrigger = useRef<HTMLButtonElement>(null)
+  const filterId = useId()
+  function dismissFilters() {
+    setFilterOpen(false)
+    requestAnimationFrame(() => filterTrigger.current?.focus())
+  }
   const [groups, setGroups] = useState<string[]>([])
   const [savedGroups, setSavedGroups] = useState(readSavedGroups)
   const [otherSelected, setOtherSelected] = useState<string[]>([])
@@ -155,6 +200,7 @@ function App() {
     function onPopState() {
       const route = routeFromLocation()
       setView(route)
+      setFilterOpen(false)
       if (route === 'schedule') {
         setError('')
         setLoading(true)
@@ -195,6 +241,7 @@ function App() {
   function openRoute(route: Route) {
     if (window.location.pathname !== paths[route]) window.history.pushState(null, '', paths[route])
     setView(route)
+    setFilterOpen(false)
     if (route === 'schedule') {
       setError('')
       setLoading(true)
@@ -230,17 +277,7 @@ function App() {
     setPeriod(period, first, last)
   }
   const label = kind === 'groups' ? 'Группа' : kind === 'teachers' ? 'Преподаватель' : 'Аудитория'
-  return <div className={large ? 'app large' : 'app'}>
-    <a className="skip" href="#schedule">Перейти к содержимому</a>
-    <header className="site-header"><div className="header-inner"><div className="brand"><span className="brand-mark" aria-hidden="true">S<span>✳</span></span><span><strong>StudyFlow</strong><small>Расписание с ясностью</small></span></div><nav aria-label="Основная навигация"><a href={paths.schedule} aria-current={view === 'schedule' ? 'page' : undefined} onClick={event => followRoute(event, 'schedule')}>Расписание</a> <a href={paths.planner} aria-current={view === 'planner' ? 'page' : undefined} onClick={event => followRoute(event, 'planner')}>Составитель</a> <a href={paths.catalog} aria-current={view === 'catalog' ? 'page' : undefined} onClick={event => followRoute(event, 'catalog')}>Справочники и вход</a></nav><button className="text-size" type="button" aria-pressed={large} onClick={() => setLarge(!large)}><span aria-hidden="true">Аа</span> Крупный текст</button></div></header>
-    <main id="schedule" tabIndex={-1}>
-      <div hidden={view === 'schedule'}>
-        <CatalogPanel active={view !== 'schedule'} section={view === 'planner' ? 'planning' : 'catalog'} onSectionChange={section => openRoute(section === 'planning' ? 'planner' : 'catalog')} onOpenSchedule={() => openRoute('schedule')} />
-      </div>
-      <div hidden={view !== 'schedule'}>
-      <div className="page-intro"><div><p className="eyebrow"><span aria-hidden="true">✳</span> ВАШ УЧЕБНЫЙ ДЕНЬ</p><h1 id="schedule-heading" tabIndex={-1}>Расписание занятий<span className="title-dot">.</span></h1><p className="intro-copy">Всё, что нужно знать о занятиях, в одном месте. Найдите свою группу, преподавателя или аудиторию.</p></div><div className="intro-aside"><span className="intro-icon" aria-hidden="true">◷</span><span><strong>Время по Москве</strong><small>Расписание доступно без входа</small></span></div></div>
-      {notice && <p role="note" className="source-notice">{notice}</p>}
-      <div className="schedule-layout"><aside className="filter-panel"><div className="filter-heading"><div><p className="section-kicker">НАСТРОЙТЕ ПРОСМОТР</p><h2>Найти занятия</h2></div><span aria-hidden="true">⌕</span></div><p className="filter-help">Выберите, чьё расписание показать, или воспользуйтесь поиском.</p><div className="schedule-filters">
+  const filterFields = <div className="schedule-filters">
       <label>Смотреть по<select aria-label="Смотреть по" value={kind} onChange={e => { const next = e.target.value as typeof kind; if (next !== kind) changeFilter(() => { setKind(next); setOtherSelected([]); setGroups([]); setResourceSearch('') }) }}><option value="groups">Группам</option><option value="teachers">Преподавателям</option><option value="rooms">Аудиториям</option></select></label>
       <div className="resource-picker">
         <label>{label}<input type="search" aria-label={label} placeholder={`Введите ${kind === 'groups' ? 'название группы' : kind === 'teachers' ? 'ФИО преподавателя' : 'название аудитории'}`} value={resourceSearch} onChange={e => setResourceSearch(e.target.value)} /></label>
@@ -251,13 +288,36 @@ function App() {
       </div>
       <label className="schedule-query">Поиск в расписании<input type="search" placeholder="Группа, преподаватель, аудитория или предмет" value={query} onChange={e => changeFilter(() => setQuery(e.target.value))} /></label>
       <details><summary>Период</summary><div className="toolbar"><label>С даты<input type="date" value={from} onChange={e => changeFilter(() => { setQuickPeriod('custom'); setFrom(e.target.value) })} /></label><label>По дату<input type="date" value={to} min={from || undefined} onChange={e => changeFilter(() => { setQuickPeriod('custom'); setTo(e.target.value) })} /></label></div></details>
-      </div><div className="filter-footer"><span aria-hidden="true">✦</span> Можно выбрать несколько значений</div></aside><section className="schedule-results" aria-label="Результаты расписания"><div className="results-heading"><div><p className="section-kicker">ОПУБЛИКОВАННОЕ РАСПИСАНИЕ</p><h2>Ваши занятия</h2><p>{selected.length ? selected.join(' · ') : 'Выберите фильтры, чтобы найти нужные пары.'}</p></div><button className="refresh-button" onClick={() => { setError(''); setLoading(true); setRetry(x => x + 1) }}><span aria-hidden="true">↻</span> Обновить расписание</button></div>
+      </div>
+  return <div className={large ? 'app large' : 'app'}>
+    <a className="skip" href="#schedule">Перейти к содержимому</a>
+    <header className="site-header"><div className="header-inner"><div className="brand"><span className="brand-mark" aria-hidden="true">S<span>✳</span></span><span><strong>StudyFlow</strong><small>Расписание с ясностью</small></span></div><nav aria-label="Основная навигация"><a href={paths.schedule} aria-current={view === 'schedule' ? 'page' : undefined} onClick={event => followRoute(event, 'schedule')}>Расписание</a> <a href={paths.planner} aria-current={view === 'planner' ? 'page' : undefined} onClick={event => followRoute(event, 'planner')}>Составитель</a> <a href={paths.catalog} aria-current={view === 'catalog' ? 'page' : undefined} onClick={event => followRoute(event, 'catalog')}>Справочники и вход</a></nav><button className="text-size" type="button" aria-pressed={large} onClick={() => setLarge(!large)}><span aria-hidden="true">Аа</span> Крупный текст</button></div></header>
+    <main id="schedule" tabIndex={-1}>
+      <div hidden={view === 'schedule'}>
+        <CatalogPanel active={view !== 'schedule'} section={view === 'planner' ? 'planning' : 'catalog'} onSectionChange={section => openRoute(section === 'planning' ? 'planner' : 'catalog')} onOpenSchedule={() => openRoute('schedule')} />
+      </div>
+      <div hidden={view !== 'schedule'}>
+      <div className="page-intro"><div><p className="eyebrow"><span aria-hidden="true">✳</span> ВАШ УЧЕБНЫЙ ДЕНЬ</p><h1 id="schedule-heading" tabIndex={-1}>Расписание занятий<span className="title-dot">.</span></h1><p className="intro-copy">Всё, что нужно знать о занятиях, в одном месте. Найдите свою группу, преподавателя или аудиторию.</p></div><div className="intro-aside"><span className="intro-icon" aria-hidden="true">◷</span><span><strong>Время по Москве</strong><small>Расписание доступно без входа</small></span></div></div>
+      {notice && <p role="note" className="source-notice">{notice}</p>}
+      <div className="schedule-layout">{!compact && <aside className="filter-panel"><div className="filter-heading"><div><p className="section-kicker">НАСТРОЙТЕ ПРОСМОТР</p><h2>Найти занятия</h2></div><span aria-hidden="true">⌕</span></div><p className="filter-help">Выберите, чьё расписание показать, или воспользуйтесь поиском.</p>{filterFields}<div className="filter-footer"><span aria-hidden="true">✦</span> Можно выбрать несколько значений</div></aside>}<section className="schedule-results" aria-label="Результаты расписания"><div className="results-heading"><div><p className="section-kicker">ОПУБЛИКОВАННОЕ РАСПИСАНИЕ</p><h2>Ваши занятия</h2><p>{selected.length ? selected.join(' · ') : 'Выберите фильтры, чтобы найти нужные пары.'}</p></div><button className="refresh-button" aria-label="Обновить расписание" onClick={() => { setError(''); setLoading(true); setRetry(x => x + 1) }}><span aria-hidden="true">↻</span> <span className="refresh-label">Обновить расписание</span></button></div>
       <div className="quick-periods" role="group" aria-label="Период расписания">
         {([['today', 'Сегодня'], ['week', 'Неделя'], ['all', 'Все даты']] as const).map(([period, title]) =>
           <button key={period} type="button" aria-pressed={quickPeriod === period} onClick={() => choosePeriod(period)}>{title}</button>
         )}
       </div>
-      <StudentCalendar today={today} from={from} to={to} onDay={day => setPeriod(day === today ? 'today' : 'day', day, day)} />
+      {view === 'schedule' && <StudentCalendar today={today} from={from} to={to} compact={compact}
+        before={<button ref={filterTrigger} type="button" className="student-filter-trigger" aria-haspopup="dialog"
+          aria-expanded={filterOpen} aria-controls={filterOpen ? filterId : undefined} onClick={() => setFilterOpen(true)}>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
+            <circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/>
+          </svg>
+          Поиск{(selected.length > 0 || query) && <i aria-hidden="true" />}
+        </button>}
+        onDay={day => setPeriod(day === today ? 'today' : 'day', day, day)} />}
+      {compact && filterOpen && view === 'schedule' && <ScheduleSheet id={filterId} title="Поиск занятий" onDismiss={dismissFilters}>
+        {filterFields}
+        <button type="button" className="schedule-sheet__done" onClick={dismissFilters}>Показать занятия</button>
+      </ScheduleSheet>}
       <div role="status" aria-live="polite">{loading ? 'Загружаем расписание…' : !error && !lessons.length ? (selected.length || query || from || to ? 'По выбранным условиям занятия не найдены. Попробуйте изменить фильтры.' : 'Занятия пока не опубликованы.') : ''}</div>
       {error && <div role="alert"><p>{error}</p><button onClick={() => { setLoading(true); setError(''); setLessons([]); setRetry(retry + 1) }}>Повторить</button></div>}
       <ul className="lessons">{lessons.map(lesson => <li key={lesson.id}>
