@@ -40,6 +40,8 @@ export default function CatalogPanel({ active, section, session, restored, sessi
   const [draft, setDraft] = useState<Draft>(blank)
   const [editing, setEditing] = useState<number | null>(null)
   const editor = useRef<HTMLDialogElement>(null)
+  const inlineForm = useRef<HTMLFormElement>(null)
+  const [inlineSize, setInlineSize] = useState(0)
   const editorTrigger = useRef<HTMLButtonElement | null>(null)
   const [deleting, setDeleting] = useState<Entry | null>(null)
   const [refresh, setRefresh] = useState(0)
@@ -145,6 +147,7 @@ export default function CatalogPanel({ active, section, session, restored, sessi
   }
   function edit(entry: Entry, trigger: HTMLButtonElement) {
     editorTrigger.current = trigger
+    setInlineSize(inlineForm.current?.getBoundingClientRect().height ?? 0)
     setEditing(entry.id); setDeleting(null); setMessage(''); setError('')
     setTeacherSearch(''); setTeacherPage(1)
     const teacherIds = entry.teacherIds ?? data.teachers.filter(teacher => teacher.subjectIds.includes(entry.id)).map(teacher => teacher.id)
@@ -251,14 +254,15 @@ export default function CatalogPanel({ active, section, session, restored, sessi
           </footer>
         </form>
       </dialog>}
-      <form onSubmit={save} className="card" style={showEditor ? { visibility: 'hidden' } : undefined}>
+      {showEditor ? <div className="card" aria-hidden="true" style={{ height: inlineSize, visibility: 'hidden' }} /> :
+      <form ref={inlineForm} onSubmit={save} className="card">
         <h2>{editing === null ? 'Новая запись' : 'Изменение записи'}</h2>
         {editorFields()}
         <div className="actions">
           <button type="submit" disabled={busy || loading}>{busy ? 'Сохраняем…' : 'Сохранить'}</button>
           {editing !== null && <button type="button" disabled={busy} onClick={reset}>Отменить изменение</button>}
         </div>
-      </form>
+      </form>}
       </div>}
     </>}
   </section>
