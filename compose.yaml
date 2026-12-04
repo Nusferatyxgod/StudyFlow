@@ -85,6 +85,7 @@ services:
     environment:
       SERVICE: Identity
       ConnectionStrings__Database: "Host=identity-db;Database=identity;Username=studyflow;Password=${POSTGRES_PASSWORD}"
+      Bootstrap__AdminPassword: ${ADMIN_PASSWORD:-}
       Bootstrap__DispatcherPassword: ${DISPATCHER_PASSWORD:?Add DISPATCHER_PASSWORD to .env}
       Bootstrap__StudentPassword: ${STUDENT_PASSWORD:?Add STUDENT_PASSWORD to .env}
     ports:

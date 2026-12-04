@@ -47,7 +47,7 @@ if ($LASTEXITCODE -ne 0 -or "$engineOs".Trim() -ne 'linux') {
 & docker compose version --short *> $null
 if ($LASTEXITCODE -ne 0) { throw 'Не найден Docker Compose v2. Обновите Docker Desktop.' }
 
-foreach ($key in $keys) {
+foreach ($key in ($keys + @('ADMIN_PASSWORD'))) {
     if (Test-Path -LiteralPath "Env:$key") {
         throw "Переменная $key в PowerShell может перекрыть .env. Уберите её из текущего окна и повторите запуск."
     }
@@ -121,6 +121,11 @@ if ($weak.Count -gt 0 -and -not $AllowDemoEnvironment) {
     throw "Найдены демонстрационные или короткие настройки ($($weak -join ', ')). Старые данные и .env не изменены. См. docs/windows-release.md."
 }
 if ($weak.Count -gt 0) { Write-Warning 'Разрешены старые тестовые настройки. Не используйте этот режим для рабочих данных.' }
+$adminProperty = $config.services.identity.environment.PSObject.Properties['Bootstrap__AdminPassword']
+$adminPassword = if ($adminProperty) { [string]$adminProperty.Value } else { '' }
+if ($adminPassword -and ($adminPassword.Length -lt 20 -or $adminPassword.Length -gt 256 -or $adminPassword -in @($effective.Values))) {
+    throw 'Для ADMIN_PASSWORD укажите отдельный случайный пароль от 20 до 256 символов. Настройки и данные не изменены.'
+}
 if ($CheckOnly) {
     Write-Host 'Конфигурация локального запуска проверена. Контейнеры не запускались.'
     return
