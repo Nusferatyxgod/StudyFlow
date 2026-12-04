@@ -1,6 +1,6 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { api, errorMessage } from './api'
-import DeadlineRadar, { addDays, type RadarActions } from './DeadlineRadar'
+import DeadlineRadar, { addDays } from './DeadlineRadar'
 import { GroupHomework } from './TeacherHomework'
 import './StudentProfile.css'
 
@@ -27,7 +27,6 @@ const normalize = (value: string) => value.toLocaleLowerCase('ru').replace(/[\s-
 export default function StudentProfile({ displayName, token, onOpenSchedule }: StudentProfileProps) {
   const titleId = useId()
   const pickerId = useId()
-  const radar = useRef<RadarActions>(null)
   const { today, time } = moscowClock()
   const [group, setGroup] = useState<string | null>(null)
   const [groups, setGroups] = useState<string[]>([])
@@ -112,8 +111,6 @@ export default function StudentProfile({ displayName, token, onOpenSchedule }: S
             <strong>{next.subject || 'Дисциплина не указана'}</strong>
             <p>{[next.room && 'Ауд. ' + next.room, next.teacher].filter(Boolean).join(' · ') || 'Аудитория и преподаватель не указаны'}</p>
             {next.isReplacement && <span className="lesson-replacement">Замена</span>}
-            {next.subject.trim() && <button className="student-add-deadline" type="button"
-              onClick={() => radar.current?.addFromLesson(next.subject)}>+ Добавить дедлайн</button>}
           </div> : <p className="student-empty">Ближайших пар на неделю нет в опубликованном расписании.</p>)}
         {group && !lessonsError && result?.group === group && <details className="student-day-agenda">
           <summary>Пары на день</summary>
@@ -130,16 +127,17 @@ export default function StudentProfile({ displayName, token, onOpenSchedule }: S
               {row.replacementStatus === 'cancelled' ? <span className="lesson-cancelled">Отменено</span>
                 : row.isReplacement && <span className="lesson-replacement">Замена</span>}
             </div>
-            {row.replacementStatus !== 'cancelled' && row.subject.trim() && <button type="button" className="student-agenda-task"
-              aria-label={'Добавить дедлайн: ' + row.subject} onClick={() => radar.current?.addFromLesson(row.subject)}>+ Задача</button>}
           </li>)}</ul>
           {maybeTruncated && <p className="student-empty">Для полного списка откройте расписание.</p>}
         </details>}
         <button type="button" className="student-schedule-link" onClick={() => onOpenSchedule(group ?? undefined)}>Открыть расписание</button>
       </section>
       <div className="student-work">
-        {group && <GroupHomework key={group} token={token} group={group} />}
-        <DeadlineRadar ref={radar} token={token} today={today} />
+        <GroupHomework key={group ?? ''} token={token} group={group} today={today} />
+        <details className="student-pane student-notes">
+          <summary>Личные заметки</summary>
+          <DeadlineRadar token={token} today={today} />
+        </details>
       </div>
     </div>
   </section>

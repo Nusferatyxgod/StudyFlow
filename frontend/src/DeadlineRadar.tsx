@@ -148,7 +148,7 @@ export default function DeadlineRadar({ token, today, ref }: { token: string; to
   }
   return <section className="student-pane radar" aria-labelledby="student-radar-title">
     <div className="student-pane__heading">
-      <div><p className="student-pane__kicker">ЛИЧНЫЕ ЗАДАЧИ</p><h3 id="student-radar-title" ref={heading} tabIndex={-1}>Deadline Radar</h3></div>
+      <div><p className="student-pane__kicker">ЛИЧНЫЕ ЗАДАЧИ</p><h3 id="student-radar-title" ref={heading} tabIndex={-1}>Мои задачи</h3></div>
       <button ref={addButton} type="button" className="student-primary" disabled={busy || loading || Boolean(loadError)}
         onClick={() => formOpen ? closeForm() : openForm(null)} aria-expanded={formOpen}>{formOpen ? 'Свернуть' : '+ Задача'}</button>
     </div>

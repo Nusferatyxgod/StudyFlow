@@ -2,14 +2,17 @@ import { useEffect, useId, useRef, useState } from 'react'
 import './Accessibility.css'
 
 const key = 'studyflow.accessibility.v1'
-type Preferences = { scale: 100 | 115 | 130; contrast: boolean; patterns: boolean; motion: boolean }
-const defaults: Preferences = { scale: 100, contrast: false, patterns: false, motion: false }
+type Theme = 'system' | 'light' | 'dark'
+type Preferences = { scale: 100 | 115 | 130; contrast: boolean; theme: Theme; motion: boolean }
+const themes: [Theme, string][] = [['light', 'Светлая'], ['dark', 'Тёмная'], ['system', 'Как в системе']]
+const defaults: Preferences = { scale: 100, contrast: false, theme: 'system', motion: false }
 function readPreferences(): Preferences {
   try {
     const value = JSON.parse(localStorage.getItem(key) ?? '{}') as Partial<Preferences> | null
     return {
       scale: value?.scale === 115 || value?.scale === 130 ? value.scale : 100,
-      contrast: value?.contrast === true, patterns: value?.patterns === true, motion: value?.motion === true,
+      contrast: value?.contrast === true, theme: value?.theme === 'light' || value?.theme === 'dark' ? value.theme : 'system',
+      motion: value?.motion === true,
     }
   } catch { return defaults }
 }
@@ -27,13 +30,19 @@ export default function Accessibility() {
     const root = document.documentElement
     root.dataset.sfScale = String(prefs.scale)
     root.toggleAttribute('data-sf-contrast', prefs.contrast)
-    root.toggleAttribute('data-sf-patterns', prefs.patterns)
+    const system = window.matchMedia('(prefers-color-scheme: dark)')
+    const updateTheme = () => {
+      root.dataset.sfTheme = prefs.theme === 'system' ? (system.matches ? 'dark' : 'light') : prefs.theme
+    }
+    updateTheme()
+    system.addEventListener('change', updateTheme)
     root.toggleAttribute('data-sf-motion', prefs.motion)
     try { localStorage.setItem(key, JSON.stringify(prefs)) } catch { /* Defaults still work when storage is disabled. */ }
     return () => {
       delete root.dataset.sfScale
       root.removeAttribute('data-sf-contrast')
-      root.removeAttribute('data-sf-patterns')
+      delete root.dataset.sfTheme
+      system.removeEventListener('change', updateTheme)
       root.removeAttribute('data-sf-motion')
     }
   }, [prefs])
@@ -64,6 +73,11 @@ export default function Accessibility() {
         <header className="sf-accessibility__heading"><h2 id={heading}>Доступность</h2>
           <button type="button" ref={closeButton} aria-label="Закрыть настройки доступности" onClick={dismiss}>×</button></header>
         <p>Настройки действуют на всех страницах и сохраняются в этом браузере.</p>
+        <fieldset><legend>Тема оформления</legend>
+          <div className="sf-accessibility__scales">{themes.map(([theme, title]) =>
+            <button type="button" key={theme} aria-pressed={theme === prefs.theme}
+              onClick={() => setPrefs({ ...prefs, theme })}>{title}</button>)}</div>
+        </fieldset>
         <fieldset><legend>Масштаб интерфейса</legend>
           <div className="sf-accessibility__scales">{([100, 115, 130] as const).map(scale =>
             <button type="button" key={scale} aria-pressed={scale === prefs.scale}
@@ -71,8 +85,6 @@ export default function Accessibility() {
         </fieldset>
         <label><input type="checkbox" checked={prefs.contrast} onChange={event => setPrefs({ ...prefs, contrast: event.target.checked })}/>
           <span><strong>Высокий контраст</strong><small>Более чёткие текст и границы.</small></span></label>
-        <label><input type="checkbox" checked={prefs.patterns} onChange={event => setPrefs({ ...prefs, patterns: event.target.checked })}/>
-          <span><strong>Не полагаться на цвет</strong><small>Выбранные элементы и предупреждения отличимы по контуру и штриховке.</small></span></label>
         <label><input type="checkbox" checked={prefs.motion} onChange={event => setPrefs({ ...prefs, motion: event.target.checked })}/>
           <span><strong>Меньше анимации</strong><small>Без плавной прокрутки и эффектов движения.</small></span></label>
         <button type="button" className="sf-accessibility__reset" onClick={() => setPrefs(defaults)}>Сбросить настройки</button>

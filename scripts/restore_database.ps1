@@ -38,7 +38,7 @@ if ($seen -cnotcontains 'radar') {
     Invoke-Compose stop radar
     try {
         Invoke-Compose up -d --wait --wait-timeout 60 radar-db
-        foreach ($table in @('radar_tasks','radar_assignments')) {
+        foreach ($table in @('radar_tasks','radar_assignments','radar_assignment_progress')) {
             $hasTable = Invoke-Compose exec -T radar-db psql -XAt -v ON_ERROR_STOP=1 -U studyflow -d radar -c "SELECT to_regclass('public.$table') IS NOT NULL"
             if ($hasTable -eq 't') {
                 $hasRows = Invoke-Compose exec -T radar-db psql -XAt -v ON_ERROR_STOP=1 -U studyflow -d radar -c "SELECT EXISTS (SELECT 1 FROM public.$table)"

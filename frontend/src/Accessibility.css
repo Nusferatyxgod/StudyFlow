@@ -37,12 +37,93 @@
 :root[data-sf-contrast] .app :is(a, button):is([aria-pressed='true'], [aria-current='page'], .student-primary, .range-calendar__apply) { color: #fff !important; background: #141414 !important; }
 :root[data-sf-contrast] .app a { text-decoration: underline; }
 :root[data-sf-contrast] .app :focus-visible { outline-color: #000; box-shadow: 0 0 0 3px white; }
-:root[data-sf-patterns] .app :is(button, a)[aria-pressed='true'], :root[data-sf-patterns] .app a[aria-current='page'] { outline: 2px solid currentColor; outline-offset: -4px; font-weight: 800; text-decoration: underline; }
-:root[data-sf-patterns] .app [aria-current='date'] { border: 2px dashed currentColor !important; }
-:root[data-sf-patterns] .app :is([data-range], .lesson-replacement, .lesson-cancelled, .homework-load--heavy, .radar-due--soon) { background-image: repeating-linear-gradient(135deg, transparent 0 5px, #2222 5px 6px) !important; }
-:root[data-sf-patterns] .app :is(.lesson-replacement, .lesson-cancelled, .homework-load--heavy, .radar-due--soon) { border-inline-start: 3px double currentColor; padding-inline-start: .4em; }
 @media (prefers-reduced-motion: reduce) { .app *, .app *::before, .app *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; } }
 :root[data-sf-motion], :root[data-sf-motion] *, :root[data-sf-motion] *::before, :root[data-sf-motion] *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
 
 :root[data-sf-contrast] .app .brand-mark { background: #141414 !important; color: #fff !important; }
 :root[data-sf-contrast] .app input::placeholder, :root[data-sf-contrast] .app textarea::placeholder { color: #3a3a3a; opacity: 1; }
+
+
+/* Themes use explicit surfaces, text and status palettes, never pixel inversion. */
+:root[data-sf-theme='dark'] {
+  color-scheme: dark;
+  color: #e3eaf8;
+  background: #101725;
+  --sf-surface: #182337;
+  --sf-subtle: #202e45;
+  --sf-border: #41516d;
+  --sf-title: #f0f4ff;
+  --sf-text: #e3eaf8;
+  --sf-muted: #bbc8df;
+  --sf-accent: #d3ddff;
+  --sf-active: #374c85;
+  --sf-warning-bg: #3a2c20;
+  --sf-warning-fg: #ffe0ac;
+  --sf-danger-bg: #3c2330;
+  --sf-danger-fg: #ffcedc;
+  --sf-good-bg: #19382f;
+  --sf-good-fg: #a7f3d9;
+}
+:root[data-sf-theme='dark'][data-sf-contrast] {
+  background: #080b11;
+  --sf-surface: #111823;
+  --sf-subtle: #1b2535;
+  --sf-border: #99abc8;
+  --sf-title: #fff;
+  --sf-text: #f5f8ff;
+  --sf-muted: #d3dff1;
+  --sf-active: #304987;
+}
+:root[data-sf-theme='dark'] .app {
+  background: transparent !important; color: var(--sf-text) !important;
+}
+:root[data-sf-theme='dark'] .app :is(p, small, strong, label, legend, summary, h1, h2, h3, h4, time, li, span, th, td) {
+  color: inherit !important;
+}
+:root[data-sf-theme='dark'] .app :is(h1, h2, h3, h4, legend) { color: var(--sf-title) !important; }
+:root[data-sf-theme='dark'] .app :is(.intro-copy, .section-kicker, .student-empty, .filter-help, .lesson-time, .student-calendar__month-grid > span, .range-calendar__info small, .radar-task__title span, .range-calendar__trigger small) { color: var(--sf-muted) !important; }
+:root[data-sf-theme='dark'] .app :is(a, .lesson-day__flag) { color: var(--sf-accent) !important; }
+:root[data-sf-theme='dark'] .app :is(.site-header, .filter-panel, .schedule-results, .card, .student-profile, .student-pane, dialog, .intro-aside, .skip, .result-day, .result-filter, .calculation-stage, .calculation-trace li, .planning-steps > div, .cwm, .cwm-sidebar, .cwm-inspector, .cwm-body, .cwm-day, .cwm-calendar, .cwm-search__field, .student-calendar__month, .range-calendar__month) {
+  background: var(--sf-surface) !important; border-color: var(--sf-border) !important; color: var(--sf-text) !important;
+}
+:root[data-sf-theme='dark'] .app :is(.card .card, .student-profile__intro, .student-profile__role, .student-next, .radar-form, .range-calendar__panel, .student-calendar:not(.is-compact), .range-calendar__trigger, .calculation-result, .result-counts, .result-day-heading, .comparison-table thead, .calculation-progress, .week-overview, .week-overview-metrics > div, .calendar-section, .calendar-empty, .calendar-badge, .calendar-optional, .study-plan-hours > div, .trace-links > span, .calculation-stage span, .lessons > li[data-highlight-day], .lesson-day__flag, .lesson-kind, .lesson-groups, .cwm-legend span, .cwm-inspector__status) {
+  background: var(--sf-subtle) !important; color: var(--sf-text) !important; border-color: var(--sf-border) !important;
+}
+:root[data-sf-theme='dark'] .app :is(input, select, textarea, button, .sf-accessibility__content label, tr, td, th, .results-heading, .lessons > li, .radar-list > li, details, fieldset, .lesson-content) { border-color: var(--sf-border) !important; }
+:root[data-sf-theme='dark'] .app :is(button, input, select, textarea) {
+  color: var(--sf-text) !important; background: var(--sf-surface) !important;
+}
+:root[data-sf-theme='dark'] .app :is(button:hover:not(:disabled), a:hover, [data-range], button[data-other-month]) {
+  color: var(--sf-text) !important; background: var(--sf-subtle) !important;
+}
+:root[data-sf-theme='dark'] .app :is(button, a):is([aria-pressed='true'], [aria-current='page'], .student-primary, .range-calendar__apply, .schedule-sheet__done, .sf-date-dialog__today), :root[data-sf-theme='dark'] .app :is(.catalog > form, .calendar-save) button[type='submit'] {
+  background: var(--sf-active) !important; border-color: #93a6d8 !important; color: #fff !important;
+}
+:root[data-sf-theme='dark'] .app :is(.error, [role='alert'], .lesson-cancelled, .unplaced-panel, .week-hours-missing, .cwm-issues) {
+  background: var(--sf-danger-bg) !important; color: var(--sf-danger-fg) !important;
+}
+:root[data-sf-theme='dark'] .app :is(.source-notice, .lesson-replacement, .week-diagnosis, .homework-load--heavy) {
+  background: var(--sf-warning-bg) !important; color: var(--sf-warning-fg) !important;
+}
+:root[data-sf-theme='dark'] .app :is(.radar-due--soon) { color: var(--sf-warning-fg) !important; }
+:root[data-sf-theme='dark'] .app :is(.homework-load:not(.homework-load--heavy), .week-hours-placed) {
+  background: var(--sf-good-bg) !important; color: var(--sf-good-fg) !important;
+}
+:root[data-sf-theme='dark'] .app :is(input, textarea)::placeholder { color: var(--sf-muted); opacity: 1; }
+:root[data-sf-theme='dark'] .app :focus-visible { outline-color: #b7caff; box-shadow: none; }
+:root[data-sf-theme='dark'] .app dialog::backdrop { background: #040810ba; }
+
+@keyframes sf-enter-panel {
+  from { opacity: 0; transform: translateY(5px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.app :is(dialog[open], .range-calendar__panel, .student-calendar__month, .homework-load, .radar-form) { animation: sf-enter-panel .17s ease-out both; }
+.app details[open] > :not(summary) { animation: sf-enter-panel .16s ease-out both; }
+.app :is(button, a) { transition: background-color .15s ease, color .15s ease, border-color .15s ease, box-shadow .15s ease; }
+@media (prefers-reduced-motion: reduce) {
+  .app :is(dialog[open], .range-calendar__panel, .student-calendar__month, .homework-load, .radar-form), .app details[open] > :not(summary) { animation: none !important; }
+  .app :is(button, a) { transition: none !important; }
+}
+:root[data-sf-motion] .app :is(dialog[open], .range-calendar__panel, .student-calendar__month, .homework-load, .radar-form),
+:root[data-sf-motion] .app details[open] > :not(summary) { animation: none !important; }
+:root[data-sf-motion] .app :is(button, a) { transition: none !important; }

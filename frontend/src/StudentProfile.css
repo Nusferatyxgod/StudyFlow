@@ -69,3 +69,6 @@
 .student-work { display: grid; gap: 14px; min-width: 0; }
 .group-homework { border-inline-start: 4px solid #405aa9; }
 .homework-readonly { color: #4a5871; margin: .35rem 0 .7rem; font-size: .9em; }
+
+.student-notes > summary { cursor: pointer; font-weight: 650; }
+.student-notes > .radar { margin-top: .75rem; }

@@ -16,8 +16,10 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install -r scripts/dgtu-requirements.txt
       - run: python -m unittest discover -s scripts -p 'test_*dgtu*.py'
-      - name: Проверить обезличенный снимок ДГТУ
-        run: python scripts/dgtu_public_archive.py verify
+      - name: Проверить сохранённые снимки ДГТУ
+        run: |
+          python scripts/dgtu_public_archive.py verify
+          python scripts/dgtu_public_archive.py verify database/snapshots/dgtu-2026-11-09.named.jsonl.gz
       - name: Проверить обратимую упаковку 500 000 синтетических строк
         run: python scripts/compact_dgtu_scale_check.py --rows 500000
   build:
@@ -37,7 +39,7 @@ jobs:
         with:
           dotnet-version: 10.0.x
       - run: |
-          for service in Catalog Planning PublishedSchedule Identity; do
+          for service in Catalog Planning PublishedSchedule Identity Radar; do
             dotnet build services/$service/$service.csproj --configuration Release
           done
       - run: dotnet run --project services/Planning.Tests -- --fixture /tmp/studyflow-import-test.zip
@@ -151,6 +153,8 @@ jobs:
   first-run:
     # Отдельный runner и отдельный проект Compose: очистка только демоданных тестового стенда.
     runs-on: ubuntu-latest
+    env:
+      RADAR_TEACHER_PASSWORD: studyflow-radar-teacher-ci-only
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -161,7 +165,19 @@ jobs:
       - run: npm ci && npx playwright install --with-deps chromium
         working-directory: frontend
       - run: cp .env.example .env
-      - run: docker compose -p studyflow-first-run-ci up --build -d
+      - name: Запустить сервисы и тестовую учётку преподавателя
+        run: |
+          cat > /tmp/studyflow-first-run-teacher.yaml <<'YAML'
+          services:
+            identity:
+              environment:
+                Teaching__Accounts__0__Login: prep-demo
+                Teaching__Accounts__0__DisplayName: Тестовый преподаватель
+                Teaching__Accounts__0__Password: ${RADAR_TEACHER_PASSWORD}
+                Teaching__Accounts__0__Scopes__0__Group: ВИС31
+                Teaching__Accounts__0__Scopes__0__Subject: ООП
+          YAML
+          docker compose -p studyflow-first-run-ci -f compose.yaml -f /tmp/studyflow-first-run-teacher.yaml up --build -d
       - name: Проверить первый запуск с пустыми справочниками
         run: |
           set -a
@@ -173,8 +189,8 @@ jobs:
           done
           curl -fsS http://localhost:5102/health/ready >/dev/null
           cd frontend
-          RUN_EMPTY_SETUP_TEST=1 RUN_STUDENT_REGISTRATION_TEST=1 npx playwright test tests/first-run.spec.ts tests/student-registration.spec.ts tests/routes.spec.ts
-      - name: Проверить резервную копию и восстановление четырёх БД
+          RUN_EMPTY_SETUP_TEST=1 RUN_STUDENT_REGISTRATION_TEST=1 npx playwright test tests/first-run.spec.ts tests/student-registration.spec.ts tests/routes.spec.ts tests/radar-assignments.spec.ts tests/theme.spec.ts
+      - name: Проверить резервную копию и восстановление пяти БД
         timeout-minutes: 8
         run: |
           backup="$(mktemp -d)/backup"
@@ -191,7 +207,7 @@ jobs:
           assert set(report) == {"catalog", "planning", "published", "identity", "radar"}
           assert all(entry["restored"] and entry["tables"] for entry in report.values())
           assert report["identity"]["tables"]["users"] >= 3
-          assert "radar_tasks" in report["radar"]["tables"]
+          assert {"radar_tasks", "radar_assignments", "radar_assignment_progress"} <= set(report["radar"]["tables"])
           PY
       - if: always()
         run: docker compose -p studyflow-first-run-ci logs && docker compose -p studyflow-first-run-ci down

@@ -5,7 +5,7 @@ import { addDays } from './DeadlineRadar'
 import './StudentProfile.css'
 
 type Scope = { group: string; subject: string }
-type Assignment = Scope & { id: number; title: string; instructions: string; dueDate: string; estimatedMinutes: number; teacherName: string }
+type Assignment = Scope & { id: number; title: string; instructions: string; dueDate: string; estimatedMinutes: number; teacherName: string; completed: boolean }
 type Day = { date: string; count: number; minutes: number }
 type Workload = { date: string; existingCount: number; existingMinutes: number; projectedMinutes: number; overloaded: boolean; alternatives: Day[] }
 const root = '/api/radar/teacher'
@@ -132,26 +132,76 @@ function AssignmentText({ item, teacherView = false }: { item: Assignment; teach
   </div>
 }
 
-export function GroupHomework({ token, group }: { token: string; group: string }) {
+type AssignmentFilter = 'today' | 'week' | 'overdue' | 'all' | 'completed'
+const assignmentFilters: [AssignmentFilter, string][] = [
+  ['today', 'Сегодня'], ['week', '7 дней'], ['overdue', 'Просрочено'], ['all', 'Все'], ['completed', 'Выполнено'],
+]
+
+export function GroupHomework({ token, group, today }: { token: string; group: string | null; today: string }) {
   const [items, setItems] = useState<Assignment[]>([])
   const [error, setError] = useState('')
-  const [loading, setLoading] = useState(true)
+  const [actionError, setActionError] = useState('')
+  const [loading, setLoading] = useState(Boolean(group))
   const [retry, setRetry] = useState(0)
+  const [busy, setBusy] = useState<number | null>(null)
+  const [filter, setFilter] = useState<AssignmentFilter>('week')
+  const [message, setMessage] = useState('')
   useEffect(() => {
+    if (!group) return
     const controller = new AbortController()
     api<Assignment[]>('/api/radar/group-assignments', { signal: controller.signal, cache: 'no-store' }, token)
       .then(rows => { if (!controller.signal.aborted) setItems(rows) })
       .catch(e => { if (!controller.signal.aborted) setError(errorMessage(e)) })
       .finally(() => { if (!controller.signal.aborted) setLoading(false) })
     return () => controller.abort()
-  }, [token, retry])
-  return <section className="student-pane group-homework" aria-label="ДЗ от преподавателей">
-    <p className="student-pane__kicker">ЗАДАНИЯ ДЛЯ ГРУППЫ</p>
-    <h3>ДЗ от преподавателей · {group}</h3>
-    <p className="homework-readonly">Только просмотр. Изменить задание или срок может преподаватель.</p>
-    {loading ? <p role="status">Загружаем задания…</p> : error ? <div><p role="alert">{error}</p><button type="button"
-      onClick={() => { setError(''); setLoading(true); setRetry(x => x + 1) }}>Повторить</button></div> :
-      items.length ? <ul className="radar-list">{items.map(item => <li key={item.id}><AssignmentText item={item} /></li>)}</ul> :
-        <p className="student-empty">Преподаватели ещё не добавили задания для этой группы.</p>}
+  }, [group, token, retry])
+  const tomorrow = addDays(today, 1)
+  const endOfWeek = addDays(today, 6)
+  const urgent = items.filter(item => !item.completed && item.dueDate <= tomorrow).length
+  const visible = items.filter(item => {
+    if (filter === 'all') return true
+    if (filter === 'completed') return item.completed
+    if (item.completed) return false
+    if (filter === 'today') return item.dueDate === today
+    if (filter === 'overdue') return item.dueDate < today
+    return item.dueDate >= today && item.dueDate <= endOfWeek
+  })
+  async function toggle(item: Assignment) {
+    if (busy !== null) return
+    setBusy(item.id); setActionError(''); setMessage('')
+    const completed = !item.completed
+    try {
+      await api<void>('/api/radar/group-assignments/' + item.id + '/progress',
+        { method: 'PUT', body: JSON.stringify({ completed }) }, token)
+      setItems(rows => rows.map(row => row.id === item.id ? { ...row, completed } : row))
+      setMessage(completed ? 'Отмечено как выполненное.' : 'Задание снова в списке невыполненных.')
+      if (filter !== 'all') requestAnimationFrame(() => document.getElementById('homework-filter-' + filter)?.focus())
+    } catch (e) { setActionError(errorMessage(e)) }
+    finally { setBusy(null) }
+  }
+  return <section className="student-pane group-homework" aria-labelledby="student-homework-title">
+    <p className="student-pane__kicker">ДЗ ОТ ПРЕПОДАВАТЕЛЕЙ{group ? ' · ' + group : ''}</p>
+    <h3 id="student-homework-title">Deadline Radar</h3>
+    <p className="homework-readonly">Задания и сроки меняет преподаватель. Отметку «Выполнено» видите только вы, она не сдаёт работу.</p>
+    {!group ? <p className="student-empty">Выберите группу, чтобы увидеть её задания.</p> :
+      loading ? <p role="status">Загружаем задания…</p> : error ? <div><p role="alert">{error}</p><button type="button"
+        onClick={() => { setError(''); setLoading(true); setRetry(x => x + 1) }}>Повторить</button></div> : <>
+        <p className="radar-summary">{urgent ? 'Просрочено или пора сдавать до завтра: ' + urgent : 'Нет просроченных заданий и сроков на сегодня или завтра.'}</p>
+        <div className="radar-tabs" role="group" aria-label="Сроки заданий">{assignmentFilters.map(([value, name]) =>
+          <button type="button" key={value} id={'homework-filter-' + value} aria-pressed={filter === value} onClick={() => setFilter(value)}>{name}</button>)}</div>
+        {actionError && <p role="alert">{actionError}</p>}
+        <p className={message ? 'radar-feedback' : 'sr-only'} role="status">{message}</p>
+        {!visible.length && <p className="student-empty">{items.length ? 'Заданий в этом списке нет.' : 'Преподаватели ещё не добавили задания для этой группы.'}</p>}
+        <ul className="radar-list">{visible.map(item => <li key={item.id}>
+          <AssignmentText item={item} />
+          <div className="radar-actions">
+            {item.completed ? <span>Выполнено</span> : item.dueDate <= tomorrow &&
+              <span className="radar-due radar-due--soon">{item.dueDate < today ? 'Просрочено' : item.dueDate === today ? 'Сегодня' : 'Завтра'}</span>}
+            <button type="button" disabled={busy !== null} onClick={() => void toggle(item)}>
+              {item.completed ? 'Снять отметку' : 'Отметить выполненным'}<span className="sr-only">{': ' + item.title}</span>
+            </button>
+          </div>
+        </li>)}</ul>
+      </>}
   </section>
 }

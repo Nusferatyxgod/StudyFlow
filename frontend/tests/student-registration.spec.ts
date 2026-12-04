@@ -49,7 +49,7 @@ test('Студент регистрируется, входит и не може
   expect((await request.get('/api/auth/session', { headers })).status()).toBe(401)
 })
 
-test('Личный кабинет помнит группу, а Deadline Radar сохраняет и закрывает задачу', async ({ page, request }) => {
+test('Личный кабинет помнит группу, а личная заметка сохраняется и закрывается', async ({ page, request }) => {
   const login = 'radar-' + randomUUID().slice(0, 10)
   const password = 'radar-pass-' + randomUUID()
   const displayName = 'Студент Radar'
@@ -66,6 +66,9 @@ test('Личный кабинет помнит группу, а Deadline Radar �
   await page.getByRole('searchbox', { name: 'Моя группа' }).fill(preferred)
   await page.getByRole('button', { name: preferred, exact: true }).click()
   await expect(page.getByText('Группа ' + preferred, { exact: true })).toBeVisible()
+  const notes = page.getByText('Личные заметки', { exact: true })
+  await expect(page.getByRole('button', { name: '+ Задача', exact: true })).toBeHidden()
+  await notes.click()
   await page.getByRole('button', { name: '+ Задача', exact: true }).click()
   await page.getByLabel('Название', { exact: true }).fill('Сдать лабу 6')
   await page.getByLabel('Предмет (необязательно)').fill('ООП')
@@ -73,6 +76,7 @@ test('Личный кабинет помнит группу, а Deadline Radar �
   await expect(page.locator('.radar-task__title strong').filter({ hasText: /^Сдать лабу 6$/ })).toBeVisible()
   await page.reload()
   await expect(page.getByText('Группа ' + preferred, { exact: true })).toBeVisible()
+  await notes.click()
   await expect(page.locator('.radar-task__title strong').filter({ hasText: /^Сдать лабу 6$/ })).toBeVisible()
   await page.getByRole('button', { name: 'Сдано Сдать лабу 6' }).click()
   await page.getByRole('button', { name: 'Сданы', exact: true }).click()
@@ -80,4 +84,50 @@ test('Личный кабинет помнит группу, а Deadline Radar �
   await page.getByRole('button', { name: 'Выйти', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Вход', exact: true })).toBeVisible()
   await expect(page.locator('.radar-task__title strong').filter({ hasText: /^Сдать лабу 6$/ })).toHaveCount(0)
+})
+
+test('Deadline Radar фильтрует официальные задания, а отметку можно снять', async ({ page, request }) => {
+  const login = 'student'
+  const password = process.env.STUDENT_PASSWORD!
+  expect(password).toBeTruthy()
+  const moscowToday = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Moscow', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
+  let completed = false
+  let chosenGroup = ''
+  await page.route('**/api/radar/group-assignments', route => route.fulfill({ json: [
+    { id: 501, title: 'Проверить фильтры', group: chosenGroup, subject: 'ООП', instructions: 'Часть 1', dueDate: moscowToday, estimatedMinutes: 45, teacherName: 'Преподаватель', completed },
+  ] }))
+  await page.route('**/api/radar/group-assignments/501/progress', route => {
+    expect(route.request().method()).toBe('PUT')
+    expect(Object.keys(route.request().postDataJSON())).toEqual(['completed'])
+    completed = route.request().postDataJSON().completed
+    return route.fulfill({ status: 204 })
+  })
+  await page.goto('/student')
+  await page.getByLabel('Логин', { exact: true }).fill(login)
+  await page.getByLabel('Пароль', { exact: true }).fill(password)
+  await page.getByRole('button', { name: 'Войти', exact: true }).click()
+  const groups: string[] = await (await request.get('/api/public/resources?kind=groups')).json()
+  chosenGroup = groups[0]
+  const groupPicker = page.getByRole('searchbox', { name: 'Моя группа' })
+  const openGroupPicker = page.getByRole('button', { name: / ▾$/ })
+  await groupPicker.or(openGroupPicker).waitFor()
+  if (await openGroupPicker.isVisible()) await openGroupPicker.click()
+  await groupPicker.fill(chosenGroup)
+  await page.getByRole('button', { name: chosenGroup, exact: true }).click()
+  const radar = page.getByRole('region', { name: 'Deadline Radar' })
+  const title = radar.getByText('Проверить фильтры', { exact: true })
+  await radar.getByRole('button', { name: 'Сегодня', exact: true }).click()
+  await expect(title).toBeVisible()
+  await radar.getByRole('button', { name: /Отметить выполненным/ }).click()
+  await expect(title).toHaveCount(0)
+  await radar.getByRole('button', { name: 'Выполнено', exact: true }).click()
+  await expect(title).toBeVisible()
+  await expect(radar.getByRole('button', { name: /Изменить|Удалить/ })).toHaveCount(0)
+  await page.reload()
+  await radar.getByRole('button', { name: 'Выполнено', exact: true }).click()
+  await expect(title).toBeVisible()
+  await radar.getByRole('button', { name: /Снять отметку/ }).click()
+  await expect(title).toHaveCount(0)
+  await radar.getByRole('button', { name: 'Сегодня', exact: true }).click()
+  await expect(title).toBeVisible()
 })

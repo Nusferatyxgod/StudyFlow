@@ -52,7 +52,19 @@ tasks.MapGet("/group-assignments", async Task<IResult> (HttpContext http, IHttpC
 {
     var (group, failure) = await ReadIdentity<SelectedGroup>(clients, http, "api/auth/student-preferences", ct);
     if (failure is not null) return failure;
-    return Results.Ok(group!.Group is { Length: > 0 } name ? await store.ForGroup(name, MoscowToday().AddDays(-30), ct) : []);
+    return Results.Ok(group!.Group is { Length: > 0 } name ? await store.ForGroup(name, StudentAccessFilter.User(http), ct) : []);
+});
+
+tasks.MapPut("/group-assignments/{id:int}/progress", async Task<IResult> (int id, AssignmentProgress input,
+    HttpContext http, IHttpClientFactory clients, AssignmentStore store, CancellationToken ct) =>
+{
+    if (input.Completed is not bool completed)
+        return Results.BadRequest(new { message = "Укажите, выполнено ли задание." });
+    var (group, failure) = await ReadIdentity<SelectedGroup>(clients, http, "api/auth/student-preferences", ct);
+    if (failure is not null) return failure;
+    if (group!.Group is not { Length: > 0 } name) return Results.NotFound();
+    return await store.SetProgress(name, StudentAccessFilter.User(http), id, completed, ct)
+        ? Results.NoContent() : Results.NotFound();
 });
 
 var teacher = app.MapGroup("/api/radar/teacher").AddEndpointFilterFactory((context, next) =>
@@ -122,3 +134,5 @@ static async Task<(T? Value, IResult? Failure)> ReadIdentity<T>(IHttpClientFacto
 
 record TaskInput(string? Title, string? Subject, string? DueDate);
 record TaskEdit(string? Title, string? Subject, string? DueDate, bool? Completed);
+
+record AssignmentProgress(bool? Completed);

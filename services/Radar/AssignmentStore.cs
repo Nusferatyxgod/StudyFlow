@@ -1,7 +1,7 @@
 using Npgsql;
 
 sealed record Assignment(int Id, string Group, string Subject, string Title, string Instructions, DateOnly DueDate,
-    int EstimatedMinutes, string TeacherName);
+    int EstimatedMinutes, string TeacherName, bool Completed = false);
 sealed record AssignmentInput(string? Group, string? Subject, string? Title, string? Instructions, string? DueDate,
     int EstimatedMinutes);
 sealed record LoadInput(string? Group, string? Subject, string? DueDate, int EstimatedMinutes);
@@ -11,11 +11,39 @@ sealed record SelectedGroup(string? Group);
 sealed class AssignmentStore(NpgsqlDataSource source)
 {
     private const string Columns = "id,group_name,subject,title,instructions,due_date,estimated_minutes,teacher_name";
-    public async Task<List<Assignment>> ForGroup(string group, DateOnly from, CancellationToken ct)
+    public async Task<List<Assignment>> ForGroup(string group, RadarUser user, CancellationToken ct)
     {
-        await using var cmd = source.CreateCommand($"SELECT {Columns} FROM radar_assignments WHERE group_name=$1 AND due_date >= $2 ORDER BY due_date,id LIMIT 300");
-        cmd.Parameters.AddWithValue(group); cmd.Parameters.AddWithValue(from);
+        await using var cmd = source.CreateCommand("""
+            SELECT a.id,a.group_name,a.subject,a.title,a.instructions,a.due_date,a.estimated_minutes,a.teacher_name,
+                   p.assignment_id IS NOT NULL
+            FROM radar_assignments a
+            LEFT JOIN radar_assignment_progress p
+                ON p.assignment_id=a.id AND p.student_id=$2 AND p.student_login=$3
+            WHERE a.group_name=$1 ORDER BY a.due_date,a.id
+            """);
+        cmd.Parameters.AddWithValue(group); cmd.Parameters.AddWithValue(user.Id); cmd.Parameters.AddWithValue(user.Login);
         return await Read(cmd, ct);
+    }
+    public async Task<bool> SetProgress(string group, RadarUser user, int id, bool completed, CancellationToken ct)
+    {
+        await using var cmd = source.CreateCommand(completed ? """
+            WITH allowed AS (SELECT id FROM radar_assignments WHERE id=$1 AND group_name=$2 FOR KEY SHARE),
+            updated AS (
+                INSERT INTO radar_assignment_progress(assignment_id,student_id,student_login)
+                SELECT id,$3,$4 FROM allowed ON CONFLICT DO NOTHING
+            )
+            SELECT EXISTS (SELECT 1 FROM allowed)
+            """ : """
+            WITH allowed AS (SELECT id FROM radar_assignments WHERE id=$1 AND group_name=$2 FOR KEY SHARE),
+            updated AS (
+                DELETE FROM radar_assignment_progress
+                WHERE assignment_id IN (SELECT id FROM allowed) AND student_id=$3 AND student_login=$4
+            )
+            SELECT EXISTS (SELECT 1 FROM allowed)
+            """);
+        cmd.Parameters.AddWithValue(id); cmd.Parameters.AddWithValue(group);
+        cmd.Parameters.AddWithValue(user.Id); cmd.Parameters.AddWithValue(user.Login);
+        return await cmd.ExecuteScalarAsync(ct) is true;
     }
     public async Task<List<Assignment>> ForTeacher(RadarUser user, CancellationToken ct)
     {
@@ -69,7 +97,7 @@ sealed class AssignmentStore(NpgsqlDataSource source)
         var list = new List<Assignment>();
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct)) list.Add(new(reader.GetInt32(0),reader.GetString(1),reader.GetString(2),reader.GetString(3),
-            reader.GetString(4),reader.GetFieldValue<DateOnly>(5),reader.GetInt32(6),reader.GetString(7)));
+            reader.GetString(4),reader.GetFieldValue<DateOnly>(5),reader.GetInt32(6),reader.GetString(7),reader.FieldCount > 8 && reader.GetBoolean(8)));
         return list;
     }
 }
