@@ -143,3 +143,43 @@ form input, form select { margin-bottom: .75rem; }select { max-width: 100%; }fie
   .lesson-time { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; }
   .lesson-time strong { margin: 0; }
 }
+
+/* Student date navigation: quick weekday strip plus an optional full month. */
+.student-calendar {
+  position: relative; margin: 0 0 16px; padding: 12px; border: 1px solid #dfe5f5;
+  border-radius: 14px; background: #f5f7ff;
+}
+.student-calendar__heading, .student-calendar__month-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.student-calendar__heading > strong, .student-calendar__month-title > strong { color: #263568; font-size: .95em; }
+.student-calendar__heading > strong::first-letter, .student-calendar__month-title > strong::first-letter { text-transform: uppercase; }
+.student-calendar button { color: #344578; border-color: #d7dff1; }
+.student-calendar .student-calendar__trigger { display: inline-flex; gap: 6px; align-items: center; padding: 0 9px; font-size: .86em; }
+.student-calendar__trigger svg { flex: none; width: 18px; height: 18px; }
+.student-calendar__strip, .student-calendar__month-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 5px; }
+.student-calendar__strip { margin-top: 9px; }
+.student-calendar__strip button, .student-calendar__month-grid button { min-width: 0; min-height: 44px; padding: 2px 0; }
+.student-calendar__strip button { display: grid; place-content: center; gap: 3px; min-height: 52px; }
+.student-calendar__strip small { font-size: .78em; font-weight: 550; }
+.student-calendar__strip strong { font-size: 1.08em; }
+.student-calendar button[data-range] { background: #e9edff; }
+.student-calendar button[aria-current="date"] { border-color: #6375bc; }
+.student-calendar button[aria-pressed="true"], .student-calendar button[aria-pressed="true"]:hover { background: #4559a4; color: #fff; border-color: #4559a4; }
+.student-calendar__month {
+  position: absolute; z-index: 4; inset: 100% 0 auto auto; width: min(100%, 340px); margin-top: 5px;
+  padding: 10px; background: white; border: 1px solid #d7dff1; border-radius: 14px; box-shadow: 0 10px 24px #253d631f;
+}
+.student-calendar__month-title { margin-bottom: 8px; }
+.student-calendar__month-title button { width: 42px; padding: 0; font-size: 1.35em; }
+.student-calendar__month-grid { gap: 3px; text-align: center; }
+.student-calendar__month-grid span { padding: 4px 0; color: #516182; font-size: .78em; font-weight: 650; }
+.student-calendar__month-grid button[data-other-month]:not([aria-pressed="true"]) { color: #596781; background: #f3f5fa; }
+@media (max-width: 540px) {
+  .student-calendar { padding: 9px; }
+  .student-calendar__month { position: static; width: 100%; margin-top: 9px; }
+  .student-calendar__strip { gap: 3px; }
+}
+
+@media (max-width: 540px) {
+  .quick-periods { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  .quick-periods button { padding: 3px 4px; font-size: .88em; }
+}
