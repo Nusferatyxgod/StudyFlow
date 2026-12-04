@@ -78,6 +78,28 @@ app.MapGet("/api/auth/resume", async Task<IResult> (HttpContext context, Account
     }
     return Results.Ok(new LoginResult(token, session));
 });
+var studentPreferences = app.MapGroup("/api/auth/student-preferences");
+studentPreferences.MapGet("", async Task<IResult> (HttpContext context, Accounts accounts, CancellationToken ct) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    var user = await accounts.GetSessionAsync(context.Request.Headers.Authorization.ToString(), ct);
+    if (user is null) return Results.Unauthorized();
+    if (user.Role != "student") return Results.StatusCode(403);
+    return Results.Ok(new StudentPreferences(await accounts.StudentGroupAsync(user.Id, ct)));
+});
+studentPreferences.MapPut("", async Task<IResult> (StudentPreferences input, HttpContext context, Accounts accounts, CancellationToken ct) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    var user = await accounts.GetSessionAsync(context.Request.Headers.Authorization.ToString(), ct);
+    if (user is null) return Results.Unauthorized();
+    if (user.Role != "student") return Results.StatusCode(403);
+    var group = input.Group?.Trim();
+    if (group is { Length: > 150 } || group?.Any(char.IsControl) == true)
+        return Results.BadRequest(new { message = "Название группы должно содержать до 150 символов." });
+    if (string.IsNullOrEmpty(group)) group = null;
+    await accounts.SetStudentGroupAsync(user.Id, group, ct);
+    return Results.Ok(new StudentPreferences(group));
+});
 app.MapPost("/api/auth/logout", async Task<IResult> (HttpContext context, Accounts accounts, CancellationToken ct) =>
 {
     var token = Accounts.ReadToken(context.Request.Headers.Authorization.ToString());
@@ -97,6 +119,7 @@ record RegisterInput(string? Login, string? DisplayName, string? Password);
 record LoginInput(string? Login, string? Password);
 record SessionUser(int Id, string Login, string DisplayName, string Role, DateTime ExpiresAt);
 record LoginResult(string Token, SessionUser User);
+record StudentPreferences(string? Group);
 class Accounts(NpgsqlDataSource source, PasswordHasher<string> hasher)
 {
     private readonly string dummyHash = hasher.HashPassword("unknown", Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
@@ -155,6 +178,21 @@ class Accounts(NpgsqlDataSource source, PasswordHasher<string> hasher)
         cmd.Parameters.AddWithValue(Hash(token));
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         return await reader.ReadAsync(ct) ? new(reader.GetInt32(0),reader.GetString(1),reader.GetString(2),reader.GetString(3),reader.GetDateTime(4)) : null;
+    }
+    public async Task<string?> StudentGroupAsync(int userId, CancellationToken ct)
+    {
+        await using var cmd = source.CreateCommand("SELECT group_name FROM student_preferences WHERE user_id = $1");
+        cmd.Parameters.AddWithValue(userId);
+        return (string?)await cmd.ExecuteScalarAsync(ct);
+    }
+    public async Task SetStudentGroupAsync(int userId, string? group, CancellationToken ct)
+    {
+        await using var cmd = source.CreateCommand(group is null
+            ? "DELETE FROM student_preferences WHERE user_id = $1"
+            : "INSERT INTO student_preferences(user_id, group_name) VALUES ($1, $2) ON CONFLICT (user_id) DO UPDATE SET group_name = excluded.group_name");
+        cmd.Parameters.AddWithValue(userId);
+        if (group is not null) cmd.Parameters.AddWithValue(group);
+        await cmd.ExecuteNonQueryAsync(ct);
     }
     public async Task LogoutAsync(string token, CancellationToken ct)
     {

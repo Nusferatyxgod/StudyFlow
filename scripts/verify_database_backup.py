@@ -11,11 +11,21 @@ p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('folder', type=Path)
 a = p.parse_args()
 manifest = json.loads((a.folder / 'manifest.json').read_bytes())
-expected = {f['database']: f for f in manifest['files']}
-for database in ['catalog', 'planning', 'published', 'identity']:
+files = manifest['files']
+expected = {entry['database']: entry for entry in files}
+legacy = ('catalog', 'planning', 'published', 'identity')
+current = (*legacy, 'radar')
+databases = legacy if 'radar' not in expected else current
+if set(expected) != set(databases) or len(expected) != len(files):
+    raise RuntimeError('Expected exactly one dump per StudyFlow database (legacy 4 or current 5).')
+for database in databases:
     path = a.folder / (database + '.dump')
-    if hashlib.sha256(path.read_bytes()).hexdigest() != expected[database]['sha256']:
-        raise RuntimeError('Контрольная сумма не совпала: ' + database)
+    if expected[database]['file'] != path.name:
+        raise RuntimeError('Unexpected dump filename: ' + database)
+    if path.stat().st_size != expected[database]['bytes'] or hashlib.sha256(path.read_bytes()).hexdigest() != expected[database]['sha256']:
+        raise RuntimeError('Invalid size or SHA-256: ' + database)
+if databases == legacy:
+    print('Legacy snapshot: no Radar dump to verify.')
 name = 'studyflow-backup-check-' + uuid.uuid4().hex[:12]
 subprocess.run(['docker', 'run', '--rm', '--name', name, '--tmpfs', '/var/lib/postgresql/data', '-e', 'POSTGRES_USER=studyflow', '-e', 'POSTGRES_PASSWORD=temporary-verification', '-d', 'postgres:17'], check=True, capture_output=True)
 try:
@@ -26,10 +36,12 @@ try:
     verified = []
     def sql(database, query):
         return subprocess.run(['docker', 'exec', name, 'psql', '-U', 'studyflow', '-d', database, '-Atc', query], check=True, capture_output=True).stdout.decode().strip()
-    for database in ['catalog', 'planning', 'published', 'identity']:
+    for database in databases:
         subprocess.run(['docker', 'exec', name, 'createdb', '-U', 'studyflow', database], check=True, capture_output=True)
         subprocess.run(['docker', 'exec', '-i', name, 'pg_restore', '--exit-on-error', '-U', 'studyflow', '-d', database], input=(a.folder / (database + '.dump')).read_bytes(), check=True, capture_output=True, timeout=180)
         tables = sql(database, "SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY tablename").splitlines()
+        if database == 'radar' and 'radar_tasks' not in tables:
+            raise RuntimeError('The restored Radar archive does not contain radar_tasks.')
         counts = {t: int(sql(database, 'SELECT count(*) FROM "' + t.replace('"', '""') + '"')) for t in tables}
         verified.append(dict(database=database, restored=True, sha256=expected[database]['sha256'], tables=counts))
         print(database + ': восстановление выполнено, таблиц ' + str(len(tables)))

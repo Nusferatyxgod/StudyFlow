@@ -4,11 +4,11 @@ import CatalogPanel from './CatalogPanel'
 import { lessonKindLabel } from './lessonKind'
 import { mondayOf } from './academicWeek'
 
-type Route = 'schedule' | 'planner' | 'catalog'
-const paths: Record<Route, string> = { schedule: '/schedule', planner: '/planner', catalog: '/catalog' }
+type Route = 'schedule' | 'planner' | 'catalog' | 'student'
+const paths: Record<Route, string> = { schedule: '/schedule', planner: '/planner', catalog: '/catalog', student: '/student' }
 function routeFromLocation(): Route {
   const path = window.location.pathname.replace(/\/+$/, '')
-  return path === paths.planner ? 'planner' : path === paths.catalog ? 'catalog' : 'schedule'
+  return path === paths.planner ? 'planner' : path === paths.catalog ? 'catalog' : path === paths.student ? 'student' : 'schedule'
 }
 
 type Lesson = { id: number; group: string; day: string; startsAt: string; endsAt: string; subject: string; teacher: string; room: string; participants?: { group: string; subgroup: number }[]; kind?: string; weekType?: string; pairNumber?: number; isReplacement?: boolean; replacementStatus?: string }
@@ -211,7 +211,7 @@ function App() {
     return () => window.removeEventListener('popstate', onPopState)
   }, [])
   useEffect(() => {
-    document.title = view === 'planner' ? 'Составитель · StudyFlow' : view === 'catalog' ? 'Справочники · StudyFlow' : 'Расписание · StudyFlow'
+    document.title = view === 'planner' ? 'Составитель · StudyFlow' : view === 'catalog' ? 'Справочники · StudyFlow' : view === 'student' ? 'Кабинет студента · StudyFlow' : 'Расписание · StudyFlow'
   }, [view])
   useEffect(() => {
     if (view !== 'schedule') return
@@ -291,10 +291,10 @@ function App() {
       </div>
   return <div className={large ? 'app large' : 'app'}>
     <a className="skip" href="#schedule">Перейти к содержимому</a>
-    <header className="site-header"><div className="header-inner"><div className="brand"><span className="brand-mark" aria-hidden="true">S<span>✳</span></span><span><strong>StudyFlow</strong><small>Расписание с ясностью</small></span></div><nav aria-label="Основная навигация"><a href={paths.schedule} aria-current={view === 'schedule' ? 'page' : undefined} onClick={event => followRoute(event, 'schedule')}>Расписание</a> <a href={paths.planner} aria-current={view === 'planner' ? 'page' : undefined} onClick={event => followRoute(event, 'planner')}>Составитель</a> <a href={paths.catalog} aria-current={view === 'catalog' ? 'page' : undefined} onClick={event => followRoute(event, 'catalog')}>Справочники и вход</a></nav><button className="text-size" type="button" aria-pressed={large} onClick={() => setLarge(!large)}><span aria-hidden="true">Аа</span> Крупный текст</button></div></header>
+    <header className="site-header"><div className="header-inner"><div className="brand"><span className="brand-mark" aria-hidden="true">S<span>✳</span></span><span><strong>StudyFlow</strong><small>Расписание с ясностью</small></span></div><nav aria-label="Основная навигация"><a href={paths.schedule} aria-current={view === 'schedule' ? 'page' : undefined} onClick={event => followRoute(event, 'schedule')}>Расписание</a> <a href={paths.planner} aria-current={view === 'planner' ? 'page' : undefined} onClick={event => followRoute(event, 'planner')}>Составитель</a> <a href={paths.catalog} aria-current={view === 'catalog' ? 'page' : undefined} onClick={event => followRoute(event, 'catalog')}>Справочники и вход</a> <a href={paths.student} aria-label="Личный кабинет" aria-current={view === 'student' ? 'page' : undefined} onClick={event => followRoute(event, 'student')}>Кабинет</a></nav><button className="text-size" type="button" aria-pressed={large} onClick={() => setLarge(!large)}><span aria-hidden="true">Аа</span> Крупный текст</button></div></header>
     <main id="schedule" tabIndex={-1}>
       <div hidden={view === 'schedule'}>
-        <CatalogPanel active={view !== 'schedule'} section={view === 'planner' ? 'planning' : 'catalog'} onSectionChange={section => openRoute(section === 'planning' ? 'planner' : 'catalog')} onOpenSchedule={() => openRoute('schedule')} />
+        <CatalogPanel active={view !== 'schedule'} section={view === 'planner' ? 'planning' : view === 'student' ? 'student' : 'catalog'} onSectionChange={section => openRoute(section === 'planning' ? 'planner' : section === 'student' ? 'student' : 'catalog')} onOpenSchedule={group => { if (group) changeFilter(() => { setKind('groups'); setSavedGroups([group]); setResourceSearch(''); setQuery(''); setFrom(''); setTo(''); setQuickPeriod('all') }); openRoute('schedule') }} />
       </div>
       <div hidden={view !== 'schedule'}>
       <div className="page-intro"><div><p className="eyebrow"><span aria-hidden="true">✳</span> ВАШ УЧЕБНЫЙ ДЕНЬ</p><h1 id="schedule-heading" tabIndex={-1}>Расписание занятий<span className="title-dot">.</span></h1><p className="intro-copy">Всё, что нужно знать о занятиях, в одном месте. Найдите свою группу, преподавателя или аудиторию.</p></div><div className="intro-aside"><span className="intro-icon" aria-hidden="true">◷</span><span><strong>Время по Москве</strong><small>Расписание доступно без входа</small></span></div></div>

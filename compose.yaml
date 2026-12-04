@@ -118,6 +118,32 @@ services:
       interval: 5s
       timeout: 5s
       retries: 12
+  radar:
+    build:
+      context: .
+      dockerfile: services/Dockerfile
+      args:
+        SERVICE: Radar
+    environment:
+      SERVICE: Radar
+      Identity__BaseUrl: http://identity:8080/
+      ConnectionStrings__Database: "Host=radar-db;Database=radar;Username=studyflow;Password=${POSTGRES_PASSWORD}"
+    depends_on:
+      radar-db:
+        condition: service_healthy
+  radar-db:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: radar
+      POSTGRES_USER: studyflow
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Copy .env.example to .env}
+    volumes:
+      - radar-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U studyflow -d radar"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
   web:
     build:
       context: ./frontend
@@ -128,3 +154,4 @@ volumes:
   published-data:
   identity-data:
   planning-data:
+  radar-data:

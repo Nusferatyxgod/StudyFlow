@@ -9,3 +9,5 @@ services/Planning/Migrations/002_imports.sql text eol=crlf
 services/Planning/Migrations/003_calculations.sql text eol=crlf
 services/Identity/Migrations/001_identity.sql text eol=crlf
 services/PublishedSchedule/Migrations/001_snapshot.sql text eol=crlf
+services/Identity/Migrations/002_student_preferences.sql text eol=lf
+services/Radar/Migrations/001_tasks.sql text eol=lf

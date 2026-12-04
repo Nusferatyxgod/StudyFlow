@@ -1,49 +1,78 @@
-# Восстанавливает снимок из Git, заменяя текущие базы. Нужен работающий Docker Desktop.
+# Restore a StudyFlow snapshot. Replaces the databases included in its manifest.
 [CmdletBinding()]
-param([string]$Folder = 'database/current')
+param(
+    [string]$Folder = 'database/current',
+    [string]$ProjectName
+)
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)
-$manifest = Get-Content (Join-Path $Folder 'manifest.json') -Raw | ConvertFrom-Json
+$manifest = Get-Content (Join-Path $Folder 'manifest.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+$legacy = @('catalog', 'planning', 'published', 'identity')
+$current = $legacy + @('radar')
+$seen = @()
 foreach ($entry in $manifest.files) {
-    if ((Get-FileHash (Join-Path $Folder $entry.file)).Hash.ToLower() -ne $entry.sha256) { throw "Неверная SHA-256: $($entry.file)" }
+    $db = $entry.database
+    if ($current -cnotcontains $db -or $seen -ccontains $db -or $entry.file -cne "$db.dump") {
+        throw 'Invalid or duplicate database dump in manifest.'
+    }
+    $seen += $db
+    $path = Join-Path $Folder $entry.file
+    if ((Get-Item -LiteralPath $path).Length -ne $entry.bytes -or (Get-FileHash -LiteralPath $path).Hash.ToLowerInvariant() -cne $entry.sha256) {
+        throw "Invalid size or SHA-256: $($entry.file)"
+    }
 }
-function CheckExit { if ($LASTEXITCODE -ne 0) { throw 'Команда Docker завершилась с ошибкой.' } }
-docker compose stop web catalog planning published identity
-CheckExit
-docker compose up -d catalog-db planning-db published-db identity-db
-CheckExit
+foreach ($db in $legacy) {
+    if ($seen -cnotcontains $db) { throw "Missing database in manifest: $db" }
+}
+
+$composeArgs = @('compose')
+if ($ProjectName) { $composeArgs += @('--project-name', $ProjectName) }
+function Invoke-Compose {
+    & docker @composeArgs @args
+    if ($LASTEXITCODE -ne 0) { throw "Docker Compose failed: $($args -join ' ')" }
+}
+
+if ($seen -cnotcontains 'radar') {
+    # Old Identity dumps can reuse a numeric student ID. Never leave current tasks
+    # attached to a restored, potentially different student account.
+    $radarWasRunning = [bool](Invoke-Compose ps --status running -q radar)
+    Invoke-Compose stop radar
+    try {
+        Invoke-Compose up -d --wait --wait-timeout 60 radar-db
+        $hasTable = Invoke-Compose exec -T radar-db psql -XAt -v ON_ERROR_STOP=1 -U studyflow -d radar -c "SELECT to_regclass('public.radar_tasks') IS NOT NULL"
+        if ($hasTable -eq 't') {
+            $hasTasks = Invoke-Compose exec -T radar-db psql -XAt -v ON_ERROR_STOP=1 -U studyflow -d radar -c "SELECT EXISTS (SELECT 1 FROM public.radar_tasks)"
+            if ($hasTasks -ne 'f') { throw 'Legacy snapshot has no Radar dump. Refusing to restore Identity while Radar contains tasks. Use a five-database snapshot or an isolated clean project.' }
+        } elseif ($hasTable -ne 'f') {
+            throw 'Could not verify the current Radar database.'
+        }
+    } catch {
+        if ($radarWasRunning) { Invoke-Compose start radar }
+        throw
+    }
+    Write-Warning 'Legacy snapshot: Radar has no tasks and its database will not be overwritten.'
+}
+
+Invoke-Compose stop web catalog planning published identity radar
+$dbServices = @($seen | ForEach-Object { "$_-db" })
+Invoke-Compose up -d --wait --wait-timeout 90 @dbServices
 $rollback = Join-Path 'backups' ('before-restore-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 New-Item -ItemType Directory -Path $rollback | Out-Null
 try {
-    foreach ($entry in $manifest.files) {
-        $db = $entry.database
-        $container = "studyflow-$db-db-1"
-        for ($attempt=0; $attempt -lt 30; $attempt++) {
-            docker exec $container pg_isready -U studyflow -d $db | Out-Null
-            if ($LASTEXITCODE -eq 0) { break }
-            Start-Sleep -Seconds 1
-        }
-        CheckExit
-        docker exec $container pg_dump -U studyflow -d $db -Fc -f /tmp/before-restore.dump
-        CheckExit
-        docker cp "${container}:/tmp/before-restore.dump" (Join-Path $rollback "$db.dump")
-        CheckExit
+    foreach ($db in $seen) {
+        Invoke-Compose exec -T "$db-db" pg_dump -U studyflow -d $db -Fc -f /tmp/before-restore.dump
+        Invoke-Compose cp "${db}-db:/tmp/before-restore.dump" (Join-Path $rollback "$db.dump")
     }
-    foreach ($entry in $manifest.files) {
-        $db = $entry.database
-        $container = "studyflow-$db-db-1"
-        docker cp (Join-Path $Folder $entry.file) "${container}:/tmp/restore.dump"
-        CheckExit
-        docker exec $container dropdb -U studyflow --force $db
-        CheckExit
-        docker exec $container createdb -U studyflow $db
-        CheckExit
-        docker exec $container pg_restore --exit-on-error -U studyflow -d $db /tmp/restore.dump
-        CheckExit
+    foreach ($db in $seen) {
+        Invoke-Compose cp (Join-Path $Folder "$db.dump") "${db}-db:/tmp/restore.dump"
+        Invoke-Compose exec -T "$db-db" pg_restore --list /tmp/restore.dump | Out-Null
     }
-} catch { throw "Восстановление остановлено; API остаются выключены. Копии прежних баз: $rollback. $($_.Exception.Message)" }
-docker compose up --build -d
-CheckExit
-docker compose restart web
-CheckExit
-Write-Output "Базы восстановлены. Прежние данные: $rollback. Сайт: http://localhost:8080"
+    foreach ($db in $seen) {
+        Invoke-Compose exec -T "$db-db" dropdb -U studyflow --force $db
+        Invoke-Compose exec -T "$db-db" createdb -U studyflow $db
+        Invoke-Compose exec -T "$db-db" pg_restore --exit-on-error -U studyflow -d $db /tmp/restore.dump
+    }
+} catch { throw "Restore stopped; API services remain stopped. Rollback dumps: $rollback. $($_.Exception.Message)" }
+Invoke-Compose up --build -d
+Invoke-Compose restart web
+Write-Output "Databases restored. Rollback dumps: $rollback"

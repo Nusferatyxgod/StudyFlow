@@ -178,15 +178,20 @@ jobs:
         timeout-minutes: 8
         run: |
           backup="$(mktemp -d)/backup"
+          for _ in $(seq 1 30); do
+            if docker compose -p studyflow-first-run-ci exec -T radar-db psql -U studyflow -d radar -Atc "SELECT to_regclass('public.radar_tasks') IS NOT NULL" | grep -qx t; then break; fi
+            sleep 2
+          done
           python3 scripts/backup_databases.py --project-name studyflow-first-run-ci --output "$backup"
           python3 scripts/verify_database_backup.py "$backup"
           python3 - "$backup/restore-verification.json" <<'PY'
           import json, sys
           from pathlib import Path
           report = {entry["database"]: entry for entry in json.loads(Path(sys.argv[1]).read_text())}
-          assert set(report) == {"catalog", "planning", "published", "identity"}
+          assert set(report) == {"catalog", "planning", "published", "identity", "radar"}
           assert all(entry["restored"] and entry["tables"] for entry in report.values())
           assert report["identity"]["tables"]["users"] >= 3
+          assert "radar_tasks" in report["radar"]["tables"]
           PY
       - if: always()
         run: docker compose -p studyflow-first-run-ci logs && docker compose -p studyflow-first-run-ci down
