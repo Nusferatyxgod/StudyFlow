@@ -116,6 +116,20 @@ export default function DeadlineRadar({ token, today, ref }: { token: string; to
     } catch (e) { setActionError(errorMessage(e)) }
     finally { setBusy(false) }
   }
+  async function postpone(task: Task) {
+    if (busy || task.completed || task.dueDate > today || editing?.id === task.id || deleting?.id === task.id) return
+    setBusy(true); setActionError(''); setMessage('')
+    try {
+      const { title, subject, completed } = task
+      const updated = await api<Task>(endpoint + '/' + task.id,
+        { method: 'PUT', body: JSON.stringify({ title, subject, dueDate: tomorrow, completed }) }, token)
+      setTasks(rows => rows.map(item => item.id === updated.id ? updated : item))
+      if (filter === 'today' || filter === 'overdue') setFilter(current => current === filter ? 'week' : current)
+      setMessage('«' + updated.title + '»: срок перенесён на завтра.')
+      requestAnimationFrame(() => heading.current?.focus())
+    } catch (e) { setActionError(errorMessage(e)) }
+    finally { setBusy(false) }
+  }
   async function remove() {
     if (busy || !deleting) return
     setBusy(true); setActionError('')
@@ -138,7 +152,7 @@ export default function DeadlineRadar({ token, today, ref }: { token: string; to
     {loading && <p role="status">Загружаем задачи…</p>}
     {loadError && <div role="alert"><p>{loadError}</p><button type="button" onClick={() => { setLoading(true); setLoadError(''); setRetry(i => i + 1) }}>Повторить</button></div>}
     {actionError && <p role="alert">{actionError}</p>}
-    <span className="sr-only" role="status">{message}</span>
+    <p className={'radar-feedback' + (message ? '' : ' sr-only')} role="status">{message}</p>
     {formOpen && <form className="radar-form" onSubmit={save} aria-label={editing ? 'Правка задачи' : 'Новая задача'}>
       <fieldset disabled={busy}>
         <label>Название<input ref={titleField} value={draft.title} maxLength={120} required onChange={e => setDraft({ ...draft, title: e.target.value })} placeholder="Например, сдать лабу 6" /></label>
@@ -166,6 +180,9 @@ export default function DeadlineRadar({ token, today, ref }: { token: string; to
         </div>
         <div className="radar-actions">
           <button type="button" disabled={busy} onClick={() => void toggle(task)}>{task.completed ? 'Вернуть' : 'Сдано'}<span className="sr-only">{' ' + task.title}</span></button>
+          {!task.completed && task.dueDate <= today && <button type="button"
+            disabled={busy || editing?.id === task.id || deleting?.id === task.id}
+            onClick={() => void postpone(task)}>На завтра<span className="sr-only">{': ' + task.title}</span></button>}
           <button type="button" disabled={busy} onClick={() => openForm(task)}>Изменить<span className="sr-only">{' ' + task.title}</span></button>
           <button type="button" disabled={busy} onClick={() => { setDeleting(task); setActionError('') }}>Удалить<span className="sr-only">{' ' + task.title}</span></button>
         </div>
