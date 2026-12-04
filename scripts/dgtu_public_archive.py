@@ -1,4 +1,4 @@
-"""Export, verify and optionally load a sanitized DGTU schedule into a fresh local test instance."""
+"""Export, verify and optionally load only public DGTU timetable fields into a fresh local instance."""
 import argparse
 import collections
 import datetime as dt
@@ -19,6 +19,7 @@ LIMIT = 500_000
 SAFE_CONTACT = re.compile(r'(?i)[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}|(?:\+7|8)[\s(-]*\d{3}[\s)-]*\d{3}[\s-]*\d{2}[\s-]*\d{2}|https?://')
 LESSON_KEYS = {'id','group','day','date','startsAt','endsAt','subject','teacher','room','participants','weekType','pairNumber','isReplacement'}
 TEACHER_LABEL = re.compile(r'Преподаватель [0-9]{4,}')
+SOURCE_WEEK = re.compile(r'[0-9]{1,3}')
 def line(value):
     return (json.dumps(value, ensure_ascii=False, separators=(',', ':')) + '\n').encode('utf-8')
 
@@ -28,7 +29,7 @@ def safe(value):
         return ''
     return value
 
-def export(source, output):
+def export(source, output, keep_teacher_names=False):
     if not source.is_file() or output.exists():
         raise ValueError('Input must be an existing SQLite file and output must not exist')
     with sqlite3.connect(source.resolve().as_uri()+'?mode=ro&immutable=1', uri=True) as db:
@@ -42,7 +43,7 @@ def export(source, output):
         with output.open('xb') as raw, gzip.GzipFile(filename='', mode='wb', fileobj=raw, mtime=0) as pack:
             pack.write(line({'schema':SCHEMA,'source':'https://edu.donstu.ru/','snapshotDate':'2026-11-09',
                              'rowCount':count,'firstDate':start[:10],'lastDate':end[:10],'groups':groups,
-                             'timeZone':'Europe/Moscow','teachersAnonymized':True}))
+                             'timeZone':'Europe/Moscow','teachersAnonymized':not keep_teacher_names}))
             query=('select group_id,date_source,starts_at_source,ends_at_source,subject_source,teacher_full_name_source,'
                    'teacher_source,room_source,subgroup_source,week_type_source,pair_number_source,replacement_source '
                    'from lessons order by group_id,source_index')
@@ -50,11 +51,11 @@ def export(source, output):
                 group=groups_by_id[gid]
                 date=dt.date.fromisoformat(date[:10]).isoformat()
                 teacher=(full or teacher or '').strip()
-                label=f'Преподаватель {teachers.setdefault(teacher, len(teachers)+1):04d}' if teacher else ''
+                label = safe(teacher) if keep_teacher_names else (f'Преподаватель {teachers.setdefault(teacher, len(teachers)+1):04d}' if teacher else '')
                 pack.write(line({'id':n,'group':group,'day':date,'date':date,'startsAt':start,'endsAt':end,
                     'subject':safe(subject),'teacher':label,'room':safe(room),
                     'participants':[{'group':group,'subgroup':int(sub) if sub and sub.isdecimal() else 0}],
-                    'weekType':week if week in (None,'0','1','2') else None,
+                    'weekType':week if week is not None and SOURCE_WEEK.fullmatch(week) else None,
                     'pairNumber':int(pair) if pair and pair.isdecimal() else None,'isReplacement':repl=='true'}))
     return verify(output)
 
@@ -64,16 +65,23 @@ def verify(archive, target=None):
     with gzip.open(archive, 'rb') as packed:
         header = json.loads(packed.readline(1024*1024))
         fields = {'schema','source','snapshotDate','rowCount','firstDate','lastDate','groups','timeZone','teachersAnonymized'}
-        if set(header)!=fields or header['schema']!=SCHEMA or header['timeZone']!='Europe/Moscow' or header['teachersAnonymized'] is not True:
+        if set(header)!=fields or header['schema']!=SCHEMA or header['timeZone']!='Europe/Moscow' or type(header['teachersAnonymized']) is not bool or header['source']!='https://edu.donstu.ru/':
             raise ValueError('Invalid archive header')
         groups = header['groups']
         if not 0 < header['rowCount'] <= LIMIT or not 0 < len(groups) <= 5000 or len(set(groups))!=len(groups) or any(not 0<len(g)<=150 or safe(g)!=g for g in groups):
             raise ValueError('Invalid groups or row count')
         group_set = set(groups)
+        anonymous = header['teachersAnonymized']
         if target is not None:
-            prefix = {'revision':1,'baseRevision':0,'timeZone':header['timeZone'],'groups':groups,'notice':'Архив ДГТУ от 09.11.2026. Преподаватели обезличены.'}
+            date = dt.date.fromisoformat(header['snapshotDate'])
+            notice = f'Архив ДГТУ от {date:%d.%m.%Y}. Не обновляется автоматически.'
+            if anonymous: notice += ' Преподаватели обезличены.'
+            prefix = {'revision':1,'baseRevision':0,'timeZone':header['timeZone'],'groups':groups,'notice':notice}
             target.write(line(prefix).strip()[:-1]+b',"lessons":[')
         seen = collections.Counter()
+        teacher_labels = set()
+        rows_with_teacher = 0
+        replacements = 0
         first, last = '9999-12-31','0001-01-01'
         count = 0
         while raw := packed.readline(16_384):
@@ -88,14 +96,18 @@ def verify(archive, target=None):
             if (not isinstance(persons,list) or len(persons)!=1 or set(persons[0])!={'group','subgroup'}
                 or persons[0]['group']!=group or not isinstance(persons[0]['subgroup'],int) or persons[0]['subgroup']<0):
                 raise ValueError(f'Invalid participants in row {count}')
-            if teacher and not TEACHER_LABEL.fullmatch(teacher) or any(len(lesson[k])>2000 or safe(lesson[k])!=lesson[k] for k in ('subject','room')):
+            if (anonymous and teacher and not TEACHER_LABEL.fullmatch(teacher)) or any(len(lesson[k])>2000 or safe(lesson[k])!=lesson[k] for k in ('subject','room','teacher')):
                 raise ValueError(f'Non-public detail in row {count}')
             day=dt.date.fromisoformat(lesson['date']).isoformat()
             if lesson['day']!=day or len(lesson['startsAt'])!=5 or len(lesson['endsAt'])!=5 or not dt.time.fromisoformat(lesson['startsAt'])<dt.time.fromisoformat(lesson['endsAt']):
                 raise ValueError(f'Invalid date or time in row {count}')
-            if lesson['weekType'] not in (None,'0','1','2') or type(lesson['isReplacement']) is not bool or not (lesson['pairNumber'] is None or type(lesson['pairNumber']) is int):
+            if (lesson['weekType'] is not None and not SOURCE_WEEK.fullmatch(lesson['weekType'])) or type(lesson['isReplacement']) is not bool or not (lesson['pairNumber'] is None or type(lesson['pairNumber']) is int):
                 raise ValueError(f'Unexpected lesson detail in row {count}')
             first=min(first,day);last=max(last,day);seen[group]+=1
+            if teacher:
+                teacher_labels.add(teacher)
+                rows_with_teacher += 1
+            replacements += lesson['isReplacement']
             if target is not None:
                 if count>1:target.write(b',')
                 target.write(raw.rstrip(b'\n'))
@@ -105,7 +117,8 @@ def verify(archive, target=None):
     with archive.open('rb') as raw:
         sha=hashlib.file_digest(raw,'sha256').hexdigest()
     return {'rows':count,'groups':len(groups),'groupsWithLessons':len(seen),'firstDate':first,'lastDate':last,
-            'bytes':archive.stat().st_size,'sha256':sha}
+            'bytes':archive.stat().st_size,'sha256':sha,'teachersAnonymized':anonymous,
+            'teacherLabels':len(teacher_labels),'rowsWithTeacher':rows_with_teacher,'replacements':replacements}
 
 def seed(archive, port, key):
     if not key or len(key)<32:
@@ -138,11 +151,12 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     sub=parser.add_subparsers(dest='operation',required=True)
     p=sub.add_parser('export');p.add_argument('source',type=Path);p.add_argument('output',type=Path)
+    p.add_argument('--keep-teacher-names', action='store_true', help='Keep names visible in the group timetable; never copy contact or user fields')
     p=sub.add_parser('verify');p.add_argument('archive',type=Path,nargs='?',default=ARCHIVE)
     p=sub.add_parser('seed');p.add_argument('archive',type=Path,nargs='?',default=ARCHIVE)
     p.add_argument('--port',required=True,type=int);p.add_argument('--fresh-local',action='store_true',required=True)
     args=parser.parse_args()
-    if args.operation=='export':result=export(args.source,args.output)
+    if args.operation=='export':result=export(args.source,args.output,args.keep_teacher_names)
     elif args.operation=='verify':result=verify(args.archive)
     else:result=seed(args.archive,args.port,os.getenv('PUBLICATION_KEY'))
     print(json.dumps(result,ensure_ascii=False),flush=True)
