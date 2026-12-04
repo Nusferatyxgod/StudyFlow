@@ -1,0 +1,15 @@
+.teacher-admin__layout { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; align-items: start; }
+.teacher-admin__card { min-width: 0; overflow-wrap: anywhere; }
+.teacher-admin fieldset { display: grid; gap: .6rem; min-width: 0; }
+.teacher-admin label { display: grid; gap: .25rem; }
+.teacher-admin label input { width: 100%; min-width: 0; box-sizing: border-box; }
+.teacher-admin__scope { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) auto; align-items: end; gap: .35rem; }
+.teacher-admin__actions { display: flex; gap: .5rem; flex-wrap: wrap; }
+.teacher-admin__list { list-style: none; padding: 0; }
+.teacher-admin__list > li { border-top: 1px solid currentColor; padding: .7rem 0; }
+@media (max-width: 760px) {
+  .teacher-admin__layout { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 450px) {
+  .teacher-admin__scope { grid-template-columns: minmax(0, 1fr); }
+}

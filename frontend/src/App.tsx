@@ -7,11 +7,11 @@ import { mondayOf } from './academicWeek'
 import { MonthCalendar } from './DatePicker'
 import Accessibility from './Accessibility'
 
-type Route = 'schedule' | 'planner' | 'catalog' | 'student'
-const paths: Record<Route, string> = { schedule: '/schedule', planner: '/planner', catalog: '/catalog', student: '/student' }
+type Route = 'schedule' | 'planner' | 'catalog' | 'student' | 'admin'
+const paths: Record<Route, string> = { schedule: '/schedule', planner: '/planner', catalog: '/catalog', student: '/student', admin: '/admin' }
 function routeFromLocation(): Route {
   const path = window.location.pathname.replace(/\/+$/, '')
-  return path === paths.planner ? 'planner' : path === paths.catalog ? 'catalog' : path === paths.student ? 'student' : 'schedule'
+  return path === paths.planner ? 'planner' : path === paths.catalog ? 'catalog' : path === paths.student ? 'student' : path === paths.admin ? 'admin' : 'schedule'
 }
 
 type Lesson = { id: number; group: string; day: string; date?: string; startsAt: string; endsAt: string; subject: string; teacher: string; room: string; participants?: { group: string; subgroup: number }[]; kind?: string; weekType?: string; pairNumber?: number; isReplacement?: boolean; replacementStatus?: string }
@@ -226,8 +226,9 @@ function App() {
   const [restored, setRestored] = useState(false)
   const [sessionError, setSessionError] = useState('')
   const staff = session?.user.role === 'dispatcher' || session?.user.role === 'admin'
+  const admin = session?.user.role === 'admin'
   const view = !session || requestedView === 'schedule' ? requestedView
-    : staff ? requestedView === 'student' ? 'catalog' : requestedView : 'student'
+    : staff ? requestedView === 'student' || (requestedView === 'admin' && !admin) ? 'catalog' : requestedView : 'student'
   const changeSession = useCallback((value: Session | null) => { setSession(value); setSessionError('') }, [])
   const [retry, setRetry] = useState(0)
   const [notice, setNotice] = useState<string | null>(null)
@@ -351,10 +352,11 @@ function App() {
     <header className="site-header"><div className="header-inner"><div className="brand"><span className="brand-mark" aria-hidden="true">S</span><span><strong>StudyFlow</strong><small>Расписание с ясностью</small></span></div><nav aria-label="Основная навигация"><a href={paths.schedule} aria-current={view === 'schedule' ? 'page' : undefined} onClick={event => followRoute(event, 'schedule')}>Расписание</a> {staff ? <>
       <a href={paths.planner} aria-current={view === 'planner' ? 'page' : undefined} onClick={event => followRoute(event, 'planner')}>Составитель</a>
       <a href={paths.catalog} aria-current={view === 'catalog' ? 'page' : undefined} onClick={event => followRoute(event, 'catalog')}>Справочники</a>
+      {admin && <a href={paths.admin} aria-current={view === 'admin' ? 'page' : undefined} onClick={event => followRoute(event, 'admin')}>Преподаватели</a>}
     </> : <a href={paths.student} aria-current={view !== 'schedule' ? 'page' : undefined} onClick={event => followRoute(event, 'student')}>{session ? 'Кабинет' : 'Войти'}</a>}</nav><Accessibility /></div></header>
     <main id="schedule" tabIndex={-1}>
       <div hidden={view === 'schedule'}>
-        <CatalogPanel active={view !== 'schedule'} section={view === 'planner' ? 'planning' : view === 'student' ? 'student' : 'catalog'} session={session} restored={restored} sessionError={sessionError} setSession={changeSession} onOpenSchedule={group => { if (group) changeFilter(() => { setKind('groups'); setSavedGroups([group]); setResourceSearch(''); setQuery(''); setFrom(''); setTo(''); setQuickPeriod('all') }); openRoute('schedule') }} />
+        <CatalogPanel active={view !== 'schedule'} section={view === 'planner' ? 'planning' : view === 'student' ? 'student' : view === 'admin' ? 'admin' : 'catalog'} session={session} restored={restored} sessionError={sessionError} setSession={changeSession} onOpenSchedule={group => { if (group) changeFilter(() => { setKind('groups'); setSavedGroups([group]); setResourceSearch(''); setQuery(''); setFrom(''); setTo(''); setQuickPeriod('all') }); openRoute('schedule') }} />
       </div>
       <div hidden={view !== 'schedule'}>
       <div className="page-intro"><div><h1 id="schedule-heading" tabIndex={-1}>Расписание занятий<span className="title-dot">.</span></h1><p className="intro-copy">Найди пары по группе, преподавателю или аудитории.</p></div></div>

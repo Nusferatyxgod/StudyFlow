@@ -11,6 +11,7 @@ builder.AddDatabase();
 builder.Services.AddSingleton<PasswordHasher<string>>();
 builder.Services.AddSingleton<Accounts>();
 builder.Services.AddSingleton<TeachingAccounts>();
+builder.Services.AddSingleton<ManagedTeaching>();
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = 429;
@@ -80,13 +81,45 @@ app.MapGet("/api/auth/resume", async Task<IResult> (HttpContext context, Account
     }
     return Results.Ok(new LoginResult(token, session));
 });
-app.MapGet("/api/auth/teaching-scopes", async Task<IResult> (HttpContext context, Accounts accounts, TeachingAccounts teaching, CancellationToken ct) =>
+app.MapGet("/api/auth/teaching-scopes", async Task<IResult> (HttpContext context, Accounts accounts, ManagedTeaching teaching, CancellationToken ct) =>
 {
     context.Response.Headers.CacheControl = "no-store";
     var user = await accounts.GetSessionAsync(context.Request.Headers.Authorization.ToString(), ct);
     if (user is null) return Results.Unauthorized();
     if (user.Role != "teacher") return Results.StatusCode(403);
-    return Results.Ok(teaching.Scopes(user.Login));
+    return Results.Ok(await teaching.Scopes(user, ct));
+});
+var admin = app.MapGroup("/api/auth/admin/teachers").AddEndpointFilter(async (invocation, next) =>
+{
+    var context = invocation.HttpContext;
+    context.Response.Headers.CacheControl = "no-store";
+    var accounts = context.RequestServices.GetRequiredService<Accounts>();
+    var user = await accounts.GetSessionAsync(context.Request.Headers.Authorization.ToString(), context.RequestAborted);
+    if (user is null) return Results.Unauthorized();
+    if (user.Role != "admin") return Results.StatusCode(403);
+    return await next(invocation);
+});
+admin.MapGet("", async (ManagedTeaching teaching, CancellationToken ct) => Results.Ok(await teaching.List(ct)));
+admin.MapPost("", async Task<IResult> (CreateTeacherInput input, ManagedTeaching teaching, TeachingAccounts configured, CancellationToken ct) =>
+{
+    if (!ManagedTeaching.IsLogin(input.Login, out var login))
+        return Results.BadRequest(new { message = "Логин: от 3 до 32 латинских букв, цифр или знаков ._-." });
+    var name = input.DisplayName?.Trim();
+    if (name is not { Length: >= 1 and <= 80 } || name.Any(char.IsControl))
+        return Results.BadRequest(new { message = "Укажите имя до 80 символов." });
+    if (input.Password is not { Length: >= 12 and <= 256 } password || string.IsNullOrWhiteSpace(password))
+        return Results.BadRequest(new { message = "Пароль должен содержать от 12 до 256 символов." });
+    var scopes = ManagedTeaching.Validate(input.Scopes);
+    if (scopes is null) return InvalidScopes();
+    var created = configured.Reserves(login) ? null : await teaching.Create(login,name,password,scopes,ct);
+    return created is null ? Results.Conflict(new { message = "Логин уже занят или зарезервирован." })
+        : Results.Json(created, statusCode: 201);
+});
+admin.MapPut("/{id:int}/scopes", async Task<IResult> (int id, PutTeacherScopes input, ManagedTeaching teaching, CancellationToken ct) =>
+{
+    var scopes = ManagedTeaching.Validate(input.Scopes);
+    if (scopes is null) return InvalidScopes();
+    return await teaching.Update(id,scopes,ct) ? Results.NoContent() : Results.NotFound();
 });
 var studentPreferences = app.MapGroup("/api/auth/student-preferences");
 studentPreferences.MapGet("", async Task<IResult> (HttpContext context, Accounts accounts, CancellationToken ct) =>
@@ -121,6 +154,7 @@ app.MapPost("/api/auth/logout", async Task<IResult> (HttpContext context, Accoun
     return Results.NoContent();
 });
 app.Run();
+static IResult InvalidScopes() => Results.BadRequest(new { message = "Заполните группу и предмет в каждой строке. Максимум 100 назначений." });
 static CookieOptions BrowserSessionOptions(HttpContext context) => new()
 {
     HttpOnly = true, SameSite = SameSiteMode.Strict, Secure = context.Request.IsHttps, Path = "/api/auth", IsEssential = true
@@ -135,7 +169,7 @@ class Accounts(NpgsqlDataSource source, PasswordHasher<string> hasher)
     private readonly string dummyHash = hasher.HashPassword("unknown", Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
     public async Task SeedAsync(IConfiguration configuration)
     {
-        foreach (var (key, login, display, role) in new[] { ("Dispatcher", "dispatcher", "Диспетчер", "dispatcher"), ("Student", "student", "Тестовый студент", "student") })
+        foreach (var (key, login, display, role) in new[] { ("Dispatcher", "dispatcher", "Диспетчер", "dispatcher"), ("Student", "student", "Тестовый студент", "student"), ("Admin", "admin", "Администратор", "admin") })
         {
             var password = configuration[$"Bootstrap:{key}Password"];
             if (string.IsNullOrEmpty(password)) continue;

@@ -1,3 +1,4 @@
+import TeacherAdmin from './TeacherAdmin'
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, ApiError, errorMessage } from './api'
@@ -19,7 +20,7 @@ const emptyData: Data = { rooms: [], groups: [], teachers: [], subjects: [], equ
 function blank(): Draft { return { name: '', capacity: '', roomType: '', studentCount: '', code: '', equipmentIds: [], teacherIds: [], expectedTeacherIds: [], equipmentKnown: false } }
 
 export default function CatalogPanel({ active, section, session, restored, sessionError, setSession, onOpenSchedule }: {
-  active: boolean; section: 'catalog' | 'planning' | 'student'; session: Session | null; restored: boolean; sessionError: string
+  active: boolean; section: 'catalog' | 'planning' | 'student' | 'admin'; session: Session | null; restored: boolean; sessionError: string
   setSession: (session: Session | null) => void; onOpenSchedule: (group?: string) => void
 }) {
   const student = session?.user.role === 'student'
@@ -45,7 +46,7 @@ export default function CatalogPanel({ active, section, session, restored, sessi
   const [teacherPage, setTeacherPage] = useState(1)
   const canEdit = session?.user.role === 'dispatcher' || session?.user.role === 'admin'
   useEffect(() => {
-    if (!session || !active || !canEdit || section === 'student') return
+    if (!session || !active || !canEdit || section === 'student' || section === 'admin') return
     const controller = new AbortController()
     Promise.all(kinds.map(async k => [k, await api<Entry[]>(`/api/catalog/${k}`, { signal: controller.signal }, session.token)] as const))
       .then(entries => { setData(Object.fromEntries(entries) as Data); setLoading(false) })
@@ -136,11 +137,11 @@ export default function CatalogPanel({ active, section, session, restored, sessi
   const teacherPages = Math.max(1, Math.ceil(matchingTeachers.length / 25))
   const visibleTeacherPage = Math.min(teacherPage, teacherPages)
   return <section aria-labelledby="catalog-title" className="catalog">
-    <h1 id="catalog-title">{teacher ? 'Кабинет преподавателя' : student ? 'Кабинет студента' : canEdit ? (section === 'planning' ? 'Составитель расписания' : 'Справочники') : 'Вход в StudyFlow'}</h1>
-    {!student && <p>{teacher ? 'Выдавайте ДЗ своим группам и проверяйте нагрузку перед публикацией.' : canEdit ? (section === 'planning' ? 'Готовьте черновик и публикуйте расписание.' : 'Управляйте аудиториями, группами и другими данными для составителя.') : 'Войдите в свой кабинет. Опубликованное расписание доступно без входа.'}</p>}
+    <h1 id="catalog-title">{section === 'admin' && session?.user.role === 'admin' ? 'Управление преподавателями' : teacher ? 'Кабинет преподавателя' : student ? 'Кабинет студента' : canEdit ? (section === 'planning' ? 'Составитель расписания' : 'Справочники') : 'Вход в StudyFlow'}</h1>
+    {section !== 'admin' && !student && <p>{teacher ? 'Выдавайте ДЗ своим группам и проверяйте нагрузку перед публикацией.' : canEdit ? (section === 'planning' ? 'Готовьте черновик и публикуйте расписание.' : 'Управляйте аудиториями, группами и другими данными для составителя.') : 'Войдите в свой кабинет. Опубликованное расписание доступно без входа.'}</p>}
     {(error || sessionError) && <p role="alert" className="error">{error || sessionError}</p>}
     <p role="status" aria-live="polite">{message}</p>
-    {!restored ? <p role="status">Проверяем вход…</p> : !session ? register ? <form onSubmit={registerStudent} className="card">
+    {!restored ? <p role="status">Проверяем вход…</p> : !session ? register && section !== 'admin' ? <form onSubmit={registerStudent} className="card">
       <h2>Регистрация студента</h2>
       <p>Это отдельная учётная запись StudyFlow. Пароль от ДГТУ не нужен.</p>
       <label htmlFor="student-name">Имя</label><input id="student-name" autoComplete="name" value={displayName} onChange={e => setDisplayName(e.target.value)} required maxLength={80} disabled={busy} />
@@ -155,11 +156,12 @@ export default function CatalogPanel({ active, section, session, restored, sessi
       <label htmlFor="login">Логин</label><input id="login" autoComplete="username" value={login} onChange={e => setLogin(e.target.value)} required maxLength={100} disabled={busy} />
       <label htmlFor="password">Пароль</label><input id="password" type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} required maxLength={256} disabled={busy} />
       <button type="submit" disabled={busy}>{busy ? 'Входим…' : 'Войти'}</button>
-      <button type="button" disabled={busy} onClick={() => switchAuthMode(true)}>Регистрация студента</button>
+      {section !== 'admin' && <button type="button" disabled={busy} onClick={() => switchAuthMode(true)}>Регистрация студента</button>}
     </form> : <>
-      <div className="toolbar"><p>{session.user.displayName} · {teacher ? 'Преподаватель' : canEdit ? 'Диспетчер' : 'Студент'}</p><button onClick={signOut} disabled={busy}>Выйти</button></div>
+      <div className="toolbar"><p>{session.user.displayName} · {teacher ? 'Преподаватель' : session.user.role === 'admin' ? 'Администратор' : canEdit ? 'Диспетчер' : 'Студент'}</p><button onClick={signOut} disabled={busy}>Выйти</button></div>
       {student && active && <StudentProfile key={session.user.id} displayName={session.user.displayName} token={session.token} onOpenSchedule={onOpenSchedule} />}
       {teacher && active && <TeacherHomework key={session.user.id} token={session.token} />}
+      {session.user.role === 'admin' && active && section === 'admin' && <TeacherAdmin token={session.token} />}
       {canEdit && active && section === 'planning' && <PlanningPanel session={session} data={data} loadingCatalog={loading} onCatalogApplied={reload} />}
       {canEdit && active && section === 'catalog' && <div>
       <nav aria-label="Справочники" className="tabs">{kinds.map(k => <button key={k} aria-pressed={kind === k} disabled={busy} onClick={() => { setKind(k); reset(); setSearch(''); setPage(1); setError(''); setMessage('') }}>{labels[k]}</button>)}</nav>
