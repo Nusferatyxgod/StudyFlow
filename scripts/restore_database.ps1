@@ -33,18 +33,19 @@ function Invoke-Compose {
 }
 
 if ($seen -cnotcontains 'radar') {
-    # Old Identity dumps can reuse a numeric student ID. Never leave current tasks
-    # attached to a restored, potentially different student account.
+    # Old Identity dumps can reuse numeric account IDs. Keep the matching Radar dump.
     $radarWasRunning = [bool](Invoke-Compose ps --status running -q radar)
     Invoke-Compose stop radar
     try {
         Invoke-Compose up -d --wait --wait-timeout 60 radar-db
-        $hasTable = Invoke-Compose exec -T radar-db psql -XAt -v ON_ERROR_STOP=1 -U studyflow -d radar -c "SELECT to_regclass('public.radar_tasks') IS NOT NULL"
-        if ($hasTable -eq 't') {
-            $hasTasks = Invoke-Compose exec -T radar-db psql -XAt -v ON_ERROR_STOP=1 -U studyflow -d radar -c "SELECT EXISTS (SELECT 1 FROM public.radar_tasks)"
-            if ($hasTasks -ne 'f') { throw 'Legacy snapshot has no Radar dump. Refusing to restore Identity while Radar contains tasks. Use a five-database snapshot or an isolated clean project.' }
-        } elseif ($hasTable -ne 'f') {
-            throw 'Could not verify the current Radar database.'
+        foreach ($table in @('radar_tasks','radar_assignments')) {
+            $hasTable = Invoke-Compose exec -T radar-db psql -XAt -v ON_ERROR_STOP=1 -U studyflow -d radar -c "SELECT to_regclass('public.$table') IS NOT NULL"
+            if ($hasTable -eq 't') {
+                $hasRows = Invoke-Compose exec -T radar-db psql -XAt -v ON_ERROR_STOP=1 -U studyflow -d radar -c "SELECT EXISTS (SELECT 1 FROM public.$table)"
+                if ($hasRows -ne 'f') { throw 'Legacy snapshot has no Radar dump. Refusing to restore Identity while Radar contains tasks or assignments. Use a five-database snapshot or an isolated clean project.' }
+            } elseif ($hasTable -ne 'f') {
+                throw 'Could not verify the current Radar database.'
+            }
         }
     } catch {
         if ($radarWasRunning) { Invoke-Compose start radar }

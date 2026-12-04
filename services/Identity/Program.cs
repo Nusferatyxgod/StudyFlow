@@ -10,6 +10,7 @@ builder.Services.AddProblemDetails();
 builder.AddDatabase();
 builder.Services.AddSingleton<PasswordHasher<string>>();
 builder.Services.AddSingleton<Accounts>();
+builder.Services.AddSingleton<TeachingAccounts>();
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = 429;
@@ -27,14 +28,15 @@ app.UseRateLimiter();
 app.MapDatabaseHealth();
 await app.MigrateAsync(typeof(Accounts).Assembly);
 await app.Services.GetRequiredService<Accounts>().SeedAsync(builder.Configuration);
-app.MapPost("/api/auth/register", async Task<IResult> (RegisterInput input, Accounts accounts, HttpContext context, CancellationToken ct) =>
+await app.Services.GetRequiredService<TeachingAccounts>().SeedAsync();
+app.MapPost("/api/auth/register", async Task<IResult> (RegisterInput input, Accounts accounts, TeachingAccounts teaching, HttpContext context, CancellationToken ct) =>
 {
     context.Response.Headers.CacheControl = "no-store";
     var login = input.Login?.Trim().ToLowerInvariant();
     var displayName = input.DisplayName?.Trim();
     if (login is null || login.Length is < 3 or > 32 || !Regex.IsMatch(login, @"\A[a-z0-9][a-z0-9_.-]*\z", RegexOptions.CultureInvariant))
         return Results.BadRequest(new { message = "Логин: 3–32 символа, латинские буквы, цифры, точка, дефис или подчёркивание. Первый символ — буква или цифра." });
-    if (login is "admin" or "dispatcher" or "student")
+    if (login is "admin" or "dispatcher" or "student" || teaching.Reserves(login))
         return Results.Conflict(new { message = "Этот логин недоступен." });
     if (string.IsNullOrWhiteSpace(displayName) || displayName.Length > 80 || displayName.Any(char.IsControl))
         return Results.BadRequest(new { message = "Укажите имя длиной до 80 символов." });
@@ -77,6 +79,14 @@ app.MapGet("/api/auth/resume", async Task<IResult> (HttpContext context, Account
         return Results.Unauthorized();
     }
     return Results.Ok(new LoginResult(token, session));
+});
+app.MapGet("/api/auth/teaching-scopes", async Task<IResult> (HttpContext context, Accounts accounts, TeachingAccounts teaching, CancellationToken ct) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    var user = await accounts.GetSessionAsync(context.Request.Headers.Authorization.ToString(), ct);
+    if (user is null) return Results.Unauthorized();
+    if (user.Role != "teacher") return Results.StatusCode(403);
+    return Results.Ok(teaching.Scopes(user.Login));
 });
 var studentPreferences = app.MapGroup("/api/auth/student-preferences");
 studentPreferences.MapGet("", async Task<IResult> (HttpContext context, Accounts accounts, CancellationToken ct) =>

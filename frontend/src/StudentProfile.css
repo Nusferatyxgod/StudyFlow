@@ -60,3 +60,11 @@
 .student-day-agenda__info > span { width: fit-content; color: #4a5871; font-size: .83em; }
 .student-day-agenda__info > .lesson-cancelled, .student-day-agenda__info > .lesson-replacement { padding: 2px 6px; border-radius: 6px; }
 .student-agenda-task { grid-column: 2; justify-self: start; padding: .3rem .6rem; font-size: .82em; }
+
+.homework-layout .radar-form :is(select, textarea) { width: 100%; min-width: 0; box-sizing: border-box; }
+.homework-layout .radar-form textarea { font: inherit; color: inherit; padding: .55rem .65rem; border: 1px solid #cbd3e5; border-radius: .6rem; resize: vertical; }
+.homework-load { padding: .7rem; border-radius: .65rem; background: #eff6f4; overflow-wrap: anywhere; }
+.homework-load--heavy { background: #fff5e4; }
+.homework-load p { margin: .35rem 0; }
+.homework-instructions { margin: .25rem 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.group-homework { grid-column: 1 / -1; }

@@ -6,6 +6,7 @@ import { lessonKindLabel } from './lessonKind'
 
 type Kind = 'rooms' | 'groups' | 'teachers' | 'subjects' | 'equipment'
 import StudentProfile from './StudentProfile'
+import TeacherHomework from './TeacherHomework'
 
 type Entry = { id: number; name: string; capacity: number | null; roomType: string | null; studentCount: number | null; code: string | null; equipmentIds: number[]; subjectIds: number[]; teacherIds?: number[]; equipmentKnown: boolean; characteristics?: { status: string; reason: string; fields: string[]; computerCount: number | null; profile: string | null; evidence?: { field: string; value: string; sourceUrl: string; checkedOn: string }[] | null; requirements: { kind: string; equipment: string[]; software: string | null }[] | null } | null }
 export type Data = Record<Kind, Entry[]>
@@ -23,6 +24,7 @@ export default function CatalogPanel({ active, section: requestedSection, onSect
   const [session, setSession] = useState<Session | null>(null)
   const [restored, setRestored] = useState(false)
   const student = session?.user.role === 'student'
+  const teacher = session?.user.role === 'teacher'
   const section = student && requestedSection === 'planning' ? 'student' : requestedSection
   const [register, setRegister] = useState(false)
   const [displayName, setDisplayName] = useState('')
@@ -56,7 +58,7 @@ export default function CatalogPanel({ active, section: requestedSection, onSect
     return () => controller.abort()
   }, [active, restored])
   useEffect(() => {
-    if (!session || !active || section === 'student') return
+    if (!session || !active || section === 'student' || teacher) return
     const controller = new AbortController()
     Promise.all(kinds.map(async k => [k, await api<Entry[]>(`/api/catalog/${k}`, { signal: controller.signal }, session.token)] as const))
       .then(entries => { setData(Object.fromEntries(entries) as Data); setLoading(false) })
@@ -66,7 +68,7 @@ export default function CatalogPanel({ active, section: requestedSection, onSect
         if (e instanceof ApiError && e.status === 401) { setSession(null); setData(emptyData) }
       })
     return () => controller.abort()
-  }, [session, active, refresh, section])
+  }, [session, active, refresh, section, teacher])
   function reset() { setDraft(blank()); setEditing(null); setDeleting(null); setTeacherSearch(''); setTeacherPage(1) }
   function reload() { setLoading(true); setError(''); setRefresh(value => value + 1) }
   function failure(e: unknown) {
@@ -147,8 +149,8 @@ export default function CatalogPanel({ active, section: requestedSection, onSect
   const teacherPages = Math.max(1, Math.ceil(matchingTeachers.length / 25))
   const visibleTeacherPage = Math.min(teacherPage, teacherPages)
   return <section aria-labelledby="catalog-title" className="catalog">
-    <h1 id="catalog-title">{(student || section === 'student') ? 'Кабинет студента' : session ? (section === 'planning' ? 'Составитель расписания' : 'Рабочее пространство') : 'Справочники и вход'}</h1>
-    <p>{session?.user.role === 'student' ? 'Опубликованные занятия доступны и без входа.' : session ? 'Управляйте данными и создавайте расписание в одном месте.' : 'Войдите в StudyFlow или создайте учётную запись студента.'}</p>
+    <h1 id="catalog-title">{teacher ? 'Кабинет преподавателя' : (student || section === 'student') ? 'Кабинет студента' : session ? (section === 'planning' ? 'Составитель расписания' : 'Рабочее пространство') : 'Справочники и вход'}</h1>
+    <p>{teacher ? 'Выдавайте ДЗ своим группам и проверяйте нагрузку перед публикацией.' : session?.user.role === 'student' ? 'Опубликованные занятия доступны и без входа.' : session ? 'Управляйте данными и создавайте расписание в одном месте.' : 'Войдите в StudyFlow или создайте учётную запись студента.'}</p>
     {error && <p role="alert" className="error">{error}</p>}
     <p role="status" aria-live="polite">{message}</p>
     {!restored ? <p role="status">Проверяем вход…</p> : !session ? register ? <form onSubmit={registerStudent} className="card">
@@ -169,11 +171,12 @@ export default function CatalogPanel({ active, section: requestedSection, onSect
       <button type="button" disabled={busy} onClick={() => switchAuthMode(true)}>Регистрация студента</button>
     </form> : <>
       {student && active && <StudentProfile key={session.user.id} displayName={session.user.displayName} login={session.user.login} token={session.token} onOpenSchedule={onOpenSchedule} />}
-      {!student && section === 'student' && <p>Личные задачи доступны только в учётной записи студента. Выйдите, чтобы войти как студент.</p>}
-      <div className="toolbar"><p>{session.user.displayName} · {canEdit ? 'Редактирование доступно' : 'Только просмотр'}</p><button onClick={signOut} disabled={busy}>Выйти</button></div>
-      <nav aria-label="Управление"><button aria-pressed={section === 'catalog'} onClick={() => onSectionChange('catalog')}>{student ? 'Справочники' : 'Управление справочниками'}</button> {student && <button aria-pressed={section === 'student'} onClick={() => onSectionChange('student')}>Кабинет</button>} {!student && <button aria-pressed={section === 'planning'} onClick={() => onSectionChange('planning')}>Планирование</button>}</nav>
-      <div hidden={section !== 'planning'}>{session.user.role !== 'student' && section === 'planning' && <PlanningPanel session={session} data={data} loadingCatalog={loading} onCatalogApplied={reload} />}</div>
-      <div hidden={section !== 'catalog'}>
+      {teacher && active && <TeacherHomework key={session.user.id} token={session.token} />}
+      {!teacher && !student && section === 'student' && <p>Личные задачи доступны только в учётной записи студента. Выйдите, чтобы войти как студент.</p>}
+      <div className="toolbar"><p>{session.user.displayName} · {teacher ? 'Преподаватель' : canEdit ? 'Редактирование доступно' : 'Только просмотр'}</p><button onClick={signOut} disabled={busy}>Выйти</button></div>
+      {!teacher && <nav aria-label="Управление"><button aria-pressed={section === 'catalog'} onClick={() => onSectionChange('catalog')}>{student ? 'Справочники' : 'Управление справочниками'}</button> {student && <button aria-pressed={section === 'student'} onClick={() => onSectionChange('student')}>Кабинет</button>} {!student && <button aria-pressed={section === 'planning'} onClick={() => onSectionChange('planning')}>Планирование</button>}</nav>}
+      <div hidden={teacher || section !== 'planning'}>{!teacher && session.user.role !== 'student' && section === 'planning' && <PlanningPanel session={session} data={data} loadingCatalog={loading} onCatalogApplied={reload} />}</div>
+      <div hidden={teacher || section !== 'catalog'}>
       <nav aria-label="Справочники" className="tabs">{kinds.map(k => <button key={k} aria-pressed={kind === k} disabled={busy} onClick={() => { setKind(k); reset(); setSearch(''); setPage(1); setError(''); setMessage('') }}>{labels[k]}</button>)}</nav>
       <div className="toolbar"><h2>{labels[kind]}</h2><button onClick={reload} disabled={busy || loading}>Обновить справочники</button></div>
       <p role="status">{loading ? 'Загружаем справочники…' : ''}</p>
