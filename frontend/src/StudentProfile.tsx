@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from 'react'
 import { api, errorMessage } from './api'
-import DeadlineRadar, { addDays } from './DeadlineRadar'
+import { addDays } from './DeadlineRadar'
 import { GroupHomework } from './TeacherHomework'
 import './StudentProfile.css'
 
@@ -132,13 +132,7 @@ export default function StudentProfile({ displayName, token, onOpenSchedule }: S
         </details>}
         <button type="button" className="student-schedule-link" onClick={() => onOpenSchedule(group ?? undefined)}>Открыть расписание</button>
       </section>
-      <div className="student-work">
-        <GroupHomework key={group ?? ''} token={token} group={group} today={today} />
-        <details className="student-pane student-notes">
-          <summary>Личные заметки</summary>
-          <DeadlineRadar token={token} today={today} />
-        </details>
-      </div>
+      <GroupHomework key={group ?? ''} token={token} group={group} today={today} />
     </div>
   </section>
 }

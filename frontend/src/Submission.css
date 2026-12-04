@@ -1,0 +1,8 @@
+.homework-submission { margin-block: .6rem; padding: .6rem; border: 1px solid currentColor; border-radius: .6rem; overflow-wrap: anywhere; }
+.homework-submission > summary { cursor: pointer; font-weight: 700; }
+.homework-submission > ul { list-style: none; padding: 0; }
+.homework-submission > ul > li { padding-block: .4rem; border-bottom: 1px solid currentColor; }
+.homework-submission input[type='file'] { display: block; width: 100%; margin-top: .2rem; }
+.homework-submission button { max-width: 100%; }
+.homework-submission > p { margin-block: .4rem; }
+html[data-sf-theme='dark'] .homework-submission > summary { color: inherit; }

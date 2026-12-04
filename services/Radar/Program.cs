@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Http.Features;
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
@@ -10,6 +11,13 @@ builder.Services.AddProblemDetails();
 builder.AddDatabase();
 builder.Services.AddSingleton<RadarStore>();
 builder.Services.AddSingleton<AssignmentStore>();
+builder.Services.AddSingleton<SubmissionStore>();
+builder.Services.Configure<FormOptions>(options =>
+{
+    options.MultipartBodyLengthLimit = SubmissionStore.MaxRequestBytes;
+    options.ValueCountLimit = 8;
+    options.ValueLengthLimit = 1024;
+});
 builder.Services.AddHttpClient("identity", client =>
 {
     client.BaseAddress = new Uri(builder.Configuration["Identity:BaseUrl"] ?? "http://localhost:5104/");
@@ -67,6 +75,47 @@ tasks.MapPut("/group-assignments/{id:int}/progress", async Task<IResult> (int id
         ? Results.NoContent() : Results.NotFound();
 });
 
+const string submissionRoute = "/group-assignments/{id:int}/submission";
+tasks.MapPost(submissionRoute, async Task<IResult> (int id, HttpContext http, IHttpClientFactory clients,
+    SubmissionStore store, CancellationToken ct) =>
+{
+    var (group, failure) = await ReadIdentity<SelectedGroup>(clients, http, "api/auth/student-preferences", ct);
+    if (failure is not null) return failure;
+    if (group!.Group is not { Length: > 0 } name) return Results.NotFound();
+    var mode = await store.Mode(name, id, ct);
+    if (mode is null) return Results.NotFound();
+    if (mode != "file") return InPerson();
+    if (http.Request.ContentLength > SubmissionStore.MaxRequestBytes)
+        return TooLarge();
+    if (http.Request.ContentType?.StartsWith("multipart/form-data;", StringComparison.OrdinalIgnoreCase) != true)
+        return Results.BadRequest(new { message = "Загрузите файл через форму." });
+    var limit = http.Features.Get<IHttpMaxRequestBodySizeFeature>();
+    if (limit is { IsReadOnly: false }) limit.MaxRequestBodySize = SubmissionStore.MaxRequestBytes;
+    IFormCollection form;
+    try { form = await http.Request.ReadFormAsync(ct); }
+    catch (BadHttpRequestException e) when (e.StatusCode == 413) { return TooLarge(); }
+    catch (InvalidDataException) { return Results.BadRequest(new { message = "Не удалось прочитать файл. Максимальный размер — 5 МБ." }); }
+    if (form.Files is not { Count: 1 } || form.Files.GetFile("file") is not { } file ||
+        file.Length == 0 || !SubmissionStore.ValidName(file.FileName))
+        return Results.BadRequest(new { message = "Выберите один непустой файл допустимого формата." });
+    if (file.Length > SubmissionStore.MaxBytes) return TooLarge();
+    using var bytes = new MemoryStream((int)file.Length);
+    await file.CopyToAsync(bytes, ct);
+    var info = await store.Save(name, StudentAccessFilter.User(http), id, file.FileName, bytes.ToArray(), ct);
+    return info is null ? Results.NotFound() : Results.Ok(info);
+});
+tasks.MapGet(submissionRoute, async Task<IResult> (int id, HttpContext http, IHttpClientFactory clients,
+    SubmissionStore store, CancellationToken ct) =>
+{
+    var (group, failure) = await ReadIdentity<SelectedGroup>(clients, http, "api/auth/student-preferences", ct);
+    if (failure is not null) return failure;
+    if (group!.Group is not { Length: > 0 } name) return Results.NotFound();
+    var mode = await store.Mode(name, id, ct);
+    if (mode is null) return Results.NotFound();
+    if (mode != "file") return InPerson();
+    return Download(http, await store.StudentFile(name, StudentAccessFilter.User(http), id, ct));
+});
+
 var teacher = app.MapGroup("/api/radar/teacher").AddEndpointFilterFactory((context, next) =>
     invocation => new StudentAccessFilter(invocation.HttpContext.RequestServices.GetRequiredService<IHttpClientFactory>(), "teacher")
         .InvokeAsync(invocation, next));
@@ -83,6 +132,8 @@ teacher.MapPost("/workload", async Task<IResult> (LoadInput input, HttpContext h
 });
 teacher.MapPost("/assignments", async Task<IResult> (AssignmentInput input, HttpContext http, IHttpClientFactory clients, AssignmentStore store, CancellationToken ct) =>
 {
+    if (input.SubmissionMode is not (null or "in_person" or "file"))
+        return Results.BadRequest(new { message = "Выберите способ сдачи: очно или файлом." });
     if (!TryDue(input.DueDate, input.EstimatedMinutes, MoscowToday(), out var due)) return InvalidDue();
     if (input.Title?.Trim() is not { Length: >= 1 and <= 120 } title || title.Any(char.IsControl) || input.Instructions?.Length > 1200)
         return Results.BadRequest(new { message = "Укажите название до 120 и описание до 1200 символов." });
@@ -95,7 +146,25 @@ teacher.MapPost("/assignments", async Task<IResult> (AssignmentInput input, Http
 teacher.MapDelete("/assignments/{id:int}", async Task<IResult> (int id, HttpContext http, AssignmentStore store, CancellationToken ct) =>
     await store.Withdraw(StudentAccessFilter.User(http), id, ct) ? Results.NoContent() : Results.NotFound());
 
+teacher.MapGet("/assignments/{id:int}/submissions", async Task<IResult> (int id, HttpContext http, SubmissionStore store, CancellationToken ct) =>
+{
+    var list = await store.ForTeacher(StudentAccessFilter.User(http), id, ct);
+    return list is null ? Results.NotFound() : Results.Ok(list);
+});
+teacher.MapGet("/assignments/{id:int}/submissions/{submissionId:int}/file", async Task<IResult> (int id, int submissionId,
+    HttpContext http, SubmissionStore store, CancellationToken ct) =>
+    Download(http, await store.TeacherFile(StudentAccessFilter.User(http), id, submissionId, ct)));
+
 app.Run();
+
+static IResult Download(HttpContext http, StoredFile? file)
+{
+    if (file is null) return Results.NotFound();
+    http.Response.Headers.XContentTypeOptions = "nosniff";
+    return Results.File(file.Content, "application/octet-stream", file.FileName);
+}
+static IResult InPerson() => Results.Conflict(new { message = "Это задание сдаётся очно." });
+static IResult TooLarge() => Results.Json(new { message = "Максимальный размер файла — 5 МБ." }, statusCode: 413);
 
 static DateOnly MoscowToday()
 {

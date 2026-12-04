@@ -5,7 +5,10 @@ const teacherPassword = process.env.RADAR_TEACHER_PASSWORD
 test.skip(!teacherPassword, 'Запускается только на стенде с тестовой учёткой преподавателя')
 
 test('ДЗ преподавателя попадает в Radar и отметка видна только своему студенту', async ({ browser, page, request }) => {
+  page.setDefaultTimeout(7500)
   const title = 'ДЗ по ООП ' + randomUUID().slice(0, 8)
+  const fileTitle = 'ДЗ файлом ' + randomUUID().slice(0, 8)
+  let fileId: number | undefined
   const studentLogin = 'radar-ci-' + randomUUID().slice(0, 8)
   const studentPassword = 'radar-ci-password-' + randomUUID()
   const group = 'ВИС31'
@@ -40,9 +43,27 @@ test('ДЗ преподавателя попадает в Radar и отметк�
     expect((await request.put('/api/auth/student-preferences', { headers: other, data: { group } })).status()).toBe(200)
     expect((await request.delete('/api/radar/teacher/assignments/' + id, { headers })).status()).toBe(403)
 
+    const file = { name: 'reshenie.txt', mimeType: 'text/plain', buffer: Buffer.from('пример решения\n'.repeat(1600)) }
+    const inPersonUpload = await request.post(route + '/' + id + '/submission', { headers, multipart: { file } })
+    expect(inPersonUpload.status()).toBe(409)
+    await page.getByLabel('Название', { exact: true }).fill(fileTitle)
+    await page.getByRole('combobox', { name: 'Как сдавать', exact: true }).selectOption('file')
+    await page.getByRole('button', { name: 'Проверить нагрузку', exact: true }).click()
+    await expect(page.getByText('с новым ДЗ', { exact: false })).toBeVisible()
+    const filePublish = page.waitForResponse(response => response.url().endsWith('/api/radar/teacher/assignments') &&
+      response.request().method() === 'POST')
+    await page.getByRole('button', { name: 'Опубликовать ДЗ', exact: true }).click()
+    const response = await filePublish
+    expect(response.status()).toBe(201)
+    const publishedFileAssignment = await response.json()
+    expect(publishedFileAssignment.submissionMode).toBe('file')
+    fileId = publishedFileAssignment.id
+    const submissionRoute = route + '/' + fileId + '/submission'
+
     const ctx = await browser.newContext({ viewport: { width: 393, height: 860 } })
     try {
       const pupil = await ctx.newPage()
+      pupil.setDefaultTimeout(7500)
       await pupil.goto('/student')
       await pupil.getByLabel('Логин', { exact: true }).fill(studentLogin)
       await pupil.getByLabel('Пароль', { exact: true }).fill(studentPassword)
@@ -64,8 +85,35 @@ test('ДЗ преподавателя попадает в Radar и отметк�
       await expect(assignment).toHaveCount(0)
       await radar.getByRole('button', { name: '7 дней', exact: true }).click()
       await expect(assignment).toBeVisible()
+      const fileAssignment = radar.locator('li').filter({ hasText: fileTitle })
+      await expect(fileAssignment).toBeVisible()
+      await fileAssignment.locator('input[type=file]').setInputFiles(file)
+      const fileUpload = pupil.waitForResponse(r => r.url().endsWith(submissionRoute) && r.request().method() === 'POST')
+      await fileAssignment.getByRole('button', { name: /^(Сдать|Отправить) файл$/ }).click()
+      expect((await fileUpload).status()).toBe(200)
+      await pupil.reload()
+      const teacherList = '/api/radar/teacher/assignments/' + fileId + '/submissions'
+      const list = await request.get(teacherList, { headers: teacher })
+      expect(list.status()).toBe(200)
+      const uploads = await list.json()
+      expect(uploads).toHaveLength(1)
+      expect(uploads[0]).toMatchObject({ fileName: file.name, sizeBytes: file.buffer.length })
+      expect((await request.get(teacherList, { headers })).status()).toBe(403)
+      expect((await request.get(submissionRoute, { headers: other })).status()).toBe(404)
+      const download = await request.get(teacherList + '/' + uploads[0].id + '/file', { headers: teacher })
+      expect(download.ok()).toBeTruthy()
+      expect(download.headers()['content-disposition']).toContain('attachment')
+      expect(download.headers()['x-content-type-options']).toBe('nosniff')
+      expect(await download.body()).toEqual(file.buffer)
+      const submittedCard = page.locator('.radar-list > li').filter({ hasText: fileTitle })
+      await submittedCard.getByText('Сданные работы', { exact: false }).click()
+      await expect(submittedCard.getByText(file.name, { exact: false })).toBeVisible()
+      const saved = page.waitForEvent('download')
+      await submittedCard.getByRole('button', { name: /Скачать/ }).click()
+      expect((await saved).suggestedFilename()).toBe(file.name)
     } finally { await ctx.close() }
   } finally {
+    if (fileId) expect((await request.delete('/api/radar/teacher/assignments/' + fileId, { headers: teacher })).status()).toBe(204)
     expect((await request.delete('/api/radar/teacher/assignments/' + id, { headers: teacher })).status()).toBe(204)
     await request.put('/api/auth/student-preferences', { headers: other, data: { group: null } })
   }

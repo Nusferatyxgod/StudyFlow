@@ -207,7 +207,7 @@ jobs:
           assert set(report) == {"catalog", "planning", "published", "identity", "radar"}
           assert all(entry["restored"] and entry["tables"] for entry in report.values())
           assert report["identity"]["tables"]["users"] >= 3
-          assert {"radar_tasks", "radar_assignments", "radar_assignment_progress"} <= set(report["radar"]["tables"])
+          assert {"radar_tasks", "radar_assignments", "radar_assignment_progress", "radar_assignment_submissions"} <= set(report["radar"]["tables"])
           PY
       - if: always()
         run: docker compose -p studyflow-first-run-ci logs && docker compose -p studyflow-first-run-ci down

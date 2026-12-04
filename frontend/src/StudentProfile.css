@@ -66,9 +66,5 @@
 .homework-load--heavy { background: #fff5e4; }
 .homework-load p { margin: .35rem 0; }
 .homework-instructions { margin: .25rem 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.student-work { display: grid; gap: 14px; min-width: 0; }
 .group-homework { border-inline-start: 4px solid #405aa9; }
 .homework-readonly { color: #4a5871; margin: .35rem 0 .7rem; font-size: .9em; }
-
-.student-notes > summary { cursor: pointer; font-weight: 650; }
-.student-notes > .radar { margin-top: .75rem; }

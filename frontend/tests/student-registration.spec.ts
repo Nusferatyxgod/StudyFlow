@@ -49,7 +49,7 @@ test('Студент регистрируется, входит и не може
   expect((await request.get('/api/auth/session', { headers })).status()).toBe(401)
 })
 
-test('Личный кабинет помнит группу, а личная заметка сохраняется и закрывается', async ({ page, request }) => {
+test('Личный кабинет помнит группу и показывает только задания преподавателей', async ({ page, request }) => {
   const login = 'radar-' + randomUUID().slice(0, 10)
   const password = 'radar-pass-' + randomUUID()
   const displayName = 'Студент Radar'
@@ -66,24 +66,14 @@ test('Личный кабинет помнит группу, а личная з�
   await page.getByRole('searchbox', { name: 'Моя группа' }).fill(preferred)
   await page.getByRole('button', { name: preferred, exact: true }).click()
   await expect(page.getByText('Группа ' + preferred, { exact: true })).toBeVisible()
-  const notes = page.getByText('Личные заметки', { exact: true })
-  await expect(page.getByRole('button', { name: '+ Задача', exact: true })).toBeHidden()
-  await notes.click()
-  await page.getByRole('button', { name: '+ Задача', exact: true }).click()
-  await page.getByLabel('Название', { exact: true }).fill('Сдать лабу 6')
-  await page.getByLabel('Предмет (необязательно)').fill('ООП')
-  await page.getByRole('button', { name: 'Сохранить задачу' }).click()
-  await expect(page.locator('.radar-task__title strong').filter({ hasText: /^Сдать лабу 6$/ })).toBeVisible()
+  await expect(page.getByText('Личные заметки', { exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '+ Задача', exact: true })).toHaveCount(0)
   await page.reload()
   await expect(page.getByText('Группа ' + preferred, { exact: true })).toBeVisible()
-  await notes.click()
-  await expect(page.locator('.radar-task__title strong').filter({ hasText: /^Сдать лабу 6$/ })).toBeVisible()
-  await page.getByRole('button', { name: 'Сдано Сдать лабу 6' }).click()
-  await page.getByRole('button', { name: 'Сданы', exact: true }).click()
-  await expect(page.locator('.radar-task__title strong').filter({ hasText: /^Сдать лабу 6$/ })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Deadline Radar', exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Выйти', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Вход', exact: true })).toBeVisible()
-  await expect(page.locator('.radar-task__title strong').filter({ hasText: /^Сдать лабу 6$/ })).toHaveCount(0)
+  await expect(page.getByRole('region', { name: 'Deadline Radar', exact: true })).toHaveCount(0)
 })
 
 test('Deadline Radar фильтрует официальные задания, а отметку можно снять', async ({ page, request }) => {

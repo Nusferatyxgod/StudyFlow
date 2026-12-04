@@ -1,24 +1,26 @@
 using Npgsql;
 
 sealed record Assignment(int Id, string Group, string Subject, string Title, string Instructions, DateOnly DueDate,
-    int EstimatedMinutes, string TeacherName, bool Completed = false);
+    int EstimatedMinutes, string TeacherName, string SubmissionMode, bool Completed = false, SubmissionInfo? Submission = null);
 sealed record AssignmentInput(string? Group, string? Subject, string? Title, string? Instructions, string? DueDate,
-    int EstimatedMinutes);
+    int EstimatedMinutes, string? SubmissionMode);
 sealed record LoadInput(string? Group, string? Subject, string? DueDate, int EstimatedMinutes);
 sealed record TeachingScope(string Group, string Subject);
 sealed record SelectedGroup(string? Group);
 
 sealed class AssignmentStore(NpgsqlDataSource source)
 {
-    private const string Columns = "id,group_name,subject,title,instructions,due_date,estimated_minutes,teacher_name";
+    private const string Columns = "id,group_name,subject,title,instructions,due_date,estimated_minutes,teacher_name,submission_mode";
     public async Task<List<Assignment>> ForGroup(string group, RadarUser user, CancellationToken ct)
     {
         await using var cmd = source.CreateCommand("""
-            SELECT a.id,a.group_name,a.subject,a.title,a.instructions,a.due_date,a.estimated_minutes,a.teacher_name,
-                   p.assignment_id IS NOT NULL
+            SELECT a.id,a.group_name,a.subject,a.title,a.instructions,a.due_date,a.estimated_minutes,a.teacher_name,a.submission_mode,
+                   p.assignment_id IS NOT NULL,s.file_name,octet_length(s.file_data),s.submitted_at
             FROM radar_assignments a
             LEFT JOIN radar_assignment_progress p
                 ON p.assignment_id=a.id AND p.student_id=$2 AND p.student_login=$3
+            LEFT JOIN radar_assignment_submissions s
+                ON s.assignment_id=a.id AND s.student_id=$2 AND s.student_login=$3
             WHERE a.group_name=$1 ORDER BY a.due_date,a.id
             """);
         cmd.Parameters.AddWithValue(group); cmd.Parameters.AddWithValue(user.Id); cmd.Parameters.AddWithValue(user.Login);
@@ -61,8 +63,8 @@ sealed class AssignmentStore(NpgsqlDataSource source)
             await gate.ExecuteNonQueryAsync(ct);
         }
         await using var cmd = new NpgsqlCommand($"""
-            INSERT INTO radar_assignments(teacher_id,teacher_login,teacher_name,group_name,subject,title,instructions,due_date,estimated_minutes)
-            SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9
+            INSERT INTO radar_assignments(teacher_id,teacher_login,teacher_name,group_name,subject,title,instructions,due_date,estimated_minutes,submission_mode)
+            SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10
             WHERE (SELECT count(*) FROM radar_assignments WHERE teacher_id=$1 AND teacher_login=$2) < 300
             RETURNING {Columns}
             """, connection, tx);
@@ -70,6 +72,7 @@ sealed class AssignmentStore(NpgsqlDataSource source)
         cmd.Parameters.AddWithValue(scope.Group); cmd.Parameters.AddWithValue(scope.Subject);
         cmd.Parameters.AddWithValue(input.Title!.Trim()); cmd.Parameters.AddWithValue(input.Instructions?.Trim() ?? "");
         cmd.Parameters.AddWithValue(due); cmd.Parameters.AddWithValue(input.EstimatedMinutes);
+        cmd.Parameters.AddWithValue(input.SubmissionMode ?? "in_person");
         var saved = (await Read(cmd, ct)).SingleOrDefault();
         await tx.CommitAsync(ct);
         return saved;
@@ -97,7 +100,8 @@ sealed class AssignmentStore(NpgsqlDataSource source)
         var list = new List<Assignment>();
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct)) list.Add(new(reader.GetInt32(0),reader.GetString(1),reader.GetString(2),reader.GetString(3),
-            reader.GetString(4),reader.GetFieldValue<DateOnly>(5),reader.GetInt32(6),reader.GetString(7),reader.FieldCount > 8 && reader.GetBoolean(8)));
+            reader.GetString(4),reader.GetFieldValue<DateOnly>(5),reader.GetInt32(6),reader.GetString(7),reader.GetString(8),reader.FieldCount > 9 && reader.GetBoolean(9),
+            reader.FieldCount > 10 && !reader.IsDBNull(10) ? new(reader.GetString(10),reader.GetInt32(11),reader.GetDateTime(12)) : null));
         return list;
     }
 }
