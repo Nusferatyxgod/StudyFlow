@@ -2,7 +2,7 @@ namespace StudyFlow.Shared;
 using System.Text.Json.Serialization;
 public static class PublicScheduleLimits
 {
-    public const int MaxLessons = 400_000;
+    public const int MaxLessons = 500_000;
     public const long MaxSnapshotBytes = 512L * 1024 * 1024;
 }
 public record LessonInput(int GroupId, int TeacherId, int SubjectId, int RoomId,

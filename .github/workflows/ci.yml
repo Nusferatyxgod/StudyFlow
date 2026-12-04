@@ -16,6 +16,8 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install -r scripts/dgtu-requirements.txt
       - run: python -m unittest discover -s scripts -p 'test_*dgtu*.py'
+      - name: Проверить обезличенный снимок ДГТУ
+        run: python scripts/dgtu_public_archive.py verify
       - name: Проверить обратимую упаковку 500 000 синтетических строк
         run: python scripts/compact_dgtu_scale_check.py --rows 500000
   build:
@@ -201,6 +203,7 @@ jobs:
           path: |
             output/playwright/first-run-publication.png
             output/playwright/student-profile.png
+            output/playwright/student-experiment.png
             output/playwright/dispatcher-week-map.png
             output/playwright/dispatcher-compose-button.png
             output/playwright/dispatcher-draft-move.png
