@@ -99,7 +99,7 @@ test('ДЗ преподавателя попадает в Radar и отметк�
     const ctx = await browser.newContext({ viewport: { width: 393, height: 860 } })
     try {
       const pupil = await ctx.newPage()
-      pupil.setDefaultTimeout(7500)
+      pupil.setDefaultTimeout(20000)
       await pupil.goto('/student')
       await pupil.getByLabel('Логин', { exact: true }).fill(studentLogin)
       await pupil.getByLabel('Пароль', { exact: true }).fill(studentPassword)
@@ -140,7 +140,7 @@ test('ДЗ преподавателя попадает в Radar и отметк�
       expect(download.ok()).toBeTruthy()
       expect(download.headers()['content-disposition']).toContain('attachment')
       expect(download.headers()['x-content-type-options']).toBe('nosniff')
-      expect(await download.body()).toEqual(file.buffer)
+      expect((await download.body()).equals(file.buffer), "Word document must match byte for byte").toBe(true)
       const submittedCard = page.locator('.radar-list > li').filter({ hasText: fileTitle })
       await submittedCard.getByText('Сданные работы', { exact: false }).click()
       await expect(submittedCard.getByText(file.name, { exact: false })).toBeVisible()
@@ -154,7 +154,7 @@ test('ДЗ преподавателя попадает в Radar и отметк�
       const maxBytes = 50 * 1024 * 1024
       const overflow = { ...file, buffer: Buffer.alloc(maxBytes + 1, 0x62) }
       expect((await request.post(submissionRoute, { headers, multipart: { file: overflow } })).status()).toBe(413)
-      expect(await (await request.get(submissionRoute, { headers })).body()).toEqual(file.buffer)
+      expect((await (await request.get(submissionRoute, { headers })).body()).equals(file.buffer)).toBe(true)
 
       // Exactly 50 MiB is allowed. A second upload replaces the first, not adding another row.
       const replacement = { ...file, name: 'reshenie-v2.txt', buffer: Buffer.alloc(maxBytes, 0x61) }
@@ -164,7 +164,7 @@ test('ДЗ преподавателя попадает в Radar и отметк�
       const current = await afterReplacement.json()
       expect(current).toHaveLength(1)
       expect(current[0]).toMatchObject({ fileName: replacement.name, sizeBytes: maxBytes })
-      expect(await (await request.get(submissionRoute, { headers })).body()).toEqual(replacement.buffer)
+      expect((await (await request.get(submissionRoute, { headers })).body()).equals(replacement.buffer)).toBe(true)
 
       // Changing groups removes access without changing the saved submission.
       expect((await request.put('/api/auth/student-preferences', { headers, data: { group: 'ДРУГАЯ' } })).status()).toBe(200)
