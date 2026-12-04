@@ -1,4 +1,4 @@
-import { useEffect, useState, type MouseEvent } from 'react'
+import { useEffect, useId, useRef, useState, type MouseEvent } from 'react'
 import './App.css'
 import CatalogPanel from './CatalogPanel'
 import { lessonKindLabel } from './lessonKind'
@@ -17,13 +17,113 @@ async function getJson<T>(url: string, signal: AbortSignal): Promise<T> {
   if (!response.ok) throw new Error(`HTTP ${response.status}`)
   return response.json() as Promise<T>
 }
-type QuickPeriod = 'all' | 'today' | 'week' | 'custom'
+type QuickPeriod = 'all' | 'today' | 'week' | 'day' | 'custom'
 const savedGroupKey = 'studyflow.schedule.groups'
 function readSavedGroups(): string[] {
   try {
     const stored: unknown = JSON.parse(localStorage.getItem(savedGroupKey) ?? '[]')
     return Array.isArray(stored) ? stored.filter((value): value is string => typeof value === 'string') : []
   } catch { return [] }
+}
+
+const weekDays = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс']
+const monthName = new Intl.DateTimeFormat('ru-RU', { month: 'long', year: 'numeric', timeZone: 'UTC' })
+const fullDayName = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', year: 'numeric', weekday: 'long', timeZone: 'UTC' })
+function moscowToday() {
+  const parts = new Intl.DateTimeFormat('en', { timeZone: 'Europe/Moscow', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date())
+  return ['year', 'month', 'day'].map(type => parts.find(part => part.type === type)?.value).join('-')
+}
+const utcDate = (day: string) => new Date(day + 'T00:00:00Z')
+const isoDay = (date: Date) => date.toISOString().slice(0, 10)
+function shiftDate(day: string, days: number) {
+  const date = utcDate(day)
+  date.setUTCDate(date.getUTCDate() + days)
+  return isoDay(date)
+}
+
+function StudentCalendar({ today, from, to, onDay }: { today: string; from: string; to: string; onDay: (day: string) => void }) {
+  const selected = from && from === to ? from : ''
+  const anchor = from || today
+  const week = isoDay(mondayOf(anchor))
+  const id = useId()
+  const shell = useRef<HTMLDivElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const [open, setOpen] = useState(false)
+  const [month, setMonth] = useState(anchor.slice(0, 7))
+  const monthStart = month + '-01'
+  const first = utcDate(monthStart)
+  const monthGrid = isoDay(mondayOf(monthStart))
+  const toMonthEnd = new Date(first.getTime())
+  toMonthEnd.setUTCMonth(toMonthEnd.getUTCMonth() + 1, 0)
+  const monthDays = 7 * Math.ceil(((first.getUTCDay() + 6) % 7 + toMonthEnd.getUTCDate()) / 7)
+  const isInRange = (day: string) => Boolean(!selected && from && to && day >= from && day <= to)
+
+  useEffect(() => {
+    if (!open) return
+    const dismiss = (event: PointerEvent) => {
+      if (event.target instanceof Node && !shell.current?.contains(event.target)) setOpen(false)
+    }
+    document.addEventListener('pointerdown', dismiss)
+    return () => document.removeEventListener('pointerdown', dismiss)
+  }, [open])
+
+  function navigateMonth(step: number) {
+    const next = utcDate(monthStart)
+    next.setUTCMonth(next.getUTCMonth() + step)
+    setMonth(isoDay(next).slice(0, 7))
+  }
+  function selectDay(day: string, fromMonth: boolean) {
+    onDay(day)
+    setOpen(false)
+    if (fromMonth) trigger.current?.focus()
+  }
+
+  return <div ref={shell} className="student-calendar" onKeyDown={event => {
+    if (event.key === 'Escape' && open) {
+      event.preventDefault()
+      setOpen(false)
+      trigger.current?.focus()
+    }
+  }}>
+    <div className="student-calendar__heading">
+      <strong>{monthName.format(utcDate(anchor))}</strong>
+      <button ref={trigger} type="button" className="student-calendar__trigger" aria-label="Открыть календарь расписания"
+        aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => {
+          if (!open) setMonth(anchor.slice(0, 7))
+          setOpen(!open)
+        }}>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
+          <rect x="3.5" y="5.5" width="17" height="15" rx="2.5"/><path d="M7.5 3.5v4m9-4v4m-13 3h17m-12 4h3m2 0h3m-8 3h3"/>
+        </svg>
+        Календарь
+      </button>
+    </div>
+    <div className="student-calendar__strip" role="group" aria-label="Дни выбранной недели">
+      {weekDays.map((name, offset) => {
+        const day = shiftDate(week, offset)
+        return <button key={day} type="button" aria-label={fullDayName.format(utcDate(day))} aria-pressed={day === selected}
+          aria-current={day === today ? 'date' : undefined} data-range={isInRange(day) || undefined} onClick={() => selectDay(day, false)}>
+          <small>{name}</small><strong>{Number(day.slice(8))}</strong>
+        </button>
+      })}
+    </div>
+    {open && <div id={id} className="student-calendar__month" role="group" aria-label="Выбор даты расписания">
+      <div className="student-calendar__month-title">
+        <button type="button" aria-label="Предыдущий месяц" onClick={() => navigateMonth(-1)}>‹</button>
+        <strong aria-live="polite">{monthName.format(first)}</strong>
+        <button type="button" aria-label="Следующий месяц" onClick={() => navigateMonth(1)}>›</button>
+      </div>
+      <div className="student-calendar__month-grid">
+        {weekDays.map(name => <span key={name} aria-hidden="true">{name}</span>)}
+        {Array.from({ length: monthDays }, (_, offset) => {
+          const day = shiftDate(monthGrid, offset)
+          return <button key={day} type="button" aria-label={fullDayName.format(utcDate(day))} aria-pressed={day === selected}
+            aria-current={day === today ? 'date' : undefined} data-other-month={!day.startsWith(month) || undefined}
+            onClick={() => selectDay(day, true)}>{Number(day.slice(8))}</button>
+        })}
+      </div>
+    </div>}
+  </div>
 }
 
 function App() {
@@ -34,6 +134,7 @@ function App() {
   const selected = kind === 'groups' ? savedGroups : otherSelected
   const setSelected = kind === 'groups' ? setSavedGroups : setOtherSelected
   const [quickPeriod, setQuickPeriod] = useState<QuickPeriod>('all')
+  const today = moscowToday()
   const [query, setQuery] = useState('')
   const [resourceSearch, setResourceSearch] = useState('')
   const [from, setFrom] = useState('')
@@ -111,11 +212,13 @@ function App() {
     openRoute(route)
   }
   function changeFilter(work: () => void) { work(); setPage(1); setLessons([]); setLoading(true); setError('') }
-  function choosePeriod(period: Exclude<QuickPeriod, 'custom'>) {
+  function setPeriod(period: QuickPeriod, first: string, last: string) {
+    setQuickPeriod(period)
+    if (first !== from || last !== to || page !== 1) changeFilter(() => { setFrom(first); setTo(last) })
+  }
+  function choosePeriod(period: 'all' | 'today' | 'week') {
     let first = '', last = ''
     if (period !== 'all') {
-      const parts = new Intl.DateTimeFormat('en', { timeZone: 'Europe/Moscow', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date())
-      const today = ['year', 'month', 'day'].map(type => parts.find(part => part.type === type)?.value).join('-')
       first = last = today
       if (period === 'week') {
         const monday = mondayOf(today)
@@ -124,8 +227,7 @@ function App() {
         last = monday.toISOString().slice(0, 10)
       }
     }
-    setQuickPeriod(period)
-    if (first !== from || last !== to || page !== 1) changeFilter(() => { setFrom(first); setTo(last) })
+    setPeriod(period, first, last)
   }
   const label = kind === 'groups' ? 'Группа' : kind === 'teachers' ? 'Преподаватель' : 'Аудитория'
   return <div className={large ? 'app large' : 'app'}>
@@ -155,6 +257,7 @@ function App() {
           <button key={period} type="button" aria-pressed={quickPeriod === period} onClick={() => choosePeriod(period)}>{title}</button>
         )}
       </div>
+      <StudentCalendar today={today} from={from} to={to} onDay={day => setPeriod(day === today ? 'today' : 'day', day, day)} />
       <div role="status" aria-live="polite">{loading ? 'Загружаем расписание…' : !error && !lessons.length ? (selected.length || query || from || to ? 'По выбранным условиям занятия не найдены. Попробуйте изменить фильтры.' : 'Занятия пока не опубликованы.') : ''}</div>
       {error && <div role="alert"><p>{error}</p><button onClick={() => { setLoading(true); setError(''); setLessons([]); setRetry(retry + 1) }}>Повторить</button></div>}
       <ul className="lessons">{lessons.map(lesson => <li key={lesson.id}>
