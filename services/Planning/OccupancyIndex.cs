@@ -33,6 +33,21 @@ sealed class OccupancyIndex
         }
     }
 
+    // Update just the room keys. The ordinal and order used by Neighbours stay stable.
+    internal void ChangeRoom(int ordinal, int roomId)
+    {
+        var lesson = lessons[ordinal];
+        var resources = days[lesson.Date].Resources;
+        foreach (var old in lesson.Rooms)
+            resources[(1, old)].Remove(ordinal);
+        var key = $"rooms:id:{roomId}";
+        if (!resources.TryGetValue((1, key), out var list)) resources[(1, key)] = list = [];
+        list.Add(ordinal);
+        lessons[ordinal] = lesson with { Rooms = [key] };
+    }
+
+    internal OccupiedLesson Entry(int ordinal) => lessons[ordinal];
+
     // Надмножество потенциально конфликтующих записей, в исходном порядке.
     // Неоднозначная запись без общего ключа тоже нужна: при пересечении по времени
     // Validate сообщает о неполной проверке. Схлопывать записи по Id/OriginKey нельзя.

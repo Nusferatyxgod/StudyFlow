@@ -21,6 +21,7 @@ parser.add_argument("--extended", action="store_true")
 parser.add_argument("--only-targeted", action="store_true")
 parser.add_argument("--large-reserve", action="store_true")
 parser.add_argument("--oracle-grid", action="store_true")
+parser.add_argument("--room-oracle-only", action="store_true")
 args = parser.parse_args()
 origin = urllib.parse.urlsplit(args.origin)
 assert origin.scheme == "http" and ipaddress.ip_address(origin.hostname).is_loopback
@@ -248,6 +249,73 @@ def targeted():
     q = improved["qualityReport"]
     assert q["pairedMoves"] == 1 and q["before"]["penalty"] == 10 and q["after"]["penalty"] == 8
     print(json.dumps(dict(case="targeted", exception="manual approval and renewed conflict validation", paired="10→8")),flush=True)
+
+def exact_room_grid():
+    """Compare same-slot placements to exhaustive assignment, including hard room restrictions."""
+    rng = random.Random(4809)
+    first = "2026-09-07"
+    scenarios = [
+        ("counterexample", [0, 1], [(1, 30, False), (0, 30, False)]),
+        ("reverse-loads", [1, 0], [(1, 30, False), (0, 30, False)]),
+        ("reverse-rooms", [0, 1], [(0, 30, False), (1, 30, False)]),
+        ("too-small", [0, 1], [(1, 30, False), (0, 29, False)]),
+        ("unavailable", [0, 1], [(1, 30, False), (0, 30, True)]),
+        ("no-projector", [0, 1], [(0, 30, False), (0, 30, False)]),
+        ("two-moves", [1, 2, 4], [(5, 30, False), (3, 30, False), (2, 30, False)]),
+    ]
+    for i in range(32):
+        scenarios.append((str(i), [rng.randrange(8) for _ in range(rng.randrange(2, 6))],
+            [(rng.randrange(8), rng.choice((29, 30, 30)), rng.random() < .15) for _ in range(rng.randrange(2, 6))]))
+    for name, requirements, rooms in scenarios:
+        def entity(kind, suffix, **fields):
+            return call("catalog/" + kind, {"name":f"room-grid-{name}-{suffix}", **fields}, 201)["id"]
+
+        def planning(endpoint, **fields):
+            return call("planning/" + endpoint, {"version":0,"input":fields})["id"]
+
+        keys = [entity("equipment", f"key-{i}") for i in range(3)]
+        common = entity("equipment", "common")
+        subject = entity("subjects", "subject")
+        cal = planning("calendars", name=f"room-grid-{name}", **{"from":first}, to=first, excludedDates=[],
+                       slots=[dict(weekday=1,startsAt="10:00",endsAt="11:30")])
+        def gear(mask): return [key for bit,key in enumerate(keys) if mask & (1 << bit)]
+
+        room_ids, work_ids = [], []
+        for i,(mask, cap, blocked) in enumerate(rooms):
+            rid = entity("rooms", f"room-{i}", capacity=cap, equipmentKnown=True, equipmentIds=[common,*gear(mask)])
+            room_ids.append(rid)
+            if blocked:
+                planning("unavailability", kind="rooms",resourceId=rid,date=first,
+                         startsAt="10:00",endsAt="11:30",reason="Test closure")
+        for i,mask in enumerate(requirements):
+            gid = entity("groups", f"group-{i}",studentCount=30)
+            tid = entity("teachers", f"teacher-{i}",subjectIds=[subject])
+            work_ids.append(planning("workload", kind="Лабораторная",subjectId=subject,teacherIds=[tid],
+                participants=[dict(groupId=gid,subgroup=0)], **{"from":first},to=first,
+                lessonCount=1,durationMinutes=90,equipmentIds=[common,PC_ID,*gear(mask)]))
+        eligible = [{i for i,(has,cap,blocked) in enumerate(rooms)
+                     if (need & has) == need and cap >= 30 and not blocked} for need in requirements]
+        def optimal(i, used):
+            if i == len(eligible): return 0
+            return max([optimal(i+1,used)] + [1+optimal(i+1,used|{j}) for j in eligible[i]-used])
+        expect = optimal(0, set())
+        base = dict(calendarId=cal,workloadIds=work_ids)
+        if name == "counterexample":
+            assert not call("planning/workload-calculation/preview",base)["placed"]
+        result = call("planning/workload-calculation/preview",dict(base,allowComputerRoomFallback=True))
+        assert not result.get("fallbackReport", {}).get("limitReached"), name
+        placed = result["placed"]
+        print(json.dumps(dict(case=name,placed=len(placed),optimum=expect)),flush=True)
+        assert len(placed) == expect == len({row["roomId"] for row in placed}), (name, len(placed), expect)
+        assert sum(item["count"] for item in result["unplaced"]) + expect == len(work_ids), name
+        for row in placed:
+            i,j = work_ids.index(row["workloadId"]),room_ids.index(row["roomId"])
+            assert j in eligible[i] and row.get("computerRoomFallback"), (name, i, j)
+    print(json.dumps(dict(case="exact-room-grid", scenarios=len(scenarios))),flush=True)
+
+if args.room_oracle_only:
+    exact_room_grid()
+    raise SystemExit(0)
 
 def exact_grid():
     rng = random.Random(4809)
