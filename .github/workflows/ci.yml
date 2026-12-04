@@ -1,9 +1,14 @@
 name: Build and smoke test
 on:
   push:
+    branches: [main]
     paths-ignore: ['**/*.md']
   pull_request:
     paths-ignore: ['**/*.md']
+# One full suite per PR update; stop obsolete PR runs after a newer commit.
+concurrency:
+  group: studyflow-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 jobs:
