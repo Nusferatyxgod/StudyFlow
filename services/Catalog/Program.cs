@@ -25,8 +25,8 @@ await using (var cleanBootstrap = app.Services.GetRequiredService<NpgsqlDataSour
       IF to_regclass('public.studyflow_clean_catalog_bootstrap') IS NOT NULL THEN
         DELETE FROM rooms WHERE (id,name) IN ((1,'Аудитория 201'),(2,'Лаборатория 305'),(3,'Аудитория 101'));
         DELETE FROM equipment WHERE (id,name) IN ((1,'Проектор'),(2,'Компьютеры'));
-        DELETE FROM subjects WHERE (id,name,code) IN ((1,'Базы данных','DB'),(2,'Математика','MATH'),(3,'Программирование','PROG'));
         DELETE FROM teachers WHERE (id,name) IN ((1,'Иванова А. В.'),(2,'Петров И. С.'),(3,'Смирнов Д. А.'));
+        DELETE FROM subjects WHERE (id,name,code) IN ((1,'Базы данных','DB'),(2,'Математика','MATH'),(3,'Программирование','PROG'));
         DELETE FROM student_groups WHERE (id,name) IN ((1,'ИС-21'),(2,'ИС-22'));
         DROP TABLE studyflow_clean_catalog_bootstrap;
       END IF;
