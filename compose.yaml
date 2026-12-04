@@ -10,7 +10,7 @@ services:
       - catalog-data:/var/lib/postgresql/data
       - ./infra/catalog:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U studyflow -d catalog"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U studyflow -d catalog"]
       interval: 5s
       timeout: 5s
       retries: 12
@@ -24,7 +24,7 @@ services:
       - published-data:/var/lib/postgresql/data
       - ./infra/published:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U studyflow -d published"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U studyflow -d published"]
       interval: 5s
       timeout: 5s
       retries: 12
@@ -101,7 +101,7 @@ services:
     volumes:
       - identity-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U studyflow -d identity"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U studyflow -d identity"]
       interval: 5s
       timeout: 5s
       retries: 12
@@ -114,7 +114,7 @@ services:
     volumes:
       - planning-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U studyflow -d planning"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U studyflow -d planning"]
       interval: 5s
       timeout: 5s
       retries: 12
@@ -140,7 +140,7 @@ services:
     volumes:
       - radar-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U studyflow -d radar"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U studyflow -d radar"]
       interval: 5s
       timeout: 5s
       retries: 12

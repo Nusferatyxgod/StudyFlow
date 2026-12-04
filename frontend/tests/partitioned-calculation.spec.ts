@@ -26,15 +26,13 @@ test('Расчёт 201 пары по частям и постраничный п
   const calendar = await planning('calendars', { name: tag, from: '2041-01-01', to: '2041-07-20', slots: Array.from({ length: 7 }, (_, i) => ({ weekday: i + 1, startsAt: '09:00', endsAt: '10:30' })), excludedDates: [], weeks: [] })
   const workload = await planning('workload', { subjectId: subject, participants: [{ groupId: group, subgroup: 0 }], teacherIds: [teacher], kind: 'Практика', from: '2041-01-01', to: '2041-07-20', lessonCount: 201, durationMinutes: 90, equipmentIds: [equipment], weekLabels: [] })
   async function openCalculation({ signIn }: { signIn: boolean }) {
-    await page.goto('/')
-    await page.getByRole('link', { name: 'Войти' }).click()
+    await page.goto('/planner')
     if (signIn) {
       await page.getByLabel('Логин', { exact: true }).fill('dispatcher')
       await page.getByLabel('Пароль', { exact: true }).fill(process.env.DISPATCHER_PASSWORD!)
       await page.getByRole('button', { name: 'Войти', exact: true }).click()
     }
     await expect(page.getByRole('button', { name: 'Выйти', exact: true })).toBeVisible()
-    await page.getByRole('link', { name: 'Составитель', exact: true }).click()
     await page.getByText('Расчёт по нагрузке', { exact: true }).click()
   }
   await openCalculation({ signIn: true })
