@@ -1,5 +1,5 @@
 import TeacherAdmin from './TeacherAdmin'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, ApiError, errorMessage } from './api'
 import PlanningPanel from './PlanningPanel'
@@ -8,6 +8,7 @@ import { lessonKindLabel } from './lessonKind'
 type Kind = 'rooms' | 'groups' | 'teachers' | 'subjects' | 'equipment'
 import StudentProfile from './StudentProfile'
 import TeacherHomework from './TeacherHomework'
+import './CatalogEditor.css'
 
 type Entry = { id: number; name: string; capacity: number | null; roomType: string | null; studentCount: number | null; code: string | null; equipmentIds: number[]; subjectIds: number[]; teacherIds?: number[]; equipmentKnown: boolean; characteristics?: { status: string; reason: string; fields: string[]; computerCount: number | null; profile: string | null; evidence?: { field: string; value: string; sourceUrl: string; checkedOn: string }[] | null; requirements: { kind: string; equipment: string[]; software: string | null }[] | null } | null }
 export type Data = Record<Kind, Entry[]>
@@ -38,6 +39,8 @@ export default function CatalogPanel({ active, section, session, restored, sessi
   const [kind, setKind] = useState<Kind>('rooms')
   const [draft, setDraft] = useState<Draft>(blank)
   const [editing, setEditing] = useState<number | null>(null)
+  const editor = useRef<HTMLDialogElement>(null)
+  const editorTrigger = useRef<HTMLButtonElement | null>(null)
   const [deleting, setDeleting] = useState<Entry | null>(null)
   const [refresh, setRefresh] = useState(0)
   const [search, setSearch] = useState('')
@@ -57,7 +60,24 @@ export default function CatalogPanel({ active, section, session, restored, sessi
       })
     return () => controller.abort()
   }, [session, active, refresh, section, canEdit, setSession])
+  const showEditor = editing !== null && kind === 'subjects' && canEdit && active && section === 'catalog'
+  useEffect(() => {
+    if (!showEditor) return
+    const dialog = editor.current
+    if (dialog && !dialog.open) {
+      dialog.showModal()
+      dialog.querySelector<HTMLInputElement>('#drawer-entry-name')?.focus({ preventScroll: true })
+    }
+    return () => { if (dialog?.open) dialog.close() }
+  }, [showEditor])
   function reset() { setDraft(blank()); setEditing(null); setDeleting(null); setTeacherSearch(''); setTeacherPage(1) }
+  function closeEditor() {
+    editor.current?.close()
+    editorTrigger.current?.focus({ preventScroll: true })
+    editorTrigger.current = null
+    reset()
+    setError('')
+  }
   function reload() { setLoading(true); setError(''); setRefresh(value => value + 1) }
   function failure(e: unknown) {
     setError(errorMessage(e))
@@ -108,7 +128,9 @@ export default function CatalogPanel({ active, section, session, restored, sessi
     }
     try {
       await api(`/api/catalog/${kind}${editing === null ? '' : `/${editing}`}`, { method: editing === null ? 'POST' : 'PUT', body: JSON.stringify(input) }, session.token)
-      setMessage(editing === null ? 'Запись добавлена.' : 'Изменения сохранены.'); setSearch(draft.name); setPage(1); reset(); reload()
+      setMessage(editing === null ? 'Запись добавлена.' : 'Изменения сохранены.')
+      if (showEditor) { closeEditor(); setRefresh(value => value + 1) }
+      else { setSearch(draft.name); setPage(1); reset(); reload() }
     } catch (e) { failure(e) }
     finally { setBusy(false) }
   }
@@ -121,7 +143,8 @@ export default function CatalogPanel({ active, section, session, restored, sessi
     } catch (e) { failure(e) }
     finally { setBusy(false) }
   }
-  function edit(entry: Entry) {
+  function edit(entry: Entry, trigger: HTMLButtonElement) {
+    editorTrigger.current = trigger
     setEditing(entry.id); setDeleting(null); setMessage(''); setError('')
     setTeacherSearch(''); setTeacherPage(1)
     const teacherIds = entry.teacherIds ?? data.teachers.filter(teacher => teacher.subjectIds.includes(entry.id)).map(teacher => teacher.id)
@@ -136,10 +159,34 @@ export default function CatalogPanel({ active, section, session, restored, sessi
   const matchingTeachers = data.teachers.filter(teacher => teacher.name.toLocaleLowerCase('ru').includes(teacherSearch.toLocaleLowerCase('ru')))
   const teacherPages = Math.max(1, Math.ceil(matchingTeachers.length / 25))
   const visibleTeacherPage = Math.min(teacherPage, teacherPages)
+  const editorFields = (prefix = '') => (
+          <fieldset disabled={busy || loading}>
+          <label htmlFor={prefix + 'entry-name'}>{kind === 'teachers' ? 'ФИО преподавателя' : 'Название'}</label><input id={prefix + 'entry-name'} value={draft.name} onChange={e => setDraft({ ...draft, name: e.target.value })} required maxLength={150} />
+          {kind === 'rooms' && <>
+            <label htmlFor={prefix + 'capacity'}>Вместимость (пусто — неизвестна)</label><input id={prefix + 'capacity'} type="number" min={1} max={10000} step={1} value={draft.capacity} onChange={e => setDraft({ ...draft, capacity: e.target.value })} />
+            <label htmlFor={prefix + 'room-type'}>Тип аудитории</label><select id={prefix + 'room-type'} value={draft.roomType} onChange={e => setDraft({ ...draft, roomType: e.target.value })}><option value="">Неизвестен</option><option>Лекционная</option><option>Компьютерная</option><option>Лаборатория</option></select>
+            <label><input type="checkbox" checked={draft.equipmentKnown} onChange={e => setDraft({ ...draft, equipmentKnown: e.target.checked })} />Оснащение аудитории проверено</label>
+            <fieldset><legend>Оборудование</legend>{data.equipment.map(entry => <label className="check" key={entry.id}><input type="checkbox" checked={draft.equipmentIds.includes(entry.id)} onChange={() => toggle('equipmentIds', entry.id)} />{entry.name}</label>)}{!data.equipment.length && <p>Сначала добавьте оборудование.</p>}</fieldset>
+          </>}
+          {kind === 'groups' && <><label htmlFor={prefix + 'student-count'}>Численность группы (пусто — неизвестна)</label><input id={prefix + 'student-count'} type="number" min={1} max={10000} step={1} value={draft.studentCount} onChange={e => setDraft({ ...draft, studentCount: e.target.value })} /></>}
+          {kind === 'subjects' && <><label htmlFor={prefix + 'subject-code'}>Код дисциплины (пусто — неизвестен)</label><input id={prefix + 'subject-code'} value={draft.code} onChange={e => setDraft({ ...draft, code: e.target.value })} maxLength={50} /></>}
+          {kind === 'subjects' && <fieldset>
+            <legend>Закреплённые преподаватели</legend>
+            <p>Выберите преподавателей, которые могут вести эту дисциплину. Можно сохранить дисциплину без преподавателей.</p>
+            <p role="status">Выбрано преподавателей: {draft.teacherIds.length}</p>
+            {!!draft.teacherIds.length && <details><summary>Посмотреть выбранных преподавателей</summary>{data.teachers.filter(teacher => draft.teacherIds.includes(teacher.id)).map(teacher => <p key={teacher.id}>{teacher.name} <button type="button" onClick={() => toggle('teacherIds', teacher.id)}>Снять закрепление <span className="sr-only">{teacher.name}</span></button></p>)}</details>}
+            <label htmlFor={prefix + 'teacher-search'}>Поиск преподавателя</label><input id={prefix + 'teacher-search'} value={teacherSearch} onChange={e => { setTeacherSearch(e.target.value); setTeacherPage(1) }} />
+            {matchingTeachers.slice((visibleTeacherPage - 1) * 25, visibleTeacherPage * 25).map(teacher => <label className="check" key={teacher.id}><input type="checkbox" checked={draft.teacherIds.includes(teacher.id)} onChange={() => toggle('teacherIds', teacher.id)} />{teacher.name}</label>)}
+            {!data.teachers.length ? <p>Преподавателей пока нет. Их можно добавить и закрепить позже.</p> : !matchingTeachers.length && <p>Преподаватели не найдены.</p>}
+            {teacherPages > 1 && <div className="actions"><span>Страница преподавателей {visibleTeacherPage} из {teacherPages}</span><button type="button" disabled={visibleTeacherPage <= 1} onClick={() => setTeacherPage(visibleTeacherPage - 1)}>Предыдущие преподаватели</button><button type="button" disabled={visibleTeacherPage >= teacherPages} onClick={() => setTeacherPage(visibleTeacherPage + 1)}>Следующие преподаватели</button></div>}
+          </fieldset>}
+          {kind === 'teachers' && <p>Закрепление преподавателей выполняется в разделе «Дисциплины». Изменение ФИО сохраняет действующие закрепления.</p>}
+          </fieldset>
+  )
   return <section aria-labelledby="catalog-title" className="catalog">
     <h1 id="catalog-title">{section === 'admin' && session?.user.role === 'admin' ? 'Управление преподавателями' : teacher ? 'Кабинет преподавателя' : student ? 'Кабинет студента' : canEdit ? (section === 'planning' ? 'Составитель расписания' : 'Справочники') : 'Вход в StudyFlow'}</h1>
     {section !== 'admin' && !student && <p>{teacher ? 'Выдавайте ДЗ своим группам и проверяйте нагрузку перед публикацией.' : canEdit ? (section === 'planning' ? 'Готовьте черновик и публикуйте расписание.' : 'Управляйте аудиториями, группами и другими данными для составителя.') : 'Войдите в свой кабинет. Опубликованное расписание доступно без входа.'}</p>}
-    {(error || sessionError) && <p role="alert" className="error">{error || sessionError}</p>}
+    {(!showEditor && (error || sessionError)) && <p role="alert" className="error">{error || sessionError}</p>}
     <p role="status" aria-live="polite">{message}</p>
     {!restored ? <p role="status">Проверяем вход…</p> : !session ? register && section !== 'admin' ? <form onSubmit={registerStudent} className="card">
       <h2>Регистрация студента</h2>
@@ -182,37 +229,36 @@ export default function CatalogPanel({ active, section, session, restored, sessi
           {!!entry.characteristics.requirements?.length && <details><summary>Оборудование для занятий</summary>{entry.characteristics.requirements.map(r => <p key={r.kind}>{lessonKindLabel(r.kind)}: {r.equipment.join(', ') || 'Без специального оборудования'}{r.software ? ` · ${r.software}` : ''}</p>)}</details>}
           {!!entry.characteristics.evidence?.length && <details><summary>Сведения ДГТУ</summary>{entry.characteristics.evidence.map((e, i) => <p key={i}>{e.value} · <a href={e.sourceUrl} target="_blank" rel="noreferrer">Источник</a></p>)}</details>}
         </>}
-        {canEdit && <div className="actions"><button onClick={() => edit(entry)} disabled={busy}>Изменить <span className="sr-only">{entry.name}</span></button><button onClick={() => { setDeleting(entry); setError('') }} disabled={busy}>Удалить <span className="sr-only">{entry.name}</span></button></div>}
+        {canEdit && <div className="actions"><button onClick={event => edit(entry, event.currentTarget)} disabled={busy}>Изменить <span className="sr-only">{entry.name}</span></button><button onClick={() => { setDeleting(entry); setError('') }} disabled={busy}>Удалить <span className="sr-only">{entry.name}</span></button></div>}
       </li>)}</ul>}
       {!loading && !data[kind].length && <p>В этом справочнике пока нет записей.</p>}
       {!loading && <><p>Найдено: {filtered.length} из {data[kind].length} · страница {visiblePage} из {pages}.</p><button disabled={busy || visiblePage <= 1} onClick={() => setPage(visiblePage - 1)}>Предыдущие записи справочника</button> <button disabled={busy || visiblePage >= pages} onClick={() => setPage(visiblePage + 1)}>Следующие записи справочника</button></>}
       {deleting && <div className="card" role="group" aria-label="Подтверждение удаления"><p>Удалить «{deleting.name}»?</p>{kind === 'teachers' && <p>Закрепления этого преподавателя будут сняты. Дисциплины сохранятся; опубликованное расписание обновляется отдельной публикацией.</p>}<button onClick={remove} disabled={busy}>Подтвердить удаление</button> <button onClick={() => setDeleting(null)} disabled={busy}>Отмена</button></div>}
-      {canEdit && <form onSubmit={save} className="card">
+      {showEditor && <dialog ref={editor} className="catalog-editor" aria-labelledby="catalog-editor-title"
+        onCancel={event => { event.preventDefault(); if (!busy) closeEditor() }}>
+        <form onSubmit={save} className="catalog-editor__form">
+          <header className="catalog-editor__head">
+            <div><small>{labels[kind]}</small><h2 id="catalog-editor-title">{editing === null ? 'Новая запись' : 'Изменение записи'}</h2></div>
+            <button type="button" aria-label="Закрыть редактор" disabled={busy} onClick={closeEditor}>×</button>
+          </header>
+          <div className="catalog-editor__body">
+          {error && <p role="alert" className="error">{error}</p>}
+          {editorFields('drawer-')}
+          </div>
+          <footer className="catalog-editor__foot actions">
+            <button type="button" disabled={busy} onClick={closeEditor}>Отмена</button>
+            <button type="submit" disabled={busy || loading}>{busy ? 'Сохраняем…' : 'Сохранить'}</button>
+          </footer>
+        </form>
+      </dialog>}
+      <form onSubmit={save} className="card" style={showEditor ? { visibility: 'hidden' } : undefined}>
         <h2>{editing === null ? 'Новая запись' : 'Изменение записи'}</h2>
-        <fieldset disabled={busy || loading}>
-          <label htmlFor="entry-name">{kind === 'teachers' ? 'ФИО преподавателя' : 'Название'}</label><input id="entry-name" value={draft.name} onChange={e => setDraft({ ...draft, name: e.target.value })} required maxLength={150} />
-          {kind === 'rooms' && <>
-            <label htmlFor="capacity">Вместимость (пусто — неизвестна)</label><input id="capacity" type="number" min={1} max={10000} step={1} value={draft.capacity} onChange={e => setDraft({ ...draft, capacity: e.target.value })} />
-            <label htmlFor="room-type">Тип аудитории</label><select id="room-type" value={draft.roomType} onChange={e => setDraft({ ...draft, roomType: e.target.value })}><option value="">Неизвестен</option><option>Лекционная</option><option>Компьютерная</option><option>Лаборатория</option></select>
-            <label><input type="checkbox" checked={draft.equipmentKnown} onChange={e => setDraft({ ...draft, equipmentKnown: e.target.checked })} />Оснащение аудитории проверено</label>
-            <fieldset><legend>Оборудование</legend>{data.equipment.map(entry => <label className="check" key={entry.id}><input type="checkbox" checked={draft.equipmentIds.includes(entry.id)} onChange={() => toggle('equipmentIds', entry.id)} />{entry.name}</label>)}{!data.equipment.length && <p>Сначала добавьте оборудование.</p>}</fieldset>
-          </>}
-          {kind === 'groups' && <><label htmlFor="student-count">Численность группы (пусто — неизвестна)</label><input id="student-count" type="number" min={1} max={10000} step={1} value={draft.studentCount} onChange={e => setDraft({ ...draft, studentCount: e.target.value })} /></>}
-          {kind === 'subjects' && <><label htmlFor="subject-code">Код дисциплины (пусто — неизвестен)</label><input id="subject-code" value={draft.code} onChange={e => setDraft({ ...draft, code: e.target.value })} maxLength={50} /></>}
-          {kind === 'subjects' && <fieldset>
-            <legend>Закреплённые преподаватели</legend>
-            <p>Выберите преподавателей, которые могут вести эту дисциплину. Можно сохранить дисциплину без преподавателей.</p>
-            <p role="status">Выбрано преподавателей: {draft.teacherIds.length}</p>
-            {!!draft.teacherIds.length && <details><summary>Посмотреть выбранных преподавателей</summary>{data.teachers.filter(teacher => draft.teacherIds.includes(teacher.id)).map(teacher => <p key={teacher.id}>{teacher.name} <button type="button" onClick={() => toggle('teacherIds', teacher.id)}>Снять закрепление <span className="sr-only">{teacher.name}</span></button></p>)}</details>}
-            <label htmlFor="teacher-search">Поиск преподавателя</label><input id="teacher-search" value={teacherSearch} onChange={e => { setTeacherSearch(e.target.value); setTeacherPage(1) }} />
-            {matchingTeachers.slice((visibleTeacherPage - 1) * 25, visibleTeacherPage * 25).map(teacher => <label className="check" key={teacher.id}><input type="checkbox" checked={draft.teacherIds.includes(teacher.id)} onChange={() => toggle('teacherIds', teacher.id)} />{teacher.name}</label>)}
-            {!data.teachers.length ? <p>Преподавателей пока нет. Их можно добавить и закрепить позже.</p> : !matchingTeachers.length && <p>Преподаватели не найдены.</p>}
-            {teacherPages > 1 && <div className="actions"><span>Страница преподавателей {visibleTeacherPage} из {teacherPages}</span><button type="button" disabled={visibleTeacherPage <= 1} onClick={() => setTeacherPage(visibleTeacherPage - 1)}>Предыдущие преподаватели</button><button type="button" disabled={visibleTeacherPage >= teacherPages} onClick={() => setTeacherPage(visibleTeacherPage + 1)}>Следующие преподаватели</button></div>}
-          </fieldset>}
-          {kind === 'teachers' && <p>Закрепление преподавателей выполняется в разделе «Дисциплины». Изменение ФИО сохраняет действующие закрепления.</p>}
-          <div className="actions"><button type="submit">{busy ? 'Сохраняем…' : 'Сохранить'}</button>{editing !== null && <button type="button" onClick={reset}>Отменить изменение</button>}</div>
-        </fieldset>
-      </form>}
+        {editorFields()}
+        <div className="actions">
+          <button type="submit" disabled={busy || loading}>{busy ? 'Сохраняем…' : 'Сохранить'}</button>
+          {editing !== null && <button type="button" disabled={busy} onClick={reset}>Отменить изменение</button>}
+        </div>
+      </form>
       </div>}
     </>}
   </section>
