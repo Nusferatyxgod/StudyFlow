@@ -7,6 +7,7 @@ from pathlib import Path, PurePosixPath
 from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
+SOURCE_TEST_PATHS = ('frontend/tests', 'frontend/playwright.config.ts', 'infra/ci')
 INCLUDED = (
     '.dockerignore', '.env.example', '.gitignore', 'Directory.Build.props', 'compose.yaml',
     'README.md', 'frontend', 'infra', 'services', 'docs', 'scripts/start_studyflow.ps1',
@@ -40,7 +41,8 @@ def main():
         raise FileExistsError('Папка результата уже содержит комплект или контрольную сумму')
     with target.open('xb') as output:
         try:
-            subprocess.run(['git', 'archive', '--format=zip', '--prefix=StudyFlow/', sha, '--', *INCLUDED],
+            subprocess.run(['git', 'archive', '--format=zip', '--prefix=StudyFlow/', sha, '--', *INCLUDED,
+                            *(':(exclude)' + path for path in SOURCE_TEST_PATHS)],
                            cwd=ROOT, stdout=output, check=True)
         except Exception:
             output.close()
@@ -58,6 +60,8 @@ def main():
                 allowed_snapshot_path = name in {ARCHIVE_NAME, 'StudyFlow/database/', 'StudyFlow/database/snapshots/'}
                 if (any(part in {'.git', 'node_modules', 'backups'} for part in path.parts)
                     or ('database' in path.parts and not allowed_snapshot_path)
+                    or any(str(path) == 'StudyFlow/' + excluded or str(path).startswith('StudyFlow/' + excluded + '/')
+                           for excluded in SOURCE_TEST_PATHS)
                     or path.suffix.lower() in EXCLUDED_SUFFIXES
                     or (path.name.lower().startswith('.env') and path.name != '.env.example')):
                     raise ValueError('Недопустимый файл в комплекте: ' + name)

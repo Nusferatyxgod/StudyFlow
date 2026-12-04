@@ -1,5 +1,11 @@
 # One-shot bootstrap used only by the Windows release launcher.
 services:
+  catalog-db:
+    environment:
+      STUDYFLOW_CLEAN_BOOTSTRAP: 'true'
+  published-db:
+    environment:
+      STUDYFLOW_CLEAN_BOOTSTRAP: 'true'
   release-archive:
     profiles: [release-archive]
     image: python:3.12-alpine

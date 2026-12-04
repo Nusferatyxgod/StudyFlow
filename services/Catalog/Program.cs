@@ -16,6 +16,25 @@ var app=builder.Build();
 app.UseExceptionHandler();
 app.MapDatabaseHealth();
 await app.MigrateAsync(typeof(CatalogStore).Assembly);
+// Only initdb in the local release creates this marker, and only on an empty
+// physical database. Applied SQL migrations keep their original checksums.
+await using (var cleanBootstrap = app.Services.GetRequiredService<NpgsqlDataSource>().CreateCommand("""
+    DO $$
+    BEGIN
+      PERFORM pg_advisory_xact_lock(902103);
+      IF to_regclass('public.studyflow_clean_catalog_bootstrap') IS NOT NULL THEN
+        DELETE FROM rooms WHERE (id,name) IN ((1,'Аудитория 201'),(2,'Лаборатория 305'),(3,'Аудитория 101'));
+        DELETE FROM equipment WHERE (id,name) IN ((1,'Проектор'),(2,'Компьютеры'));
+        DELETE FROM subjects WHERE (id,name,code) IN ((1,'Базы данных','DB'),(2,'Математика','MATH'),(3,'Программирование','PROG'));
+        DELETE FROM teachers WHERE (id,name) IN ((1,'Иванова А. В.'),(2,'Петров И. С.'),(3,'Смирнов Д. А.'));
+        DELETE FROM student_groups WHERE (id,name) IN ((1,'ИС-21'),(2,'ИС-22'));
+        DROP TABLE studyflow_clean_catalog_bootstrap;
+      END IF;
+    END $$;
+    """))
+{
+    await cleanBootstrap.ExecuteNonQueryAsync();
+}
 var catalog=app.MapGroup("/api/catalog").AddEndpointFilter<AccessFilter>();
 catalog.AddEndpointFilter(async (context,next)=>
 {

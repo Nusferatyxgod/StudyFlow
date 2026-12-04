@@ -72,6 +72,7 @@ if (-not (Test-Path -LiteralPath $envPath)) {
 if (-not (Test-Path -LiteralPath $envPath -PathType Leaf)) { throw '.env должен быть файлом.' }
 
 $compose = @('compose', '--project-directory', $root, '--file', $composePath, '--env-file', $envPath, '--project-name', $project)
+if (Test-Path -LiteralPath $releasePath -PathType Leaf) { $compose += @('--file', $releasePath) }
 # Keep Compose's interpolated secrets in memory, not stdout or a temporary file.
 $rawConfig = & docker @compose config --format json 2>$null
 if ($LASTEXITCODE -ne 0) {
@@ -176,8 +177,7 @@ do {
             $publication = Invoke-RestMethod -Uri "$web/api/public/version" -TimeoutSec 10
             if ($publication.revision -eq 0) {
                 Write-Host 'Загружаем полный снимок ДГТУ от 9 ноября 2026 года (338 628 строк)...'
-                $seedCompose = @($compose) + @('--file', $releasePath)
-                & docker @seedCompose run --rm --no-deps release-archive
+                & docker @compose run --rm --no-deps release-archive
                 if ($LASTEXITCODE -ne 0) { throw 'Загрузка снимка прервана. Повторите запуск: существующая публикация не будет заменена.' }
                 $imported = Invoke-RestMethod -Uri "$web/api/public/search?kind=groups&page=1" -TimeoutSec 30
                 if ($imported.total -ne 338628) { throw 'Проверка количества строк после загрузки архива не прошла.' }

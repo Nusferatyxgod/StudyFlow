@@ -10,7 +10,12 @@ CREATE TABLE published_lessons (
  room text NOT NULL
 );
 CREATE INDEX ON published_lessons (group_name, day_order, starts_at);
+\set studyflow_clean_bootstrap false
+\getenv studyflow_clean_bootstrap STUDYFLOW_CLEAN_BOOTSTRAP
+\if :studyflow_clean_bootstrap
+\else
 INSERT INTO published_lessons VALUES
  (1, 'ИС-21', 1, 'Понедельник', '09:00', '10:30', 'Базы данных', 'Иванова А. В.', 'Лаборатория 305'),
  (2, 'ИС-21', 1, 'Понедельник', '10:45', '12:15', 'Математика', 'Петров И. С.', 'Аудитория 201'),
  (3, 'ИС-22', 2, 'Вторник', '09:00', '10:30', 'Программирование', 'Смирнов Д. А.', 'Лаборатория 305');
+\endif
