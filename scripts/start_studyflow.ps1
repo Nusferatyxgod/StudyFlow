@@ -185,7 +185,7 @@ do {
             } else {
                 Write-Host 'В базе есть публикация. Полный снимок её не заменяет.'
             }
-            Remove-Item -LiteralPath $seedPending -ErrorAction Stop
+            Remove-Item -LiteralPath $seedPending -Force -ErrorAction Stop
         }
         Write-Host "StudyFlow запущен: $web/"
         if ($OpenBrowser) { Start-Process "$web/" }
