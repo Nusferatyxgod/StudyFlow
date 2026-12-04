@@ -194,7 +194,7 @@ jobs:
           done
           curl -fsS --max-time 5 http://localhost:8080/api/public/version >/dev/null
           cd frontend
-          RUN_EMPTY_SETUP_TEST=1 RUN_STUDENT_REGISTRATION_TEST=1 npx playwright test tests/first-run.spec.ts tests/student-registration.spec.ts tests/routes.spec.ts tests/radar-assignments.spec.ts tests/theme.spec.ts tests/style-regression.spec.ts
+          RUN_EMPTY_SETUP_TEST=1 RUN_STUDENT_REGISTRATION_TEST=1 npx playwright test tests/first-run.spec.ts tests/student-registration.spec.ts tests/routes.spec.ts tests/radar-assignments.spec.ts tests/theme.spec.ts tests/style-regression.spec.ts tests/catalog-side-editor.spec.ts
       - name: Проверить создание преподавателя и права администратора
         run: |
           set -a
