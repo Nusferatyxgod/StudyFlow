@@ -23,6 +23,10 @@ parser.add_argument("--large-reserve", action="store_true")
 parser.add_argument("--oracle-grid", action="store_true")
 parser.add_argument("--room-oracle-only", action="store_true")
 parser.add_argument("--bulk-reserve-publication", action="store_true")
+parser.add_argument("--archive-overlay", action="store_true",
+                    help="Publish max test load on the standard archive, on a fresh isolated seeded stand")
+parser.add_argument("--oversubscribed-large", action="store_true",
+                    help="Verify partial 10,000-lesson calculation cannot be published")
 args = parser.parse_args()
 origin = urllib.parse.urlsplit(args.origin)
 assert origin.scheme == "http" and ipaddress.ip_address(origin.hostname).is_loopback
@@ -43,9 +47,16 @@ def call(path, body=None, status=200, method=None):
             return json.load(error)
         raise
 
-assert call("public/version")["revision"] == 0
+before_revision = call("public/version")["revision"]
+if args.archive_overlay:
+    assert before_revision == 1
+    assert call("public/search?kind=groups&page=1")["total"] == 338628
+elif args.oversubscribed_large and before_revision == 2:
+    assert call("public/search?kind=groups&page=1")["total"] == 348628
+else:
+    assert before_revision == 0
 token = call("auth/login", {"login": "dispatcher", "password": os.environ["DISPATCHER_PASSWORD"]})["token"]
-assert not call("planning/workload")
+assert args.oversubscribed_large or not call("planning/workload")
 
 def minimum(t):
     return int(t[:2]) * 60 + int(t[3:5])
@@ -69,8 +80,12 @@ def student_score(rows):
         answer["worstDay"] = max(answer["worstDay"], penalty)
     return answer
 
-def run(name, total, groups, teachers, rooms, days, daily, pc_rooms, weeks=4, block=False, fallback=False, publish=False):
+def run(name, total, groups, teachers, rooms, days, daily, pc_rooms, weeks=4, block=False, fallback=False, publish=False, partial_check=False):
     first = dt.date(2026, 9, 7)
+    if args.archive_overlay:
+        first = dt.date(2027, 9, 6)
+    if partial_check:
+        first = dt.date(2030, 9, 2)
     last = first + dt.timedelta(days=7 * weeks - 1)
     def catalog(kind, i, **kw):
         return call("catalog/" + kind, {"name": f"quality-{name}-{kind}-{i:03}", **kw}, 201)["id"]
@@ -152,8 +167,17 @@ def run(name, total, groups, teachers, rooms, days, daily, pc_rooms, weeks=4, bl
             assert allow_reserve and len(result["placed"]) == total and not result["unplaced"]
             timings = verify_bulk_publication(result, f"quality-{name}-subjects-001", exercise_guards=total == 402)
             print(json.dumps(dict(case=name, total=total, calculationSeconds=elapsed, **timings)),flush=True)
+        if partial_check:
+            limit = rooms * days * daily * weeks
+            assert len(result["placed"]) == limit < total, (len(result["placed"]), limit, total)
+            failed = call(f"planning/workload-calculation/{result['calculationId']}/apply", {}, 409)
+            assert "частичный" in failed["message"].lower()
+            assert call("public/version")["revision"] == before_revision
+            print(json.dumps(dict(case=name, requested=total, placed=limit,
+                                  unplaced=total-limit, physicalSlotLimit=limit, seconds=elapsed,
+                                  partialDraftRejected=True, publicRevisionUnchanged=True)), flush=True)
         return dict(placed=len(result["placed"]), seconds=elapsed, score=score, report=q, fallback=result.get("fallbackReport"))
-    if publish:
+    if publish or partial_check:
         calculate(True, True)
         return
     baseline, balanced = calculate(False), calculate(True)
@@ -261,8 +285,10 @@ def verify_bulk_publication(result, subject_query, exercise_guards):
     assert published["revision"] > previous
     assert bulk(plan,expected)["revision"] == published["revision"]
     visible, unique = 0, set()
+    dates = [row["date"] for row in placed]
+    query = urllib.parse.urlencode({"kind":"groups","q":subject_query,"from":min(dates),"to":max(dates)})
     for page in range(1,(len(placed)+49)//50+1):
-        info = call(f"public/search?kind=groups&q={urllib.parse.quote(subject_query)}&page={page}")
+        info = call(f"public/search?{query}&page={page}")
         assert info["total"] == len(placed)
         for row in info["lessons"]:
             assert row["id"] not in unique
@@ -273,7 +299,19 @@ def verify_bulk_publication(result, subject_query, exercise_guards):
                 previewSeconds=preview_time, confirmSeconds=elapsed, revision=published["revision"])
 
 
-PC_ID = call("catalog/equipment", {"name": "Компьютеры"}, 201)["id"]
+pc_entry = next((row for row in call("catalog/snapshot")["equipment"] if row["name"] == "Компьютеры"), None)
+PC_ID = pc_entry["id"] if pc_entry else call("catalog/equipment", {"name": "Компьютеры"}, 201)["id"]
+
+if args.oversubscribed_large:
+    run("overloaded-10k", 10000, 100, 60, 1, 5, 2, 0, 12, partial_check=True)
+    raise SystemExit(0)
+
+if args.archive_overlay:
+    run("archive-overlay-10k", 10000, 100, 60, 35, 6, 7, 0, 12, fallback=True, publish=True)
+    stats = call("public/search?kind=groups&page=1")
+    assert stats["total"] == 348628
+    print(json.dumps(dict(case="archive-overlay", allPublicRows=stats["total"])), flush=True)
+    raise SystemExit(0)
 
 if args.bulk_reserve_publication:
     run("bulk-reserve-201", 402, 3, 3, 5, 6, 7, 0, 4, fallback=True, publish=True)
