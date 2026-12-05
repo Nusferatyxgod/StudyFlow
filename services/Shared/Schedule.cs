@@ -25,4 +25,5 @@ public record PublicParticipant(string Group, int Subgroup,
 public record ScheduleSnapshot(long Revision, string TimeZone, PublicLesson[] Lessons,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? BaseRevision = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Groups = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Notice = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Notice = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PublicationKind = null);

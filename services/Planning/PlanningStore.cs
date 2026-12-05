@@ -3,7 +3,7 @@ using Npgsql;
 using NpgsqlTypes;
 using StudyFlow.Shared;
 record SuggestionInput(int GroupId, int SubjectId, DateOnly Date, TimeSlot[] Slots, int[]? EquipmentIds);
-sealed class PlanningStore(NpgsqlDataSource source,IHttpClientFactory clients,IConfiguration config,CatalogClient catalog,OccupancyReader occupancy)
+sealed class PlanningStore(NpgsqlDataSource source,IHttpClientFactory clients,IConfiguration config,CatalogClient catalog,OccupancyReader occupancy,PublishedClient published)
 {
     private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
     public static string? Validate(LessonInput i)=>
@@ -129,10 +129,21 @@ sealed class PlanningStore(NpgsqlDataSource source,IHttpClientFactory clients,IC
         await using(var tx=await connection.BeginTransactionAsync(ct))
         {
             await Lock(connection,tx,ct);
-            await using (var latest = new NpgsqlCommand("SELECT payload::text FROM publications ORDER BY revision DESC LIMIT 1", connection, tx))
-                if (await latest.ExecuteScalarAsync(ct) is string saved && JsonSerializer.Deserialize<ScheduleSnapshot>(saved, Json)?.Lessons.Any(l => l.OriginKey?.StartsWith("import:", StringComparison.Ordinal) == true || l.OriginKey?.StartsWith("generated:", StringComparison.Ordinal) == true) == true)
-                    return Results.Conflict(new { message = "Опубликованы занятия отдельных черновиков. Полная замена общим ручным черновиком заблокирована, чтобы не удалить остальные занятия." });
             var lessons=await Read(connection,tx,ct);
+            if(lessons.Count==0)
+                return Results.Conflict(new { message="Черновик пуст. Опубликованное расписание не будет затронуто." });
+            // Full replacement is compatible only with an earlier publication owned by this manual draft path.
+            await using var known = new NpgsqlCommand("""
+                SELECT revision FROM publications
+                WHERE delivered AND payload->>'publicationKind'='manual-draft'
+                ORDER BY revision DESC LIMIT 1
+                """, connection, tx);
+            var owned=await known.ExecuteScalarAsync(ct) as long?;
+            long baseRevision;
+            try { baseRevision=(await published.ReadDates([],ct)).Revision; }
+            catch(HttpRequestException) when(owned is not null) { baseRevision=owned.Value; }
+            if(baseRevision!=0 && baseRevision!=owned)
+                return Results.Conflict(new { message="Уже есть опубликованное расписание из другого источника. Воспользуйтесь точечной правкой или публикацией выбранных занятий." });
             var data=await catalog.ReadAsync(http,ct);
             var blocks=await UnavailabilityStore.Read(connection,tx,ct);
             foreach(var lesson in lessons)
@@ -143,7 +154,7 @@ sealed class PlanningStore(NpgsqlDataSource source,IHttpClientFactory clients,IC
             // Freeze the entire snapshot before delivery; sequence ids are never reused after rollback.
             await using var create=new NpgsqlCommand("INSERT INTO publications(payload) VALUES ('{}'::jsonb) RETURNING revision",connection,tx);
             var revision=(long)(await create.ExecuteScalarAsync(ct))!;
-            snapshot=new(revision,"Europe/Moscow",lessons.Select(x=>CatalogClient.Public(x,data)).ToArray());
+            snapshot=new(revision,"Europe/Moscow",lessons.Select(x=>CatalogClient.Public(x,data)).ToArray(),BaseRevision:baseRevision,PublicationKind:"manual-draft");
             await using var save=new NpgsqlCommand("UPDATE publications SET payload=$1 WHERE revision=$2",connection,tx);
             save.Parameters.AddWithValue(NpgsqlDbType.Jsonb,JsonSerializer.Serialize(snapshot,Json));save.Parameters.AddWithValue(revision);
             await save.ExecuteNonQueryAsync(ct);await tx.CommitAsync(ct);
@@ -154,7 +165,11 @@ sealed class PlanningStore(NpgsqlDataSource source,IHttpClientFactory clients,IC
     {
         await using var cmd=source.CreateCommand("SELECT payload::text FROM publications WHERE revision=$1");cmd.Parameters.AddWithValue(revision);
         var json=await cmd.ExecuteScalarAsync(ct);
-        return json is not string value?Results.NotFound():await Deliver(JsonSerializer.Deserialize<ScheduleSnapshot>(value,Json)!,ct);
+        if(json is not string value) return Results.NotFound();
+        var snapshot=JsonSerializer.Deserialize<ScheduleSnapshot>(value,Json)!;
+        if(snapshot.BaseRevision is null && (await published.ReadDates([],ct)).Revision!=snapshot.Revision)
+            return Results.Conflict(new { message="Старая публикация не содержит исходной версии. Повторная доставка заблокирована." });
+        return await Deliver(snapshot,ct);
     }
     public async Task<object> Publications(CancellationToken ct)
     {

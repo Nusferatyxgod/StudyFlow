@@ -1,3 +1,4 @@
+import { chooseCatalogOption } from './catalog-picker-helper'
 import { expect, test } from '@playwright/test'
 
 // Только отдельное задание GitHub Actions на свежем runner: подготовка удаляет демоданные.
@@ -90,7 +91,7 @@ test('Первое расписание: пустые справочники →
   await page.getByText('Учебный календарь', { exact: true }).click()
 
   await page.getByText('Учебная нагрузка', { exact: true }).click()
-  await page.getByLabel('Дисциплина нагрузки').selectOption({ label: 'Первая дисциплина' })
+  await chooseCatalogOption(page, 'Дисциплина нагрузки', 'Первая дисциплина')
   await page.getByLabel('Вид занятия', { exact: true }).fill('Лекция')
   await page.getByLabel('Начало периода').fill('2027-06-07')
   await page.getByLabel('Конец периода').fill('2027-06-07')

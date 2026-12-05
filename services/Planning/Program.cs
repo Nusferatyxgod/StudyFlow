@@ -15,6 +15,7 @@ builder.Services.AddSingleton<WorkloadCalculation>();
 builder.Services.AddSingleton<CalculationJobs>();
 builder.Services.AddHostedService<CalculationWorker>();
 builder.Services.AddSingleton<GeneratedPublisher>();
+builder.Services.AddSingleton<PublishedCorrection>();
 var app=builder.Build();app.UseExceptionHandler();app.MapDatabaseHealth();
 await app.MigrateAsync(typeof(PlanningStore).Assembly);
 var routes=app.MapGroup("/api/planning").AddEndpointFilter<AccessFilter>();
@@ -71,6 +72,8 @@ routes.MapPut("/lessons/{id:int}",(int id,LessonInput input,PlanningStore store,
 routes.MapDelete("/lessons/{id:int}",(int id,PlanningStore store,CancellationToken ct)=>store.Delete(id,ct));
 routes.MapGet("/publications",async (PlanningStore store,CancellationToken ct)=>Results.Ok(await store.Publications(ct)));
 routes.MapPost("/publish",(PlanningStore store,HttpContext http,CancellationToken ct)=>store.Publish(http,ct));
+routes.MapPut("/published-lessons/{id:int}/move",(int id,PublishedMove input,PublishedCorrection correction,HttpContext http,CancellationToken ct)=>correction.Move(id,input,false,http,ct));
+routes.MapPost("/published-lessons/{id:int}/move-preview",(int id,PublishedMove input,PublishedCorrection correction,HttpContext http,CancellationToken ct)=>correction.Move(id,input,true,http,ct));
 routes.MapPost("/publications/{revision:long}/retry",(long revision,PlanningStore store,CancellationToken ct)=>store.Retry(revision,ct));
 routes.MapPost("/imports/preview",()=>Results.Json(new { message="Загрузка ZIP удалена. Выберите папку JSON в планировании." },statusCode:410));
 routes.MapPost("/imports/excel/inspect",(ImportStore store,HttpContext http,CancellationToken ct)=>store.ExcelInspect(http,ct));

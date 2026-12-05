@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { chooseCatalogOption } from './catalog-picker-helper'
 
 test('Импорт сохранённого снимка сохраняет закрепления; планировщик показывает подходящих преподавателей', async ({ page, request }) => {
   const auth = await (await request.post('/api/auth/login', { data: { login: 'dispatcher', password: process.env.DISPATCHER_PASSWORD } })).json()
@@ -35,9 +36,13 @@ test('Импорт сохранённого снимка сохраняет за
   expect(newTeacher.subjectIds).toEqual([])
   expect(updatedTeacher.subjectIds).toEqual(teacher.subjectIds)
   await page.getByText('Создание занятий вручную', { exact: true }).click()
-  await page.getByLabel('Дисциплина занятия').selectOption(String(updatedTeacher.subjectIds[0]))
-  await expect(page.getByLabel('Преподаватель занятия').locator(`option[value="${teacher.id}"]`)).toHaveText(updatedTeacher.name)
-  await expect(page.getByLabel('Преподаватель занятия').locator(`option[value="${newTeacher.id}"]`)).toHaveCount(0)
+  const subjects: { id: number; name: string }[] = await (await request.get('/api/catalog/subjects', { headers })).json()
+  await chooseCatalogOption(page, 'Дисциплина занятия', subjects.find(subject => subject.id === updatedTeacher.subjectIds[0])!.name)
+  const teacherPicker = page.getByRole('combobox', { name: 'Преподаватель занятия' })
+  await teacherPicker.fill(newTeacher.name)
+  await expect(page.getByText('Ничего не найдено.', { exact: true })).toBeVisible()
+  await chooseCatalogOption(page, 'Преподаватель занятия', updatedTeacher.name)
+  await expect(teacherPicker).toHaveValue(updatedTeacher.name)
   await page.getByRole('link', { name: 'Справочники', exact: true }).click()
   await expect(page.getByText('Импорт справочников JSON', { exact: true })).toHaveCount(0)
   await page.getByRole('button', { name: 'Преподаватели', exact: true }).click()

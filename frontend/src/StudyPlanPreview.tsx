@@ -1,3 +1,4 @@
+import CatalogSearchPicker from './CatalogSearchPicker'
 import { useRef, useState } from 'react'
 import type { ChangeEvent } from 'react'
 
@@ -57,7 +58,9 @@ export default function StudyPlanPreview({ groups, onPrepare }: { groups: { id: 
     {plan && <><p>Источник по файлу: {plan.source.url} · SHA-256 страницы: {plan.source.sha256}. Подлинность файла автоматически не проверяется.</p>
       <p>Группы на странице: {plan.groups.map(group => group.name).join(', ') || 'не указаны'}. Профиль для группы не определяется автоматически.</p>
       <div className="workload-grid"><div><label htmlFor="study-plan-group">Группа в исходном плане</label><select id="study-plan-group" value={sourceGroupIndex} onChange={e => { setSourceGroupIndex(e.target.value); setCatalogGroup('') }}><option value="">Не выбрана</option>{plan.groups.map((group, index) => <option key={index} value={String(index)}>{group.name}{group.year ? ` · ${group.year}` : ''}{group.id ? ` · ID ${group.id}` : ''}</option>)}</select></div>
-      <div><label htmlFor="study-plan-catalog-group">Соответствующая группа в StudyFlow</label><select id="study-plan-catalog-group" value={catalogGroup} disabled={!sourceGroup} onChange={e => setCatalogGroup(e.target.value)}><option value="">Выбрать позже в форме</option>{groups.map(group => <option key={group.id} value={group.id}>{group.name} · №{group.id}</option>)}</select></div></div>
+      <div><CatalogSearchPicker id="study-plan-catalog-group" label="Соответствующая группа в StudyFlow" required={false}
+        options={groups} value={Number(catalogGroup)} disabled={!sourceGroup} placeholder="Найди группу или выбери позже"
+        onChange={value => setCatalogGroup(value ? String(value) : '')} /></div></div>
       <p>Выберите обе группы вручную, если хотите перенести участника в форму. Совпадение профиля с группой нужно проверить отдельно.</p>
       {profiles.length > 0 && <><label htmlFor="study-plan-profile">Показать профиль</label><select id="study-plan-profile" value={profile} onChange={e => { setProfile(e.target.value); setPage(1) }}><option value="">Все профили и строки без профиля</option>{profiles.map(value => <option key={value} value={value}>{value}</option>)}</select></>}
       <label htmlFor="study-plan-search">Поиск по дисциплине, семестру или профилю</label><input id="study-plan-search" value={search} onChange={e => { setSearch(e.target.value); setPage(1) }} />

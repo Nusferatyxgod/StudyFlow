@@ -1,3 +1,4 @@
+import CatalogSearchPicker from './CatalogSearchPicker'
 import { useId, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, errorMessage } from './api'
@@ -98,9 +99,9 @@ export default function DraftDayEditor({ draft, calendar, data, session, unavail
     <p>Потяните пару за ≡ к нужному времени или нажмите «Перенести». Изменения видны только в черновике.</p>
     {!groups.length ? <p>В черновике нет активных пар для переноса.</p> : <>
       <div className="draft-day__fields">
-        <label>Группа черновика<select value={group} disabled={disabled || !!move} onChange={event => { setGroup(Number(event.currentTarget.value)); setDate('') }}>
-          {groups.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-        </select></label>
+        <CatalogSearchPicker id={labels + '-group'} label="Группа черновика" value={group || 0} options={groups}
+          placeholder="Найди группу" disabled={disabled || !!move} required={false} clearable={false}
+          onChange={id => { setGroup(id); setDate('') }} />
         <label>День черновика<input type="date" disabled={disabled || !!move} value={date} onChange={event => { if (event.currentTarget.value) setDate(event.currentTarget.value) }} /></label>
         <div className="actions">
           <button type="button" disabled={disabled || !!move} onClick={() => setDate(nextDay(date, -1))}>Предыдущий день</button>

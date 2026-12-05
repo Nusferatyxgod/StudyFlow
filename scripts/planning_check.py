@@ -626,9 +626,9 @@ created.remove(('groups',groups[0]))
 request('POST','/api/planning/publish',token=dispatcher,expected=409)
 assert len(request('GET','/api/public/schedule?group='+urllib.parse.quote('Планирование-0')))==2
 for lesson in request('GET','/api/planning/lessons',token=dispatcher):request('DELETE',f"/api/planning/lessons/{lesson['id']}",token=dispatcher,expected=204)
-request('POST','/api/planning/publish',token=dispatcher)
-assert request('GET','/api/public/groups')==[]
-assert request('GET','/api/public/schedule?group='+urllib.parse.quote('ИС-21'))==[]
+request('POST','/api/planning/publish',token=dispatcher,expected=409)
+assert request('GET','/api/public/version')['revision']==failed
+assert len(request('GET','/api/public/schedule?group='+urllib.parse.quote('Планирование-0')))==2
 # Leave two real published lessons for the final independent-read outage test.
 data=request('GET','/api/catalog/snapshot',token=dispatcher)
 group=next(x for x in data['groups'] if x['name']=='ИС-21')

@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { chooseCatalogOption } from './catalog-picker-helper'
 
 test('Преподаватели закрепляются через дисциплину; замена и удаление сохраняют предмет', async ({ page, request }) => {
   test.setTimeout(60_000)
@@ -48,13 +49,15 @@ test('Преподаватели закрепляются через дисци�
 
     await page.getByRole('link', { name: 'Составитель', exact: true }).click()
     await page.getByText('Создание занятий вручную', { exact: true }).click()
-    await page.getByLabel('Дисциплина занятия').selectOption({ label: subjectName })
-    const teacherSelect = page.getByLabel('Преподаватель занятия')
-    await expect(teacherSelect.getByRole('option', { name: teacherNames[0], exact: true })).toHaveCount(0)
-    await teacherSelect.selectOption({ label: teacherNames[1] })
-    await page.getByLabel('Дисциплина занятия').selectOption({ label: 'Базы данных' })
-    await expect(teacherSelect).toHaveValue('')
-    await expect(teacherSelect.getByRole('option', { name: teacherNames[1], exact: true })).toHaveCount(0)
+    await chooseCatalogOption(page, 'Дисциплина занятия', subjectName)
+    const teacherPicker = page.getByRole('combobox', { name: 'Преподаватель занятия' })
+    await teacherPicker.fill(teacherNames[0])
+    await expect(page.getByText('Ничего не найдено.', { exact: true })).toBeVisible()
+    await chooseCatalogOption(page, 'Преподаватель занятия', teacherNames[1])
+    await chooseCatalogOption(page, 'Дисциплина занятия', 'Базы данных')
+    await expect(teacherPicker).toHaveValue('')
+    await teacherPicker.fill(teacherNames[1])
+    await expect(page.getByText('Ничего не найдено.', { exact: true })).toBeVisible()
     await page.getByRole('link', { name: 'Справочники', exact: true }).click()
 
     await page.getByRole('button', { name: 'Преподаватели', exact: true }).click()

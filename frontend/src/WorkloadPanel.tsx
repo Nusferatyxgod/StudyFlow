@@ -1,3 +1,4 @@
+import CatalogSearchPicker from './CatalogSearchPicker'
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, errorMessage } from './api'
@@ -93,7 +94,7 @@ export default function WorkloadPanel({ session, data, loadingCatalog, draftRevi
   }
 
   async function save(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); if (invalidHours || invalidWeeks) return
+    event.preventDefault(); if (invalidHours || invalidWeeks || !input.subjectId) return
     setError(''); setMessage(''); setBusy(true)
     try {
       await api(`/api/planning/workload${editing ? `/${editing.id}` : ''}`, { method: editing ? 'PUT' : 'POST', body: JSON.stringify({ version: editing?.version ?? 0, input: { ...input, weekTargets: weekTargets.length ? weekTargets : null, weekLabels: weekLabels.split(',').map(x => x.trim()).filter(Boolean) } }) }, session.token)
@@ -155,7 +156,11 @@ export default function WorkloadPanel({ session, data, loadingCatalog, draftRevi
       {input.origin?.sourceGroupName && <p>Выбранная группа источника: {input.origin.sourceGroupName}{input.origin.sourceGroupId ? ` · ID ${input.origin.sourceGroupId}` : ''}{input.origin.sourceAcademicYear ? ` · ${input.origin.sourceAcademicYear}` : ''}. Проверьте соответствие участников и подгруппы ниже.</p>}
       {!!possibleDuplicates.length && <div className="card" role="note" aria-label="Возможное повторение нагрузки"><strong>Возможно, эта строка плана уже использована</strong><p>Найдена та же строка источника и пересекающиеся участники. Проверьте, не учитываются ли часы дважды; отдельные периоды или разделение нагрузки могут быть намеренными. Это предупреждение не запрещает сохранение.</p><ul>{possibleDuplicates.map(item => <li key={item.id}>Нагрузка №{item.id} · {name('subjects', item.input.subjectId)} · {item.input.kind} · {item.input.lessonCount} занятий · {item.input.from} – {item.input.to} · {item.input.participants.map(p => `${name('groups', p.groupId)}${p.subgroup ? `, подгруппа ${p.subgroup}` : ', вся группа'}`).join('; ')}</li>)}</ul></div>}
       <section className="calendar-section" aria-labelledby="workload-basic-title"><div className="calendar-section-heading"><span>01</span><div><h4 id="workload-basic-title">Основные сведения</h4><p>Все поля в этом блоке обязательны.</p></div></div><div className="workload-grid">
-      <div><label htmlFor="workload-subject">Дисциплина нагрузки</label><select id="workload-subject" required value={input.subjectId || ''} onChange={e => { setTeacherSearch(''); setTeacherPage(1); setInput({ ...input, subjectId: Number(e.target.value), teacherIds: [] }) }}><option value="">Выберите дисциплину</option>{data.subjects.map(x => <option value={x.id} key={x.id}>{x.name}</option>)}</select></div>
+      <CatalogSearchPicker id="workload-subject" label="Дисциплина нагрузки" placeholder="Введи название или код дисциплины"
+        value={input.subjectId} options={data.subjects} onChange={subjectId => {
+          if (subjectId === input.subjectId) return
+          setTeacherSearch(''); setTeacherPage(1); setInput({ ...input, subjectId, teacherIds: [] })
+        }} />
       <div><label htmlFor="workload-kind">Вид занятия</label><input id="workload-kind" required maxLength={100} value={input.kind} onChange={e => setInput({ ...input, kind: e.target.value })} placeholder="Например, лекция" /></div>
       <div><label htmlFor="workload-from">Начало периода</label><input id="workload-from" type="date" min="2000-01-01" max="2100-12-31" required value={input.from} onChange={e => setInput({ ...input, from: e.target.value })} /></div>
       <div><label htmlFor="workload-to">Конец периода</label><input id="workload-to" type="date" min="2000-01-01" max="2100-12-31" required value={input.to} onChange={e => setInput({ ...input, to: e.target.value })} /></div>

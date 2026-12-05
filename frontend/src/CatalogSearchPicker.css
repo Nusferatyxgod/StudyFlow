@@ -1,0 +1,11 @@
+.catalog-search-picker { position: relative; margin-bottom: .85rem; }
+.catalog-search-picker__control { display: flex; align-items: stretch; gap: .4rem; }
+.catalog-search-picker__control input { min-width: 0; flex: 1 1 auto; margin: 0; }
+.catalog-search-picker__clear { flex: 0 0 auto; align-self: stretch; min-width: 44px; margin: 0; font-size: 1.15rem; }
+.catalog-search-picker__hint { margin: .28rem 0 0; font-size: .85em; }
+.catalog-search-picker__hint:empty { display: none; }
+.catalog-search-picker__options { list-style: none; margin: .3rem 0 0; padding: .2rem; max-height: 15rem; overflow: auto; overscroll-behavior: contain; border-radius: .55rem; border: 1px solid currentColor; }
+.catalog-search-picker__options li { cursor: pointer; min-height: 44px; padding: .55rem .65rem; border-radius: .35rem; overflow-wrap: anywhere; }
+.catalog-search-picker__options li small { display: block; opacity: .8; }
+.catalog-search-picker__options li:hover, .catalog-search-picker__options li[aria-selected='true'] { background: color-mix(in srgb, currentColor 12%, transparent); }
+.catalog-search-picker__options li[aria-selected='true'] { outline: 1px solid currentColor; outline-offset: -2px; }

@@ -1,3 +1,4 @@
+import CatalogSearchPicker from './CatalogSearchPicker'
 import { useRef, useState } from 'react'
 import type { ChangeEvent } from 'react'
 import type { WorkloadOrigin } from './StudyPlanPreview'
@@ -55,7 +56,9 @@ export default function ObservedHoursPreview({ groups, onPrepare }: { groups: { 
     <label htmlFor="observed-hours-file">Файл оценки по расписанию</label><input id="observed-hours-file" type="file" accept=".json,application/json" onChange={e => void readFile(e)} />
     {error && <p role="alert" className="error">{error}</p>}
     {data && <><p>Группа источника: {data.groupName} · ID {data.groupId} · {data.year || 'год не указан'}. Период наблюдения: {data.first} – {data.last}. Подлинность файла не проверяется.</p>
-      <label htmlFor="observed-catalog-group">Соответствующая группа в StudyFlow для оценки</label><select id="observed-catalog-group" value={catalogGroup} onChange={e => setCatalogGroup(e.target.value)}><option value="">Выбрать позже в форме</option>{groups.map(group => <option key={group.id} value={group.id}>{group.name} · №{group.id}</option>)}</select>
+      <CatalogSearchPicker id="observed-catalog-group" label="Соответствующая группа в StudyFlow для оценки" required={false}
+        options={groups} value={Number(catalogGroup)} placeholder="Найди группу или выбери позже"
+        onChange={value => setCatalogGroup(value ? String(value) : '')} />
       <p>Группу StudyFlow выберите вручную. Подгруппа источника не переносится автоматически; её необходимо проверить в форме.</p>
       <label htmlFor="observed-search">Поиск по оценке расписания</label><input id="observed-search" value={search} onChange={e => { setSearch(e.target.value); setPage(1) }} />
       <p role="status">Найдено строк оценки: {rows.length} · страница {currentPage} из {pages}.</p>

@@ -1,3 +1,4 @@
+import CatalogSearchPicker from './CatalogSearchPicker'
 import { useId, useState } from 'react'
 import type { FormEvent } from 'react'
 import type { Data } from './CatalogPanel'
@@ -11,9 +12,11 @@ export default function UnavailabilityFields({ input, setInput, data, disabled, 
 }) {
   const controlId = useId()
   const [excluded, setExcluded] = useState('')
-  return <form onSubmit={onSubmit}><fieldset disabled={disabled}>
+  return <form onSubmit={event => { if (!input.resourceId) { event.preventDefault(); return }; onSubmit(event) }}><fieldset disabled={disabled}>
       <label htmlFor={`${controlId}-kind`}>Тип ресурса</label><select id={`${controlId}-kind`} value={input.kind} onChange={e => setInput({ ...input, kind: e.target.value as UnavailabilityInput['kind'], resourceId: 0, subgroup: 0 })}><option value="teachers">Преподаватель</option><option value="rooms">Аудитория</option><option value="groups">Группа</option></select>
-      <label htmlFor={`${controlId}-resource`}>Ресурс</label><select id={`${controlId}-resource`} required value={input.resourceId || ''} onChange={e => setInput({ ...input, resourceId: Number(e.target.value) })}><option value="">Выберите ресурс</option>{data[input.kind].map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
+      <CatalogSearchPicker key={input.kind} id={`${controlId}-resource`} label="Ресурс" value={input.resourceId}
+        options={data[input.kind]} placeholder={input.kind === 'teachers' ? 'Введи фамилию преподавателя' : input.kind === 'rooms' ? 'Введи номер аудитории' : 'Введи название группы'}
+        onChange={resourceId => setInput({ ...input, resourceId })} />
       {input.kind === 'groups' && <><label htmlFor={`${controlId}-subgroup`}>Подгруппа (0 — вся группа)</label><input id={`${controlId}-subgroup`} type="number" min={0} max={100} required value={input.subgroup} onChange={e => setInput({ ...input, subgroup: Number(e.target.value) })} /></>}
       <label htmlFor={`${controlId}-date`}>Дата недоступности</label><input id={`${controlId}-date`} type="date" min="2000-01-01" max="2100-12-31" required value={input.date} onChange={e => setInput({ ...input, date: e.target.value })} />
       <label className="check"><input type="checkbox" checked={input.until !== null} onChange={e => { setExcluded(''); setInput({ ...input, until: e.target.checked ? '' : null, weekdays: e.target.checked ? [] : null, excludedDates: e.target.checked ? [] : null }) }} />Повторять еженедельно</label>
@@ -25,6 +28,6 @@ export default function UnavailabilityFields({ input, setInput, data, disabled, 
       <label htmlFor={`${controlId}-start`}>Начало недоступности</label><input id={`${controlId}-start`} type="time" required value={input.startsAt} onChange={e => setInput({ ...input, startsAt: e.target.value })} />
       <label htmlFor={`${controlId}-end`}>Конец недоступности</label><input id={`${controlId}-end`} type="time" required value={input.endsAt} onChange={e => setInput({ ...input, endsAt: e.target.value })} />
       <label htmlFor={`${controlId}-reason`}>Причина недоступности</label><input id={`${controlId}-reason`} required maxLength={300} value={input.reason} onChange={e => setInput({ ...input, reason: e.target.value })} />
-      <button type="submit" disabled={input.until !== null && !input.weekdays?.length}>Сохранить ограничение</button>
+      <button type="submit" disabled={!input.resourceId || (input.until !== null && !input.weekdays?.length)}>Сохранить ограничение</button>
     </fieldset></form>
 }
