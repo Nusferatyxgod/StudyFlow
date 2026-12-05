@@ -12,7 +12,7 @@ SOURCE_TEST_PATHS = ('frontend/tests', 'frontend/playwright.config.ts', 'infra/c
 INCLUDED = (
     '.dockerignore', '.env.example', '.gitignore', 'Directory.Build.props', 'compose.yaml',
     'README.md', 'frontend', 'infra', 'services', 'docs', 'scripts/start_studyflow.ps1',
-    'compose.release.yaml', 'scripts/dgtu_public_archive.py',
+    'compose.release.yaml', 'scripts/dgtu_public_archive.py', 'scripts/dgtu_archive_enrichment.py',
     'database/snapshots/dgtu-2026-11-09.named.jsonl.gz',
     'scripts/backup_databases.py', 'scripts/verify_database_backup.py',
 )
@@ -20,7 +20,7 @@ EXCLUDED_SUFFIXES = {'.dump', '.sqlite', '.sqlite3', '.db', '.pfx', '.key', '.pe
 REQUIRED = {'StudyFlow/compose.yaml', 'StudyFlow/.env.example', 'StudyFlow/README.md',
             'StudyFlow/frontend/package-lock.json', 'StudyFlow/services/Dockerfile',
             'StudyFlow/docs/windows-release.md', 'StudyFlow/compose.release.yaml',
-            'StudyFlow/scripts/dgtu_public_archive.py', 'StudyFlow/database/snapshots/dgtu-2026-11-09.named.jsonl.gz'}
+            'StudyFlow/scripts/dgtu_public_archive.py', 'StudyFlow/scripts/dgtu_archive_enrichment.py', 'StudyFlow/database/snapshots/dgtu-2026-11-09.named.jsonl.gz'}
 ARCHIVE_NAME = 'StudyFlow/database/snapshots/dgtu-2026-11-09.named.jsonl.gz'
 ARCHIVE_SHA256 = '6ac372719849034b7a73b6c35ad95975b523092755cfec8bfd0ebf5b3f6fa9dd'
 

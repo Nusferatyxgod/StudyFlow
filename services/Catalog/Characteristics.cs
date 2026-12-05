@@ -9,7 +9,7 @@ static class CharacteristicRoutes
 {
     public static void Map(RouteGroupBuilder routes)
     {
-        routes.MapPut("/{kind}/{id:int}/characteristics",async Task<IResult> (string kind,int id,Characteristics input,NpgsqlDataSource source,CancellationToken ct)=>
+        routes.MapPut("/{kind}/{id:int}/characteristics",async Task<IResult> (string kind,int id,Characteristics input,bool? onlyIfAbsent,NpgsqlDataSource source,CancellationToken ct)=>
         {
             if(!CatalogStore.Known(kind)) return Results.NotFound();
             var fields=new[] { "capacity","roomType","equipmentIds","equipmentKnown","studentCount","subjectIds","profile","computerCount","requirements" };
@@ -25,10 +25,13 @@ static class CharacteristicRoutes
                 exists.Parameters.AddWithValue(id);
                 if(await exists.ExecuteScalarAsync(ct) is null) return Results.NotFound();
             }
-            await using var save=new NpgsqlCommand("INSERT INTO catalog_characteristics(kind,catalog_id,payload) VALUES ($1,$2,$3) ON CONFLICT(kind,catalog_id) DO UPDATE SET payload=excluded.payload",connection,tx);
+            var conflict=onlyIfAbsent==true ? "DO NOTHING" : "DO UPDATE SET payload=excluded.payload";
+            await using var save=new NpgsqlCommand("INSERT INTO catalog_characteristics(kind,catalog_id,payload) VALUES ($1,$2,$3) ON CONFLICT(kind,catalog_id) "+conflict,connection,tx);
             save.Parameters.AddWithValue(kind);save.Parameters.AddWithValue(id);
             save.Parameters.AddWithValue(NpgsqlDbType.Jsonb,JsonSerializer.Serialize(input,CatalogImportModel.Json));
-            await save.ExecuteNonQueryAsync(ct);await tx.CommitAsync(ct);return Results.Ok(input);
+            if(await save.ExecuteNonQueryAsync(ct)==0)
+                return Results.Conflict(new { message="Характеристики уже заполнены. Существующие сведения не изменены." });
+            await tx.CommitAsync(ct);return Results.Ok(input);
         });
     }
 }
