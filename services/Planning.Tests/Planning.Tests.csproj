@@ -12,6 +12,8 @@
     <Compile Include="../Catalog/CatalogImportModel.cs" Link="CatalogImportModel.cs" />
     <Compile Include="../Planning/DraftScheduler.cs" Link="DraftScheduler.cs" />
     <Compile Include="../Planning/ScheduleOccupancy.cs" Link="ScheduleOccupancy.cs" />
+    <Compile Include="../Planning/ManualSuggestionSearch.cs" Link="ManualSuggestionSearch.cs" />
+    <Compile Include="../Planning/ResourceUnavailability.cs" Link="ResourceUnavailability.cs" />
     <Compile Include="../Planning/ImportedLessonEditor.cs" Link="ImportedLessonEditor.cs" />
     <ProjectReference Include="../Shared/Shared.csproj" />
   </ItemGroup>

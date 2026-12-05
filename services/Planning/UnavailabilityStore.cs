@@ -3,9 +3,7 @@ using Npgsql;
 using NpgsqlTypes;
 using StudyFlow.Shared;
 
-record ResourceUnavailability(string Kind, int ResourceId, DateOnly Date, TimeOnly StartsAt, TimeOnly EndsAt, string Reason, DateOnly? Until = null, int[]? Weekdays = null, DateOnly[]? ExcludedDates = null, int Subgroup = 0);
 record UnavailabilityChange(int Version, ResourceUnavailability Input);
-record UnavailabilityItem(int Id, int Version, ResourceUnavailability Input);
 
 sealed class UnavailabilityStore(NpgsqlDataSource source, CatalogClient catalog)
 {
@@ -41,10 +39,8 @@ sealed class UnavailabilityStore(NpgsqlDataSource source, CatalogClient catalog)
 
     internal static UnavailabilityItem? BlockingItem(LessonInput lesson, IEnumerable<UnavailabilityItem> blocks, WorkloadParticipant[]? participants = null)
     {
-        var weekday = lesson.Date.DayOfWeek == DayOfWeek.Sunday ? 7 : (int)lesson.Date.DayOfWeek;
         participants ??= [new(lesson.GroupId, 0)];
-        return blocks.FirstOrDefault(x => x.Input.Date <= lesson.Date && (x.Input.Until ?? x.Input.Date) >= lesson.Date &&
-            (x.Input.Until is null || (x.Input.Weekdays ?? []).Contains(weekday)) && !(x.Input.ExcludedDates ?? []).Contains(lesson.Date) && x.Input.StartsAt < lesson.EndsAt && x.Input.EndsAt > lesson.StartsAt &&
+        return blocks.FirstOrDefault(x => x.Input.AppliesAt(lesson.Date, lesson.StartsAt, lesson.EndsAt) &&
             (x.Input.Kind == "teachers" && x.Input.ResourceId == lesson.TeacherId || x.Input.Kind == "rooms" && x.Input.ResourceId == lesson.RoomId ||
              x.Input.Kind == "groups" && participants.Any(p => p.GroupId == x.Input.ResourceId && (p.Subgroup == 0 || x.Input.Subgroup == 0 || p.Subgroup == x.Input.Subgroup))));
     }

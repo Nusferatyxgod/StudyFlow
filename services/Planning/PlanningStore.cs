@@ -2,7 +2,6 @@ using System.Text.Json;
 using Npgsql;
 using NpgsqlTypes;
 using StudyFlow.Shared;
-record SuggestionInput(int GroupId, int SubjectId, DateOnly Date, TimeSlot[] Slots, int[]? EquipmentIds);
 sealed class PlanningStore(NpgsqlDataSource source,IHttpClientFactory clients,IConfiguration config,CatalogClient catalog,OccupancyReader occupancy,PublishedClient published)
 {
     private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
@@ -42,37 +41,14 @@ sealed class PlanningStore(NpgsqlDataSource source,IHttpClientFactory clients,IC
         if (!data["groups"].Any(x => x.Id == request.GroupId) || !data["subjects"].Any(x => x.Id == request.SubjectId) ||
             (request.EquipmentIds ?? []).Any(id => !data["equipment"].Any(x => x.Id == id)))
             return Results.BadRequest(new { message = "Группа, дисциплина или оборудование не найдены. Обновите справочники." });
-        var teachers = data["teachers"].Where(x => x.SubjectIds.Contains(request.SubjectId)).OrderBy(x => x.Name).ThenBy(x => x.Id).ToArray();
-        var rooms = data["rooms"].OrderBy(x => x.Name).ThenBy(x => x.Id).ToArray();
-        if ((long)teachers.Length * rooms.Length * intervals.Count > 200000)
-            return Results.BadRequest(new { message = "Слишком много сочетаний для полного поиска. Сократите число интервалов." });
         await using var connection = await source.OpenConnectionAsync(ct);
         await using var tx = await connection.BeginTransactionAsync(ct);
         await Lock(connection, tx, ct);
         var occupied = await occupancy.Read(connection, tx, data, [request.Date.ToString("yyyy-MM-dd")], null, null, ct);
         var blocks = await UnavailabilityStore.Read(connection, tx, ct, request.Date);
-        if ((long)teachers.Length * rooms.Length * intervals.Count * Math.Max(occupied.Length + blocks.Count, 1) > 5000000)
-            return Results.BadRequest(new { message = "Слишком много сочетаний для полной проверки занятости. Сократите число интервалов." });
-        var model = new ScheduleOccupancy(data);
-        var options = new List<LessonInput>();
-        var warnings = new HashSet<string>();
-        var eligibleRooms = new HashSet<int>();
-        foreach (var slot in intervals.OrderBy(x => x.Start))
-            foreach (var teacher in teachers)
-                foreach (var room in rooms)
-                {
-                    ct.ThrowIfCancellationRequested();
-                    var candidate = new LessonInput(request.GroupId, teacher.Id, request.SubjectId, room.Id, request.Date, slot.Start, slot.End, request.EquipmentIds ?? []);
-                    if (CatalogClient.Validate(candidate, data) is not null) continue;
-                    eligibleRooms.Add(room.Id);
-                    if (UnavailabilityStore.Conflict(candidate, blocks) is not null) continue;
-                    var result = ScheduleOccupancy.Validate(model.Manual(new(0, candidate)), null, occupied);
-                    if (result.Error is not null) continue;
-                    warnings.UnionWith(result.Warnings);
-                    if (options.Count < 50) options.Add(candidate);
-                }
+        var result = ManualSuggestionSearch.Find(request, intervals, data, occupied, blocks, ct);
         await tx.CommitAsync(ct);
-        return Results.Ok(new { options, warnings, qualifiedTeachers = teachers.Length, eligibleRooms = eligibleRooms.Count,
+        return Results.Ok(new { options = result.Options, warnings = result.Warnings, qualifiedTeachers = result.QualifiedTeachers, eligibleRooms = result.EligibleRooms,
             notice = "Показано до 50 вариантов. Занятость, ограничения доступности и справочники повторно проверяются при сохранении. Нормативная нагрузка пока не учитывается." });
     }
     private static string? Conflicts(LessonInput input,IEnumerable<DraftLesson> lessons,int? except=null)

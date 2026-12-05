@@ -7,6 +7,7 @@ record OccupancyResult(string? Error,string[] Warnings);
 // ID имеет приоритет над подписью. Старые подписи сопоставляются консервативно.
 sealed class ScheduleOccupancy(Dictionary<string,CatalogItem[]> catalog)
 {
+    internal const string UncertainWarning = "Часть ресурсов не сопоставлена однозначно. Проверка их занятости неполная; уточните справочники и сопоставления.";
     private readonly Dictionary<string,Dictionary<string,int[]>> names = catalog.ToDictionary(k=>k.Key,
         k=>k.Value.GroupBy(x=>x.Name.Trim(),StringComparer.OrdinalIgnoreCase).ToDictionary(g=>g.Key,g=>g.Select(x=>x.Id).ToArray(),StringComparer.OrdinalIgnoreCase));
     private string[] Keys(string kind,int? id,string name,ref bool uncertain)
@@ -46,8 +47,9 @@ sealed class ScheduleOccupancy(Dictionary<string,CatalogItem[]> catalog)
         var rooms=Keys("rooms",lesson.RoomId,lesson.Room,ref uncertain);
         return new(area,lesson.Id,lesson.Date,lesson.StartsAt,lesson.EndsAt,groups.ToArray(),teachers,rooms,uncertain,lesson.OriginKey??$"manual:{lesson.Id}");
     }
-    private static bool Overlaps(OccupiedLesson a,OccupiedLesson b) => a.Date==b.Date &&
-        string.CompareOrdinal(a.StartsAt,b.EndsAt)<0 && string.CompareOrdinal(b.StartsAt,a.EndsAt)<0;
+    internal static bool Overlaps(string date,string start,string end,OccupiedLesson other) => date==other.Date &&
+        string.CompareOrdinal(start,other.EndsAt)<0 && string.CompareOrdinal(other.StartsAt,end)<0;
+    private static bool Overlaps(OccupiedLesson a,OccupiedLesson b) => Overlaps(a.Date,a.StartsAt,a.EndsAt,b);
     private static string[] Conflicts(OccupiedLesson a,OccupiedLesson b)
     {
         if(!Overlaps(a,b)) return [];
@@ -68,6 +70,6 @@ sealed class ScheduleOccupancy(Dictionary<string,CatalogItem[]> catalog)
             var added=Conflicts(candidate,other).Except(previous is null?[]:Conflicts(previous,other)).ToArray();
             if(added.Length>0) return new($"{(other.Uncertain||candidate.Uncertain?"Возможное пересечение":"Пересечение")} с занятием №{other.Id} ({other.Area}), {other.Date} {other.StartsAt}–{other.EndsAt}: {string.Join(", ",added)}.",[]);
         }
-        return new(null,uncertain?["Часть ресурсов не сопоставлена однозначно. Проверка их занятости неполная; уточните справочники и сопоставления."]:[]);
+        return new(null,uncertain?[UncertainWarning]:[]);
     }
 }

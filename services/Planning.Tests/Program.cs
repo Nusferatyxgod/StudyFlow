@@ -149,4 +149,5 @@ if (args.Length == 2 && args[0] == "--json-folder")
 ImportedLessonEditorChecks.Run();
 
 ScheduleOccupancyChecks.Run();
+ManualSuggestionChecks.Run();
 await PublishedHistoryChecks.Run();
