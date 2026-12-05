@@ -5,6 +5,7 @@ import { api, errorMessage } from './api'
 import ExcelScheduleForm from './ExcelScheduleForm'
 import CatalogImportPanel from './CatalogImportPanel'
 import type { Data, Session } from './CatalogPanel'
+import './CompactScheduleImport.css'
 
 type Participant = { sourceGroupId: number | null; name: string; subgroup: number }
 type Lesson = { id: number; date: string; startsAt: string; endsAt: string; subjectLabel: string; subject: string; kind: string; teacher: string; room: string; weekTypeId: number; weekTypeName: string | null; lessonNumber: number; isReplacement: boolean; participants: Participant[]; sourceIndices: number[]; sourceRowIds: number[]; source?: Record<string, unknown>; externalSubjectKey?: string | null; assignedTeacherId?: number | null; assignedRoomId?: number | null }
@@ -159,21 +160,24 @@ export default function ImportPanel({ session, data, onCatalogApplied }: { sessi
       setMessage(`${result.message} Версия №${result.revision}. Обновите расписание в соседнем окне.`); setPublication(null); setAcknowledged(false); setPublicationSelection([])
     } catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
   }
-  return <section aria-labelledby="import-title" className="import-panel">
-    <h3 id="import-title">Импорт данных расписания</h3>
-    <p>Загрузите снимок расписания или отдельные справочники. Группы, преподаватели, дисциплины и аудитории сохраняются в общем справочнике после просмотра и подтверждения ниже. Публикация требует отдельного подтверждения.</p>
+  return <details className="card import-panel schedule-import" id="schedule-import">
+    <summary><strong>Импорт и экспорт</strong></summary>
+    <div className="schedule-import__body">
+    <p>Загрузите готовое расписание или справочники. Импорт не публикуется без подтверждения.</p>
     {error && <p role="alert" className="error">{error}</p>}
     <p role="status">{busy ? 'Обрабатываем архив или черновик…' : message}</p>
     {canEdit && <div className="import-sources" aria-label="Формат расписания">
       <ExcelScheduleForm token={session.token} busy={busy} onPreview={previewExcel} />
-      <form className="card import-source" onSubmit={previewJson}>
-        <h4>Загрузить расписание из JSON</h4>
+      <details className="card import-source">
+        <summary>Загрузить расписание из JSON</summary>
+        <form onSubmit={previewJson}>
         <p>Если у вас готовая выгрузка, выберите папку целиком, не отдельные файлы.</p>
         <label>Папка снимка JSON 0.1<input aria-label="Папка снимка JSON 0.1" type="file" multiple ref={input => { input?.setAttribute('webkitdirectory', '') }} disabled={busy} onChange={e => setFolderFiles(Array.from(e.target.files ?? []))} /></label>
         <p>Выбрано файлов: {folderFiles.length}.</p>
         <button type="submit" disabled={busy || !folderFiles.length}>Предварительный просмотр JSON</button>
         <details><summary>Что должно быть в папке</summary><p>manifest.json, справочники, lessons.json, sources.json, collection-report.json и raw.</p></details>
-      </form>
+        </form>
+      </details>
     </div>}
     {canEdit && <CatalogImportPanel key={view?.id ?? 'standalone'} session={session} data={data} sourceDraftId={view?.id} sourceNamespace={isExcel ? 'excel' : 'dgtu'} onApplied={() => { onCatalogApplied(); if (view) open(view.id) }} />}
     <label>Сохранённые импорты<select aria-label="Сохранённые импорты" value={view?.id ?? ''} disabled={busy} onChange={e => { if (e.target.value) open(e.target.value) }}>
@@ -189,9 +193,13 @@ export default function ImportPanel({ session, data, onCatalogApplied }: { sessi
       <ul>{view.report.warnings.map(w => <li key={w}>{w}</li>)}</ul>
       <div className="actions">
         <button disabled={busy} onClick={() => open(view.id)}>Обновить отчёт импорта</button>
-        <button disabled={busy} onClick={() => download(new Blob([JSON.stringify(view, null, 2)], { type: 'application/json' }), `StudyFlow-report-${view.id}.json`)}>Скачать отчёт сопоставления</button>
-        <button disabled={busy} onClick={() => void archive()}>Скачать исходные файлы</button>
       </div>
+      <details className="schedule-import__downloads"><summary>Экспорт выбранного импорта</summary>
+        <div className="actions">
+          <button disabled={busy} onClick={() => download(new Blob([JSON.stringify(view, null, 2)], { type: 'application/json' }), `StudyFlow-report-${view.id}.json`)}>Скачать отчёт сопоставления</button>
+          <button disabled={busy} onClick={() => void archive()}>Скачать исходные файлы</button>
+        </div>
+      </details>
       {canEdit && view.state === 'preview' && <form onSubmit={e => { e.preventDefault(); void action(() => api<View>(`/api/planning/imports/${view.id}/confirm`, { method: 'POST', body: JSON.stringify({ version: view.version, name, streamKeys: selected }) }, session.token), 'Создан отдельный черновик. Расписание не опубликовано.') }}>
         <label>Название импортированного черновика<input value={name} maxLength={150} required disabled={busy} onChange={e => setName(e.target.value)} /></label>
         <p>Несопоставленные строки сохранятся. {isExcel ? 'Общие пары уже сгруппированы по кодам Excel.' : 'Только отмеченные ниже кандидаты будут объединены в общие занятия.'}</p>
@@ -329,5 +337,6 @@ export default function ImportPanel({ session, data, onCatalogApplied }: { sessi
       </li>)}</ul>
       <button disabled={page === 1 || loadingRows || busy} onClick={() => { setRows(null); setPage(p => p - 1) }}>Предыдущие занятия импорта</button><span> Страница {page} </span><button disabled={!rows || page * 100 >= rows.total || loadingRows || busy} onClick={() => { setRows(null); setPage(p => p + 1) }}>Следующие занятия импорта</button>
     </>}
-  </section>
+    </div>
+  </details>
 }

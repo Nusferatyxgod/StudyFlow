@@ -1,0 +1,25 @@
+.schedule-import.card {
+  margin-block: .75rem;
+  padding: 0;
+  min-width: 0;
+}
+.schedule-import.card > summary {
+  padding: .65rem .9rem;
+  min-height: 44px;
+  align-content: center;
+  box-sizing: border-box;
+}
+.schedule-import__body {
+  min-width: 0;
+  padding: .15rem .9rem .9rem;
+  border-top: 1px solid var(--sf-border, #dce5f5);
+}
+.schedule-import .import-sources { gap: .55rem; }
+.schedule-import .import-source { padding: .5rem .65rem; }
+.schedule-import .import-source > summary {
+  min-height: 34px;
+  align-content: center;
+  padding: 0;
+}
+.schedule-import .import-source > form { padding-top: .2rem; }
+.schedule-import__downloads > .actions { margin-block: .4rem; }

@@ -27,6 +27,7 @@ test('Ресурсы импортированной пары: поиск, сох
   const publicBefore = await (await request.get('/api/public/version')).json()
   // Browser and page.request share the session cookie; do not log in twice.
   await page.goto('/planner')
+  await page.getByText('Импорт и экспорт', { exact: true }).click()
   await page.getByLabel('Сохранённые импорты').selectOption(draft.id)
   await page.getByRole('button', { name: `Изменить импортированное занятие №${row.id}`, exact: true }).click()
   await page.getByLabel('Найти преподавателя для импортированной пары').fill(teacherName)
@@ -73,6 +74,7 @@ test('Публикация снимка: просмотр, подтвержде�
   expect(changed.ok()).toBeTruthy()
   // Browser and page.request share the session cookie; do not log in twice.
   await page.goto('/planner')
+  await page.getByText('Импорт и экспорт', { exact: true }).click()
   await page.getByLabel('Сохранённые импорты').selectOption(draft.id)
   await page.getByLabel(`Выбрать для публикации занятие №${row.id}`, { exact: true }).press('Space')
   await page.getByLabel('Показать удалённые занятия', { exact: true }).check()

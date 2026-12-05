@@ -98,14 +98,16 @@ for (const width of [393, 1366]) {
     await page.getByLabel('Дата занятия').fill('2026-12-07')
     const intervals = page.getByLabel('Интервалы через запятую')
     const find = page.getByRole('button', { name: 'Найти варианты' })
-    const error = page.getByRole('alert').filter({ hasText: 'Не удалось выполнить действие' })
-    const close = page.getByRole('button', { name: 'Закрыть уведомление об ошибке' })
+    const status = page.getByRole('complementary', { name: 'Статус составителя' })
+    const error = status.getByRole('alert')
+    const close = page.getByRole('button', { name: 'Закрыть сообщение составителя' })
     await intervals.fill('14:15')
     await find.scrollIntoViewIfNeeded()
     const scrollBefore = await page.evaluate(() => window.scrollY)
     await find.click()
     await expect(error).toContainText('Укажите интервалы через запятую')
     await expect(error).toBeInViewport({ ratio: 1 })
+    expect(await status.evaluate(el => el.getBoundingClientRect().top)).toBeLessThan(20)
     expect(await page.evaluate(() => window.scrollY)).toBe(scrollBefore)
     expect(queries).toBe(0)
     await close.click()
@@ -117,3 +119,55 @@ for (const width of [393, 1366]) {
     expect(queries).toBe(1)
   })
 }
+
+test('карточка черновика заполняет форму публикации; статус закреплён и ничего не публикуется без подтверждения', async ({ page }) => {
+  const draft = { groupId: 1, subjectId: 2, teacherId: 3, roomId: 4, equipmentIds: [5], date: '2026-12-08', startsAt: '14:15:00', endsAt: '15:50:00' }
+  let release: () => void = () => {}
+  const pause = new Promise<void>(resolve => { release = resolve })
+  let preview: unknown
+  let posted: unknown
+  await page.route('**/api/**', async route => {
+    const path = new URL(route.request().url()).pathname
+    if (path === '/api/auth/resume') return route.fulfill({ json: {
+      token: 'fixture', user: { role: 'dispatcher', login: 'dispatcher', displayName: 'Диспетчер', id: 1 },
+    } })
+    if (path === '/api/catalog/groups') return route.fulfill({ json: [{ id: 1, name: 'ВИС11' }] })
+    if (path === '/api/catalog/subjects') return route.fulfill({ json: [{ id: 2, name: 'Информатика' }] })
+    if (path === '/api/catalog/teachers') return route.fulfill({ json: [{ id: 3, name: 'Атаян', subjectIds: [2] }] })
+    if (path === '/api/catalog/rooms') return route.fulfill({ json: [{ id: 4, name: '-8-538' }] })
+    if (path === '/api/catalog/equipment') return route.fulfill({ json: [{ id: 5, name: 'ПК' }] })
+    if (path === '/api/planning/lessons') return route.fulfill({ json: [{ id: 2, input: draft }] })
+    if (path === '/api/public/version') return route.fulfill({ json: { revision: 3 } })
+    if (path === '/api/planning/published-lessons') {
+      await pause
+      return route.fulfill({ json: { revision: 3, rows: [], cancelled: [] } })
+    }
+    if (path === '/api/planning/published-changes/preview') {
+      preview = route.request().postDataJSON()
+      return route.fulfill({ json: { revision: 3, warnings: [] } })
+    }
+    if (path === '/api/planning/published-changes/confirm') {
+      posted = route.request().postDataJSON()
+      return route.fulfill({ json: { revision: 4, message: 'Пара добавлена в расписание.' } })
+    }
+    return route.fulfill({ json: [] })
+  })
+  await page.goto('/planner')
+  await page.getByText('Создание занятий вручную', { exact: true }).click()
+  await page.getByRole('button', { name: 'Подготовить публикацию пары' }).click()
+  const status = page.getByRole('complementary', { name: 'Статус составителя' })
+  await expect(status).toContainText('Подготавливаем публикацию пары из черновика…')
+  expect(posted).toBeUndefined()
+  release()
+  const editor = page.getByRole('region', { name: 'Добавление пары' })
+  await expect(editor.getByRole('heading')).toBeFocused()
+  await expect(editor.getByRole('combobox', { name: 'Аудитория добавляемой пары' })).toHaveValue('-8-538')
+  await expect(editor.getByRole('checkbox', { name: 'ПК', exact: true })).toBeChecked()
+  await page.getByRole('button', { name: 'Посмотреть: добавление пары' }).click()
+  await expect.poll(() => preview).toEqual({ revision: 3, operation: 'add', lesson: { ...draft, startsAt: '14:15', endsAt: '15:50' } })
+  expect(posted).toBeUndefined()
+  await page.getByRole('button', { name: 'Подтвердить: добавление пары' }).click()
+  await expect(status).toContainText('Пара добавлена в расписание.')
+  expect(posted).toEqual(preview)
+  await expect(page.getByText('Занятия в черновике: 1')).toBeVisible()
+})

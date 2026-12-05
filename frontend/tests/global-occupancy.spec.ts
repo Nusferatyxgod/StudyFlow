@@ -39,6 +39,7 @@ test('Общий конфликт: источник ошибки и сохран
     await page.getByLabel('Пароль', { exact: true }).fill(process.env.DISPATCHER_PASSWORD!)
     await page.getByRole('button', { name: 'Войти', exact: true }).click()
     await page.getByRole('link', { name: 'Составитель', exact: true }).click()
+    await page.getByText('Импорт и экспорт', { exact: true }).click()
     await page.getByLabel('Сохранённые импорты').selectOption(target!.id)
     await page.getByRole('button', { name: `Изменить импортированное занятие №${rowId}`, exact: true }).click()
     await page.getByLabel('Найти аудиторию для импортированной пары').fill(room.name)

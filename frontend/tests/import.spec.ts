@@ -7,6 +7,8 @@ test('Импорт JSON: просмотр, отдельный черновик, 
   await page.getByRole('button', { name: 'Войти', exact: true }).click()
   await page.getByRole('link', { name: 'Составитель', exact: true }).click()
   await expect(page.getByLabel('Архив расписания ДГТУ (ZIP, до 128 МиБ)')).toHaveCount(0)
+  await page.getByText('Импорт и экспорт', { exact: true }).click()
+  await page.getByText('Загрузить расписание из JSON', { exact: true }).click()
   await page.getByLabel('Папка снимка JSON 0.1', { exact: true }).setInputFiles(process.env.DRAFT_IMPORT_FOLDER ?? '/tmp/studyflow-import-test.zip.json-draft-browser')
   await page.getByRole('button', { name: 'Предварительный просмотр JSON', exact: true }).click()
   await expect(page.getByText('Исходных строк: 3;', { exact: false })).toBeVisible()

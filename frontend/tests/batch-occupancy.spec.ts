@@ -39,6 +39,7 @@ test('Восстановление пары: конфликт не меняет 
     await page.getByLabel('Пароль', { exact: true }).fill(process.env.DISPATCHER_PASSWORD!)
     await page.getByRole('button', { name: 'Войти', exact: true }).click()
     await page.getByRole('link', { name: 'Составитель', exact: true }).click()
+    await page.getByText('Импорт и экспорт', { exact: true }).click()
     await page.getByLabel('Сохранённые импорты').selectOption(target!.id)
     await page.getByLabel('Показать удалённые занятия', { exact: true }).check()
     await page.getByRole('button', { name: `Восстановить импортированное занятие №${rowId}`, exact: true }).click()

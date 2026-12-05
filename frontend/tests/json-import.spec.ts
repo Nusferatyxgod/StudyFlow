@@ -7,6 +7,8 @@ test('JSON папка: предпросмотр, исходные поля и о
   await page.getByLabel('Пароль', { exact: true }).fill(process.env.DISPATCHER_PASSWORD!)
   await page.getByRole('button', { name: 'Войти', exact: true }).click()
   await page.getByRole('link', { name: 'Составитель', exact: true }).click()
+  await page.getByText('Импорт и экспорт', { exact: true }).click()
+  await page.getByText('Загрузить расписание из JSON', { exact: true }).click()
   await page.getByLabel('Папка снимка JSON 0.1', { exact: true }).setInputFiles(process.env.JSON_IMPORT_FOLDER ?? '/tmp/studyflow-import-test.zip.json-browser-folder')
   await page.getByRole('button', { name: 'Предварительный просмотр JSON', exact: true }).click()
   await expect(page.getByText('Исходных строк: 3;', { exact: false })).toBeVisible()

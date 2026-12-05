@@ -1,19 +1,21 @@
-import { useState } from 'react'
-import type { FormEvent } from 'react'
+import { useEffect, useImperativeHandle, useRef, useState } from 'react'
+import type { FormEvent, Ref } from 'react'
 import { api, errorMessage } from './api'
 import type { Data, Session } from './CatalogPanel'
 import CatalogSearchPicker from './CatalogSearchPicker'
+import type { PlannerStatus } from './PlannerStatusBar'
 
 type PublicPair = { id: number; subject: string; teacher: string; room: string; date: string; startsAt: string; endsAt: string; replacementStatus?: string }
 type Slot = Pick<PublicPair, 'date' | 'startsAt' | 'endsAt'>
 type PublicSelection = { revision: number; rows: PublicPair[]; cancelled: PublicPair[] }
 type Operation = 'add' | 'remove' | 'swap' | 'restore'
 type Addition = Slot & { groupId: number; subjectId: number; teacherId: number; roomId: number; equipmentIds: number[] }
+export type PublishedCorrectionHandle = { prepare: (draft: Addition) => void }
 type Change = { revision: number; operation: Operation; lessonId?: number; otherLessonId?: number; lesson?: Addition; allowUnknownCapacity?: boolean }
 const operationName = { add: 'Добавление пары', remove: 'Отмена пары', swap: 'Обмен двух пар', restore: 'Восстановление пары' }
 const label = (slot: Slot) => `${slot.date.split('-').reverse().join('.')} · ${slot.startsAt}–${slot.endsAt}`
-export default function PublishedCorrectionPanel({ data, session, onPublished }: {
-  data: Data; session: Session; onPublished: () => void
+export default function PublishedCorrectionPanel({ data, session, onPublished, onStatus, ref }: {
+  data: Data; session: Session; onPublished: () => void; onStatus: (status: PlannerStatus | null) => void; ref: Ref<PublishedCorrectionHandle>
 }) {
   const { groups } = data
   const [group, setGroup] = useState(0)
@@ -22,9 +24,12 @@ export default function PublishedCorrectionPanel({ data, session, onPublished }:
   const [pair, setPair] = useState<PublicPair | null>(null)
   const [slot, setSlot] = useState<Slot | null>(null)
   const [preview, setPreview] = useState<{ warnings: string[] } | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [message, setMessage] = useState('')
+  const [busyText, setBusy] = useState('')
+  const busy = !!busyText
+  const [message, setMessage] = useState<PlannerStatus | null>(null)
   const [error, setError] = useState('')
+  const panel = useRef<HTMLDetailsElement>(null)
+  const draftHandoff = useRef(false)
   const [operation, setOperation] = useState<Operation | null>(null)
   const [addition, setAddition] = useState<Addition | null>(null)
   const [allowUnknownCapacity, setAllowUnknownCapacity] = useState(false)
@@ -36,6 +41,36 @@ export default function PublishedCorrectionPanel({ data, session, onPublished }:
   const eligibleTeachers = data.teachers.filter(teacher => teacher.subjectIds.includes(addition?.subjectId ?? 0))
   const validAddition = !!(addition?.subjectId && addition.roomId && addition.date && addition.startsAt && addition.endsAt &&
     addition.startsAt < addition.endsAt && eligibleTeachers.some(teacher => teacher.id === addition.teacherId))
+  useEffect(() => {
+    onStatus(error ? { kind: 'error', text: error } : busyText ? { kind: 'busy', text: busyText } : message)
+  }, [busyText, error, message, onStatus])
+  useEffect(() => {
+    if (!addition || !draftHandoff.current) return
+    draftHandoff.current = false
+    const heading = panel.current?.querySelector<HTMLElement>('#published-operation-title')
+    heading?.focus({ preventScroll: true })
+    heading?.scrollIntoView({ block: 'start' })
+  }, [addition])
+
+  useImperativeHandle(ref, () => ({ prepare: (draft) => {
+    if (busy) return
+    const name = groups.find(item => item.id === draft.groupId)?.name
+    if (!name) { setError('Группа черновика не найдена в справочнике.'); return }
+    if (panel.current) {
+      panel.current.open = true
+      panel.current.querySelector('summary')?.focus({ preventScroll: true })
+      panel.current.scrollIntoView({ block: 'start' })
+    }
+    setGroup(draft.groupId); setDay(draft.date); clearSearch()
+    setError(''); setMessage(null); setBusy('Подготавливаем публикацию пары из черновика…')
+    void findPairs(name, draft.date).then(result => {
+      if (!result) throw new Error('Опубликованное расписание недоступно. Черновик не изменён.')
+      draftHandoff.current = true
+      setSelection(result); setOperation('add')
+      setAddition({ ...draft, startsAt: draft.startsAt.slice(0, 5), endsAt: draft.endsAt.slice(0, 5), equipmentIds: draft.equipmentIds ?? [] })
+      setMessage({ kind: 'info', text: 'Пара перенесена в форму. Проверьте её и подтвердите публикацию.' })
+    }).catch(e => setError(errorMessage(e))).finally(() => setBusy(''))
+  }}))
 
   function clearOther() { setOtherRows(null); setOtherPair(null); setReady(null) }
   function clearEditor() {
@@ -52,7 +87,7 @@ export default function PublishedCorrectionPanel({ data, session, onPublished }:
     return current
   }
   function beginChange(next: Operation, row?: PublicPair) {
-    clearEditor(); setError(''); setMessage(''); setOperation(next)
+    clearEditor(); setError(''); setMessage(null); setOperation(next)
     if (row) setPair(row)
     if (next === 'add') setAddition({ groupId: group, subjectId: 0, teacherId: 0, roomId: 0,
       date: day, startsAt: '09:00', endsAt: '10:30', equipmentIds: [] })
@@ -70,13 +105,14 @@ export default function PublishedCorrectionPanel({ data, session, onPublished }:
     event.preventDefault()
     const name = groups.find(item => item.id === otherGroup)?.name
     if (!selection || !pair || !name || !otherDay || busy) return
-    setBusy(true); setError(''); clearOther()
+    setBusy('Ищем вторую пару…'); setError(''); setMessage(null); clearOther()
     try {
       const result = await findPairs(name, otherDay, selection.revision)
       if (!result) throw new Error('Опубликованное расписание недоступно. Снова найдите первую пару.')
       setOtherRows(result.rows.filter(item => item.id !== pair.id))
+      setMessage({ kind: 'info', text: 'Поиск второй пары завершён.' })
     } catch (e) { setError(errorMessage(e)) }
-    finally { setBusy(false) }
+    finally { setBusy('') }
   }
   async function previewChange() {
     if (!selection || busy || !operation) return
@@ -86,65 +122,67 @@ export default function PublishedCorrectionPanel({ data, session, onPublished }:
       : pair && (operation === 'remove' || operation === 'restore') ? { ...base, lessonId: pair.id }
       : pair && otherPair && pair.id !== otherPair.id ? { ...base, lessonId: pair.id, otherLessonId: otherPair.id } : null
     if (!change) return
-    setBusy(true); setError(''); setMessage(''); setReady(null)
+    setBusy('Проверяем изменение расписания…'); setError(''); setMessage(null); setReady(null)
     try {
       const result = await api<{ revision: number; warnings: string[] }>('/api/planning/published-changes/preview',
         { method: 'POST', body: JSON.stringify(change) }, session.token)
       if (result.revision !== change.revision) throw new Error('Расписание обновилось. Повторите поиск.')
       setReady({ change, warnings: result.warnings })
+      setMessage({ kind: 'info', text: 'Проверка завершена. Проверьте детали и подтвердите изменение.' })
     } catch (e) { setError(errorMessage(e)) }
-    finally { setBusy(false) }
+    finally { setBusy('') }
   }
   async function confirmChange() {
     if (!ready || busy) return
-    setBusy(true); setError(''); setMessage('')
+    setBusy('Публикуем изменение…'); setError(''); setMessage(null)
     try {
       const result = await api<{ revision: number; message: string }>('/api/planning/published-changes/confirm',
         { method: 'POST', body: JSON.stringify(ready.change) }, session.token)
-      setMessage(result.message)
+      setMessage({ kind: 'success', text: result.message })
       clearSearch()
       onPublished()
     } catch (e) { setError(errorMessage(e)); setReady(null) }
-    finally { setBusy(false) }
+    finally { setBusy('') }
   }
   async function load(event: FormEvent) {
     event.preventDefault()
     const name = groups.find(item => item.id === group)?.name
     if (!name || !day) return
-    setBusy(true); setError(''); setMessage(''); clearSearch()
+    setBusy('Ищем пары в расписании…'); setError(''); setMessage(null); clearSearch()
     try {
       const result = await findPairs(name, day)
       if (result) setSelection(result)
-      else setMessage('Опубликованного расписания пока нет.')
+      setMessage({ kind: 'info', text: result ? `Найдено пар: ${result.rows.length}.` : 'Опубликованного расписания пока нет.' })
     } catch (e) { setError(errorMessage(e)) }
-    finally { setBusy(false) }
+    finally { setBusy('') }
   }
   async function check(event: FormEvent) {
     event.preventDefault()
     if (!selection || !pair || !slot || busy) return
-    setBusy(true); setError(''); setMessage(''); setPreview(null)
+    setBusy('Проверяем перенос пары…'); setError(''); setMessage(null); setPreview(null)
     try {
       setPreview(await api<{ warnings: string[] }>(`/api/planning/published-lessons/${pair.id}/move-preview`, {
         method: 'POST', body: JSON.stringify({ ...slot, revision: selection.revision }),
       }, session.token))
+      setMessage({ kind: 'info', text: 'Перенос проверен. Подтвердите публикацию, если всё верно.' })
     } catch (e) { setError(errorMessage(e)) }
-    finally { setBusy(false) }
+    finally { setBusy('') }
   }
   async function publish() {
     if (!selection || !pair || !slot || !preview || busy) return
-    setBusy(true); setError(''); setMessage('')
+    setBusy('Публикуем перенос пары…'); setError(''); setMessage(null)
     try {
       await api(`/api/planning/published-lessons/${pair.id}/move`, {
         method: 'PUT', body: JSON.stringify({ ...slot, revision: selection.revision }),
       }, session.token)
-      setMessage('Пара перенесена. Остальное расписание не менялось.')
+      setMessage({ kind: 'success', text: 'Пара перенесена. Остальное расписание не менялось.' })
       setSelection(null); setPair(null); setSlot(null); setPreview(null)
     } catch (e) {
       setError(errorMessage(e)); setPreview(null)
-    } finally { onPublished(); setBusy(false) }
+    } finally { onPublished(); setBusy('') }
   }
   function change(slot: Slot) { setSlot(slot); setPreview(null) }
-  return <details className="card planning-option" id="published-correction">
+  return <details className="card planning-option" id="published-correction" ref={panel}>
     <summary><span className="option-copy"><strong>Перенести опубликованную пару</strong><small>Перенос, добавление, отмена и обмен пар без пересчёта.</small></span></summary>
     <p>Найдите пару по группе и дате. Изменение увидят студенты только после подтверждения.</p>
     <form onSubmit={load}>
@@ -155,14 +193,12 @@ export default function PublishedCorrectionPanel({ data, session, onPublished }:
         onChange={e => { setDay(e.target.value); clearSearch() }} />
       <button type="submit" disabled={!group || !day || busy}>Найти пары</button>
     </form>
-    {error && <p role="alert" className="error">{error}</p>}
-    <p role="status">{busy ? 'Проверяю расписание…' : message}</p>
     {selection && <button type="button" disabled={busy} onClick={() => beginChange('add')}>Добавить пару на эту дату</button>}
     {selection && (selection.rows.length === 0 ? <p>У этой группы на выбранную дату нет опубликованных пар.</p> :
       <ul className="catalog-list">{selection.rows.map(row => <li className="card" key={row.id}>
         <strong>{row.subject}</strong><p>{label(row)} · {row.teacher || 'Преподаватель не указан'} · {row.room || 'Аудитория не указана'}</p>
         <button type="button" disabled={busy} onClick={() => {
-          clearEditor(); setMessage(''); setPair(row); setSlot({ date: row.date, startsAt: row.startsAt, endsAt: row.endsAt }); setPreview(null); setError('')
+          clearEditor(); setMessage(null); setPair(row); setSlot({ date: row.date, startsAt: row.startsAt, endsAt: row.endsAt }); setPreview(null); setError('')
         }}>Перенести пару</button>
         <button type="button" disabled={busy} onClick={() => beginChange('remove', row)}>Отменить пару</button>
         <button type="button" disabled={busy} onClick={() => beginChange('swap', row)}>Обменять с другой парой</button>
@@ -188,7 +224,7 @@ export default function PublishedCorrectionPanel({ data, session, onPublished }:
       </div>}
     </form>}
     {operation && <section className="card" aria-labelledby="published-operation-title">
-      <h3 id="published-operation-title">{operationName[operation]}</h3>
+      <h3 id="published-operation-title" tabIndex={-1}>{operationName[operation]}</h3>
       {pair && <p>Пара: {pair.subject} · {label(pair)} · {pair.room || 'Аудитория не указана'}</p>}
       {operation === 'add' && addition && <fieldset disabled={busy}>
         <legend>Для группы {groups.find(item => item.id === addition.groupId)?.name}</legend>

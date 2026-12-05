@@ -8,6 +8,7 @@ test('Справочники JSON: просмотр, подтверждение 
   await page.getByRole('button', { name: 'Войти', exact: true }).click()
   await expect(page.getByText('Импорт справочников JSON', { exact: true })).toHaveCount(0)
   await page.getByRole('link', { name: 'Составитель', exact: true }).click()
+  await page.getByText('Импорт и экспорт', { exact: true }).click()
   await page.getByText('Импорт справочников JSON', { exact: true }).click()
   await page.getByLabel('Постоянное название источника').fill('browser-catalog')
   await page.getByLabel('JSON справочников', { exact: true }).setInputFiles({ name: 'rooms.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ schemaVersion: '0.1', datasetId: 'browser-catalog', entityType: 'rooms', items: [{ id: 'room:browser', label: 'JSON браузерная аудитория', capacity: null, roomType: null, equipment: null }] })) })

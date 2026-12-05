@@ -15,6 +15,7 @@ test('Импорт сохранённого снимка сохраняет за
   await page.getByLabel('Пароль', { exact: true }).fill(process.env.DISPATCHER_PASSWORD!)
   await page.getByRole('button', { name: 'Войти', exact: true }).click()
   await page.getByRole('link', { name: 'Составитель', exact: true }).click()
+  await page.getByText('Импорт и экспорт', { exact: true }).click()
   await page.getByLabel('Сохранённые импорты').selectOption(draft.id)
   await expect(page.getByRole('heading', { name: `${draft.name} · Отдельный черновик`, exact: true })).toBeVisible()
   await page.getByText('Импорт справочников JSON', { exact: true }).click()
