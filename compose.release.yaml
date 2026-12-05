@@ -6,12 +6,24 @@ services:
   published-db:
     environment:
       STUDYFLOW_CLEAN_BOOTSTRAP: 'true'
+  identity:
+    environment:
+      Starter__Enabled: ${RELEASE_STARTER_ACCOUNTS:-false}
+      Starter__AdminPassword: ${ADMIN_PASSWORD:-}
+      Starter__StudentPassword: ${STUDENT_PASSWORD:?Add STUDENT_PASSWORD to .env}
+      Starter__Student2Password: ${RELEASE_STUDENT2_PASSWORD:-}
+      Starter__Student3Password: ${RELEASE_STUDENT3_PASSWORD:-}
+      Starter__Teacher1Password: ${RELEASE_TEACHER1_PASSWORD:-}
+      Starter__Teacher2Password: ${RELEASE_TEACHER2_PASSWORD:-}
+      Starter__Teacher3Password: ${RELEASE_TEACHER3_PASSWORD:-}
   release-archive:
     profiles: [release-archive]
     image: python:3.12-alpine
     network_mode: "service:published"
     environment:
       DISPATCHER_PASSWORD: ${DISPATCHER_PASSWORD:?Add DISPATCHER_PASSWORD to .env}
+      RELEASE_STARTER_ACCOUNTS: ${RELEASE_STARTER_ACCOUNTS:-false}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       PUBLICATION_KEY: ${PUBLICATION_KEY:?Add PUBLICATION_KEY to .env}
     volumes:
       - ./scripts/dgtu_public_archive.py:/release/seed.py:ro

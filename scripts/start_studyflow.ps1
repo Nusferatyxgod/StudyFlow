@@ -18,6 +18,8 @@ $seedPending = Join-Path $root '.studyflow-release-seed.pending'
 $project = 'studyflow'
 $web = 'http://127.0.0.1:8080'
 $keys = @('POSTGRES_PASSWORD', 'DISPATCHER_PASSWORD', 'STUDENT_PASSWORD', 'PUBLICATION_KEY')
+$starterKeys = @('ADMIN_PASSWORD', 'RELEASE_STUDENT2_PASSWORD', 'RELEASE_STUDENT3_PASSWORD',
+    'RELEASE_TEACHER1_PASSWORD', 'RELEASE_TEACHER2_PASSWORD', 'RELEASE_TEACHER3_PASSWORD')
 
 function New-StudyFlowSecret {
     $bytes = New-Object byte[] 32
@@ -47,7 +49,7 @@ if ($LASTEXITCODE -ne 0 -or "$engineOs".Trim() -ne 'linux') {
 & docker compose version --short *> $null
 if ($LASTEXITCODE -ne 0) { throw 'Не найден Docker Compose v2. Обновите Docker Desktop.' }
 
-foreach ($key in ($keys + @('ADMIN_PASSWORD'))) {
+foreach ($key in ($keys + $starterKeys + @('RELEASE_STARTER_ACCOUNTS'))) {
     if (Test-Path -LiteralPath "Env:$key") {
         throw "Переменная $key в PowerShell может перекрыть .env. Уберите её из текущего окна и повторите запуск."
     }
@@ -59,7 +61,11 @@ if (-not (Test-Path -LiteralPath $envPath)) {
     if ($LASTEXITCODE -ne 0) { throw 'Не удалось проверить, существуют ли базы StudyFlow. Файл .env не создан.' }
     if ($volumes) { throw 'Найдены прежние базы, но нет .env. Восстановите прежний .env из своей резервной копии; новые пароли не откроют старые базы.' }
 
-    $lines = foreach ($key in $keys) { "$key=$(New-StudyFlowSecret)" }
+    $newKeys = $keys
+    $hasRelease = Test-Path -LiteralPath $releasePath -PathType Leaf
+    if ($hasRelease) { $newKeys += $starterKeys }
+    $lines = @(foreach ($key in $newKeys) { "$key=$(New-StudyFlowSecret)" })
+    if ($hasRelease) { $lines += 'RELEASE_STARTER_ACCOUNTS=true' }
     $stream = [IO.File]::Open($envPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
     try {
         $encoded = [Text.Encoding]::UTF8.GetBytes(($lines -join "`n") + "`n")
@@ -191,6 +197,10 @@ do {
             Remove-Item -LiteralPath $seedPending -Force -ErrorAction Stop
         }
         Write-Host "StudyFlow запущен: $web/"
+        $starter = $config.services.identity.environment.PSObject.Properties['Starter__Enabled']
+        if ($starter -and [string]$starter.Value -eq 'true') {
+            Write-Host 'Семь стартовых учёток. Пароли в локальном .env; см. docs/windows-release.md.'
+        }
         if ($OpenBrowser) { Start-Process "$web/" }
         return
     }

@@ -10,6 +10,7 @@ builder.Services.AddProblemDetails();
 builder.AddDatabase();
 builder.Services.AddSingleton<PasswordHasher<string>>();
 builder.Services.AddSingleton<Accounts>();
+builder.Services.AddSingleton<ReleaseAccounts>();
 builder.Services.AddSingleton<TeachingAccounts>();
 builder.Services.AddSingleton<ManagedTeaching>();
 builder.Services.AddRateLimiter(options =>
@@ -28,7 +29,10 @@ app.UseExceptionHandler();
 app.UseRateLimiter();
 app.MapDatabaseHealth();
 await app.MigrateAsync(typeof(Accounts).Assembly);
-await app.Services.GetRequiredService<Accounts>().SeedAsync(builder.Configuration);
+if (builder.Configuration.GetValue<bool>("Starter:Enabled"))
+    await app.Services.GetRequiredService<ReleaseAccounts>().SeedAsync(builder.Configuration);
+else
+    await app.Services.GetRequiredService<Accounts>().SeedAsync(builder.Configuration);
 await app.Services.GetRequiredService<TeachingAccounts>().SeedAsync();
 app.MapPost("/api/auth/register", async Task<IResult> (RegisterInput input, Accounts accounts, TeachingAccounts teaching, HttpContext context, CancellationToken ct) =>
 {

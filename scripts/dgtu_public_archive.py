@@ -178,9 +178,9 @@ def catalog_rows(archive):
     return rows, excluded, header['snapshotDate']
 
 
-def seed_catalog(archive, host, port, password):
+def seed_catalog(archive, host, port, password, login="dispatcher"):
     if host not in ('web','127.0.0.1') or not 1<=port<=65535 or not password:
-        raise ValueError('Catalog seeding requires a local release gateway and dispatcher credentials')
+        raise ValueError('Catalog seeding requires a local release gateway and release administrator credentials')
     verify(archive)
     rows, excluded, date = catalog_rows(archive)
     ns = 'dgtu-release-archive'
@@ -196,7 +196,7 @@ def seed_catalog(archive, host, port, password):
             if reply.status != 200:
                 raise ValueError(f'Catalog bootstrap: {path} returned HTTP {reply.status}')
             return json.loads(data)
-        token = request('POST','/api/auth/login',line({'login':'dispatcher','password':password}))['token']
+        token = request('POST','/api/auth/login',line({'login':login,'password':password}))['token']
         total = 0
         for batch in CATALOG_BATCHES:
             current = request('GET','/api/catalog/snapshot')
@@ -245,7 +245,11 @@ def main():
     args=parser.parse_args()
     if args.operation=='export':result=export(args.source,args.output,args.keep_teacher_names)
     elif args.operation=='verify':result=verify(args.archive)
-    elif args.operation=='seed-catalog':result=seed_catalog(args.archive,args.host,args.port,os.getenv('DISPATCHER_PASSWORD'))
+    elif args.operation=='seed-catalog':
+        starter = os.getenv('RELEASE_STARTER_ACCOUNTS', '').lower() == 'true'
+        login = 'admin' if starter else 'dispatcher'
+        password = os.getenv('ADMIN_PASSWORD' if starter else 'DISPATCHER_PASSWORD')
+        result = seed_catalog(args.archive, args.host, args.port, password, login)
     else:result=seed(args.archive,args.port,os.getenv('PUBLICATION_KEY'))
     print(json.dumps(result,ensure_ascii=False),flush=True)
 
