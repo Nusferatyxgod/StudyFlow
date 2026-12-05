@@ -27,7 +27,7 @@ sealed class PublishedCorrection(NpgsqlDataSource source, PublishedClient publis
         await using var connection=await source.OpenConnectionAsync(ct);
         await using var tx=await connection.BeginTransactionAsync(ct);
         await PlanningStore.Lock(connection,tx,ct);
-        var current=await published.Read(ct);
+        var current=await published.Read(ct,connection,tx);
         if (current.Revision!=input.Revision) return Results.Conflict(new { message="Расписание изменилось. Обновите список и снова выберите пару." });
         var index=Array.FindIndex(current.Lessons,l=>l.Id==id);
         if(index<0) return Results.NotFound(new { message="Пара не найдена в опубликованном расписании." });
@@ -61,7 +61,7 @@ sealed class PublishedCorrection(NpgsqlDataSource source, PublishedClient publis
         await using var connection=await source.OpenConnectionAsync(ct);
         await using var tx=await connection.BeginTransactionAsync(ct);
         await PlanningStore.Lock(connection,tx,ct);
-        var current=await published.Read(ct);
+        var current=await published.Read(ct,connection,tx);
         if(current.Revision!=change.Revision)
             return Results.Conflict(new { message="Расписание изменилось. Обновите список и проверьте изменение ещё раз." });
         var lessonId=change.LessonId.GetValueOrDefault();
@@ -190,7 +190,8 @@ sealed class PublishedCorrection(NpgsqlDataSource source, PublishedClient publis
         await using var create=new NpgsqlCommand("INSERT INTO publications(payload) VALUES ('{}'::jsonb) RETURNING revision",connection,tx);
         var revision=(long)(await create.ExecuteScalarAsync(ct))!;
 
-        var protectedOrigins=(current.ProtectedOrigins ?? []).Concat(edited.Select(l=>l.OriginKey).OfType<string>()).Distinct(StringComparer.Ordinal).ToArray();
+        var protectedOrigins=(current.ProtectedOrigins ?? []).Concat(edited.Select(l=>l.OriginKey).OfType<string>()
+            .Where(key=>!string.IsNullOrWhiteSpace(key))).Distinct(StringComparer.Ordinal).ToArray();
         var snapshot=current with { Revision=revision, BaseRevision=current.Revision, Lessons=lessons, PublicationKind="live-changes", ProtectedOrigins=protectedOrigins };
         await using(var save=new NpgsqlCommand("UPDATE publications SET payload=$1 WHERE revision=$2",connection,tx))
         {

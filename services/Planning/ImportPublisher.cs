@@ -5,16 +5,8 @@ using StudyFlow.Shared;
 
 record PublicationPreviewInput(int Version, int[]? LessonIds = null);
 record PublicationConfirmation(bool AcknowledgeSourceWarnings);
-sealed class ImportPublisher(NpgsqlDataSource source, IHttpClientFactory clients, IConfiguration config, PlanningStore planning, CatalogClient catalog)
+sealed class ImportPublisher(NpgsqlDataSource source, PublishedClient published, PlanningStore planning, CatalogClient catalog)
 {
-    private async Task<ScheduleSnapshot> Current(CancellationToken ct)
-    {
-        using var request = new HttpRequestMessage(HttpMethod.Get, "api/internal/snapshot");
-        request.Headers.Add("X-Publish-Key", config["Publication:Key"]);
-        using var response = await clients.CreateClient("published").SendAsync(request, ct);
-        response.EnsureSuccessStatusCode();
-        return (await response.Content.ReadFromJsonAsync<ScheduleSnapshot>(cancellationToken: ct))!;
-    }
     public async Task<IResult> Preview(Guid id, PublicationPreviewInput input, HttpContext http, CancellationToken ct)
     {
         ImportDocument document;
@@ -27,7 +19,7 @@ sealed class ImportPublisher(NpgsqlDataSource source, IHttpClientFactory clients
                 return Results.Conflict(new { message = "Черновик изменился или импорт ещё не подтверждён. Обновите отчёт." });
             document = JsonSerializer.Deserialize<ImportDocument>(reader.GetString(2), DgtuImport.Json)!;
         }
-        var plan = ImportPublicationModel.Build(id, input.Version, document, await Current(ct), input.LessonIds, await catalog.ReadAsync(http,ct));
+        var plan = ImportPublicationModel.Build(id, input.Version, document, await published.Read(ct), input.LessonIds, await catalog.ReadAsync(http,ct));
         await using var save = source.CreateCommand("INSERT INTO import_publication_plans(id,draft_id,payload) VALUES ($1,$2,$3)");
         save.Parameters.AddWithValue(plan.Id); save.Parameters.AddWithValue(id);
         save.Parameters.AddWithValue(NpgsqlDbType.Jsonb, JsonSerializer.Serialize(plan, DgtuImport.Json));
@@ -71,7 +63,7 @@ sealed class ImportPublisher(NpgsqlDataSource source, IHttpClientFactory clients
                         return Results.Conflict(new { message = "Черновик изменился. Подготовьте новый просмотр публикации." });
                     document = JsonSerializer.Deserialize<ImportDocument>(reader.GetString(2), DgtuImport.Json)!;
                 }
-                var current = await Current(ct);
+                var current = await published.Read(ct,connection,tx);
                 if (current.Revision != plan.BaseRevision)
                     return Results.Conflict(new { message = "Опубликованное расписание изменилось. Подготовьте новый просмотр публикации." });
                 var refreshed = ImportPublicationModel.Build(id, plan.SourceVersion, document, current, plan.LessonIds, await catalog.ReadAsync(http, ct));

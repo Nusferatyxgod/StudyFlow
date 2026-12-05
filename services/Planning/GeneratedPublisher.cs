@@ -83,7 +83,7 @@ sealed class GeneratedPublisher(NpgsqlDataSource source, CatalogClient catalog, 
             lessons = lessons.Where(l => selection.Any(x => x.WorkloadId == l.WorkloadId && x.Number == l.Number)).ToArray();
             removed = removed.Where(l => selection.Any(x => x.WorkloadId == l.WorkloadId && x.Number == l.Number)).ToArray();
         }
-        var current = await published.Read(ct);
+        var current = await published.Read(ct,connection,tx);
         var protectedKeys = (current.ProtectedOrigins ?? []).ToHashSet(StringComparer.Ordinal);
         foreach (var lesson in lessons.Where(l => !protectedKeys.Contains(WorkloadCalculation.Origin(id, l))))
             if (Validate(lesson, data) is {} error) return Results.Conflict(new { message = error });
@@ -151,7 +151,7 @@ sealed class GeneratedPublisher(NpgsqlDataSource source, CatalogClient catalog, 
                 if (version != plan.DraftVersion) return Results.Conflict(new { message = "Черновик изменился. Подготовьте новый просмотр публикации." });
                 if (plan.Selection is not null) lessons = lessons.Where(l => plan.Selection.Any(x => x.WorkloadId == l.WorkloadId && x.Number == l.Number)).ToArray();
                 if (plan.Selection is not null) removed = removed.Where(l => plan.Selection.Any(x => x.WorkloadId == l.WorkloadId && x.Number == l.Number)).ToArray();
-                var current = await published.Read(ct);
+                var current = await published.Read(ct,connection,tx);
                 if (current.Revision != plan.BaseRevision) return Results.Conflict(new { message = "Публичное расписание изменилось. Подготовьте новый просмотр публикации." });
                 var protectedKeys = (current.ProtectedOrigins ?? []).ToHashSet(StringComparer.Ordinal);
                 lessons = lessons.Where(l => !protectedKeys.Contains(WorkloadCalculation.Origin(id, l))).ToArray();

@@ -1,5 +1,7 @@
 using StudyFlow.Shared;
-sealed class PublishedClient(IHttpClientFactory clients,IConfiguration config)
+using Npgsql;
+using System.Text.Json;
+sealed class PublishedClient(IHttpClientFactory clients,IConfiguration config,NpgsqlDataSource source)
 {
     public async Task<ScheduleSnapshot> ReadDates(string[] dates,CancellationToken ct)
     {
@@ -11,7 +13,7 @@ sealed class PublishedClient(IHttpClientFactory clients,IConfiguration config)
         return await response.Content.ReadFromJsonAsync<ScheduleSnapshot>(cancellationToken:ct)
             ?? throw new HttpRequestException("Пустой ответ опубликованного расписания.");
     }
-    public async Task<ScheduleSnapshot> Read(CancellationToken ct)
+    public async Task<ScheduleSnapshot> Read(CancellationToken ct,NpgsqlConnection? connection=null,NpgsqlTransaction? transaction=null)
     {
         using var request=new HttpRequestMessage(HttpMethod.Get,"api/internal/snapshot");
         request.Headers.Add("X-Publish-Key",config["Publication:Key"]);
@@ -21,7 +23,19 @@ sealed class PublishedClient(IHttpClientFactory clients,IConfiguration config)
         // Keep the original deadline, but do not buffer a second copy of the large response body.
         using var response=await client.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,deadline.Token);
         response.EnsureSuccessStatusCode();
-        return await response.Content.ReadFromJsonAsync<ScheduleSnapshot>(cancellationToken:deadline.Token)
+        var snapshot = await response.Content.ReadFromJsonAsync<ScheduleSnapshot>(cancellationToken:deadline.Token)
             ?? throw new HttpRequestException("Пустой ответ опубликованного расписания.");
+        if (snapshot.ProtectedOrigins is not null) return snapshot;
+        await using var command = connection is null ? source.CreateCommand(PublishedHistory.Query)
+            : new NpgsqlCommand(PublishedHistory.Query,connection,transaction);
+        command.CommandTimeout = 300;
+        command.Parameters.AddWithValue(snapshot.Revision);
+        var changes = new List<HistoricalPublicChange>();
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        while (await reader.ReadAsync(ct))
+            changes.Add(new(reader.IsDBNull(0) ? null : JsonSerializer.Deserialize<PublicLesson>(reader.GetString(0), json),
+                reader.IsDBNull(1) ? null : JsonSerializer.Deserialize<PublicLesson>(reader.GetString(1), json)));
+        return PublishedHistory.Recover(snapshot, changes);
     }
 }

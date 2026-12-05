@@ -38,6 +38,14 @@ static class PublicationChecks
         var other = both.Lessons.Single(l => l.OriginKey == $"import:{id}:{second.Id}");
         var original = both.Lessons.Single(l => l.OriginKey == $"import:{id}:{first.Id}");
         var live = original with { StartsAt = "17:00", EndsAt = "18:30" };
+        var recovered = PublishedHistory.Recover(both with { Lessons = [external, live] },
+            [new(original, live), new(other, null)]);
+        Check(recovered.ProtectedOrigins!.Contains(original.OriginKey!) && recovered.CancelledLessons!.Single() == other,
+            "История до обновления потеряла прямую правку или отменённую пару.");
+        Check(PublishedHistory.Recover(both, [new(other, null), new(null, other)]).CancelledLessons!.Length == 0,
+            "История предложила повторно восстановить уже имеющуюся пару.");
+        Check(PublishedHistory.Recover(both with { Lessons = [external, live], CancelledLessons = [other] }, []).CancelledLessons!.Single() == other,
+            "Чтение старой истории потеряло уже сохранённую отмену.");
         var protectedSnapshot = both with { Lessons = [external, live, other], ProtectedOrigins = [live.OriginKey!] };
         var protectedPlan = ImportPublicationModel.Build(id, 7, edits, protectedSnapshot);
         Check(protectedPlan.PreservedLiveEdits == 1 && protectedPlan.Changed == 1 && protectedPlan.Snapshot.Lessons.Contains(live),

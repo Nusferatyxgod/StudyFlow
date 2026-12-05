@@ -657,7 +657,7 @@ sealed partial class WorkloadCalculation(NpgsqlDataSource source, CatalogClient 
         await using var connection = await source.OpenConnectionAsync(ct);
         await using var tx = await connection.BeginTransactionAsync(ct);
         await PlanningStore.Lock(connection, tx, ct);
-        var current = await published.Read(ct);
+        var current = await published.Read(ct,connection,tx);
         var prefix = $"generated:{id}:";
         if (current.Lessons.Any(l => l.OriginKey?.StartsWith(prefix, StringComparison.Ordinal) == true))
             return Results.Conflict(new { message = "Занятия черновика опубликованы. Сначала опубликуйте их удаление." });
