@@ -46,6 +46,7 @@ static void Rejected(byte[] archive, string message)
     try { DgtuImport.Parse(archive); } catch (InvalidDataException) { return; }
     throw new Exception(message);
 }
+PublishedLessonSlotChecks.Run();
 var data = new Dictionary<string, CatalogItem[]> {
     ["groups"] = [new(1, "ИС-21", null, 20, [], []), new(2, "ИС-22", null, 18, [], [])],
     ["teachers"] = [new(1, "Иванова А. В.", null, null, [], [1])],

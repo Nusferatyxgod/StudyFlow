@@ -127,6 +127,12 @@ test('ДЗ преподавателя попадает в Radar и отметк�
       const fileUpload = pupil.waitForResponse(r => r.url().endsWith(submissionRoute) && r.request().method() === 'POST')
       await fileAssignment.getByRole('button', { name: /^(Сдать|Отправить) файл$/ }).click()
       expect((await fileUpload).status()).toBe(200)
+      await expect(radar.getByText('Файл сдан преподавателю.', { exact: true })).toBeVisible()
+      await expect(radar.getByRole('button', { name: '7 дней', exact: true })).toHaveAttribute('aria-pressed', 'true')
+      await expect(assignment).toBeVisible()
+      await expect(fileAssignment).toHaveCount(0)
+      await radar.getByRole('button', { name: 'Выполнено', exact: true }).click()
+      await expect(fileAssignment.getByText(file.name, { exact: false })).toBeVisible()
       await pupil.reload()
       const teacherList = '/api/radar/teacher/assignments/' + fileId + '/submissions'
       const list = await request.get(teacherList, { headers: teacher })

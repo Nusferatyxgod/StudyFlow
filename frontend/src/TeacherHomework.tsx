@@ -230,8 +230,10 @@ export function GroupHomework({ token, group, today }: { token: string; group: s
               setItems(rows => rows.map(row => row.id === item.id ? { ...row, submission } : row))
               setMessage(item.submission ? 'Файл заменён.' : 'Файл сдан преподавателю.')
               if (!item.submission && filter !== 'all' && filter !== 'completed') {
-                setFilter('completed')
-                requestAnimationFrame(() => document.getElementById('homework-filter-completed')?.focus())
+                requestAnimationFrame(() => {
+                  const activeTab = document.getElementById('homework-filter-' + filter)
+                  if (document.activeElement === document.body && activeTab?.getAttribute('aria-pressed') === 'true') activeTab.focus()
+                })
               }
             }} />
           : <div className="radar-actions">

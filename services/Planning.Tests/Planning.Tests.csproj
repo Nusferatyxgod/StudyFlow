@@ -5,6 +5,7 @@
     <Compile Include="../Planning/JsonDatasetImport.cs" Link="JsonDatasetImport.cs" />
     <Compile Include="../Planning/ImportPublicationModel.cs" Link="ImportPublicationModel.cs" />
     <Compile Include="../Planning/PublishedHistory.cs" Link="PublishedHistory.cs" />
+    <Compile Include="../Planning/PublishedLessonSlot.cs" Link="PublishedLessonSlot.cs" />
     <Compile Include="../Planning/PublishedClient.cs" Link="PublishedClient.cs" />
     <Compile Include="../Planning/CatalogClient.cs" Link="CatalogClient.cs" />
     <Compile Include="../Catalog/CatalogStore.cs" Link="CatalogStore.cs" />

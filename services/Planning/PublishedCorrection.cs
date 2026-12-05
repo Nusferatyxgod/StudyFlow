@@ -38,7 +38,7 @@ sealed class PublishedCorrection(NpgsqlDataSource source, PublishedClient publis
         var ends=input.EndsAt.ToString("HH:mm");
         if(before.Date==date && before.StartsAt==starts && before.EndsAt==ends)
             return Results.BadRequest(new { message="Дата и время не изменились." });
-        var moved=WithSlot(before,date,starts,ends);
+        var moved=PublishedLessonSlot.Apply(before,date,starts,ends);
         var data=await catalog.ReadAsync(http,ct);
         var model=new ScheduleOccupancy(data);
         var candidate=model.Published("опубликованное расписание",moved);
@@ -117,8 +117,8 @@ sealed class PublishedCorrection(NpgsqlDataSource source, PublishedClient publis
             if((first.Date,first.StartsAt,first.EndsAt)==(second.Date,second.StartsAt,second.EndsAt))
                 return Results.BadRequest(new { message="У этих пар одинаковое время; обмен ничего не изменит." });
             replaced.UnionWith([first.Id,second.Id]);
-            candidates.Add(WithSlot(first,second.Date,second.StartsAt,second.EndsAt));
-            candidates.Add(WithSlot(second,first.Date,first.StartsAt,first.EndsAt));
+            candidates.Add(PublishedLessonSlot.Apply(first,second.Date,second.StartsAt,second.EndsAt));
+            candidates.Add(PublishedLessonSlot.Apply(second,first.Date,first.StartsAt,first.EndsAt));
             data=await catalog.ReadAsync(http,ct);
         }
         else
@@ -171,11 +171,6 @@ sealed class PublishedCorrection(NpgsqlDataSource source, PublishedClient publis
         var edited=change.Operation=="remove" ? new[] { current.Lessons[index] } : candidates.ToArray();
         return await Publish(connection,tx,current with { CancelledLessons=cancelled },lessons,edited,ct);
     }
-
-    private static PublicLesson WithSlot(PublicLesson pair,string date,string starts,string ends) =>
-        pair with { Date=date, Day=pair.Date==date ? pair.Day : pair.Day==pair.Date ? date : DateOnly.ParseExact(date,"yyyy-MM-dd").ToString("dd.MM.yyyy"),
-            StartsAt=starts, EndsAt=ends, PairNumber=pair.Date==date && pair.StartsAt==starts && pair.EndsAt==ends ? pair.PairNumber : null,
-            WeekType=pair.Date==date ? pair.WeekType : null };
 
     private async Task<IResult> Publish(NpgsqlConnection connection,NpgsqlTransaction tx,ScheduleSnapshot current,PublicLesson[] lessons,PublicLesson[] edited,CancellationToken ct)
     {
