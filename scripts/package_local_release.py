@@ -1,5 +1,6 @@
 """Собирает ZIP локального релиза из одного коммита, без рабочих данных."""
 import argparse
+import codecs
 import hashlib
 import re
 import subprocess
@@ -53,6 +54,8 @@ def main():
             names = set(archive.namelist())
             if not REQUIRED.issubset(names):
                 raise ValueError('В комплекте отсутствуют обязательные файлы')
+            if not archive.read('StudyFlow/scripts/start_studyflow.ps1').startswith(codecs.BOM_UTF8):
+                raise ValueError('Windows PowerShell 5.1 требует UTF-8 BOM для русского скрипта запуска')
             if hashlib.sha256(archive.read(ARCHIVE_NAME)).hexdigest() != ARCHIVE_SHA256:
                 raise ValueError('Не совпадает контрольная сумма полного снимка ДГТУ')
             for name in names:
