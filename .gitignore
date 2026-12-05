@@ -15,14 +15,13 @@ __pycache__/
 .playwright-cli/
 output/playwright/
 output/test-data/
-backups/**/*.dump
-backups/**/*.zip
-backups/**/*.key
 StudyFlow_Ключ_бэкапа_*
-backups/before-restore-*/
-!backups/2026-10-04_22-42-00/*.dump
 
 # Локальные исходные страницы и отчёты об учебных планах
 output/reference/
 
 .studyflow-release-seed.pending
+
+# Рабочие БД и приватные бэкапы не храним в Git.
+/backups/
+/database/current/

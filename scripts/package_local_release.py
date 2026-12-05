@@ -11,13 +11,14 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE_TEST_PATHS = ('frontend/tests', 'frontend/playwright.config.ts', 'infra/ci')
 INCLUDED = (
     '.dockerignore', '.env.example', '.gitignore', 'Directory.Build.props', 'compose.yaml',
-    'README.md', 'frontend', 'infra', 'services', 'docs', 'scripts/start_studyflow.ps1',
+    'README.md', 'progress.md', 'frontend', 'infra', 'services', 'docs', 'scripts/start_studyflow.ps1',
     'compose.release.yaml', 'scripts/dgtu_public_archive.py', 'scripts/dgtu_archive_enrichment.py',
-    'database/snapshots/dgtu-2026-11-09.named.jsonl.gz',
-    'scripts/backup_databases.py', 'scripts/verify_database_backup.py',
+    'database/snapshots/dgtu-2026-11-09.named.jsonl.gz', 'database/snapshots/README.md',
+    'scripts/backup_databases.py', 'scripts/verify_database_backup.py', 'scripts/restore_database.ps1',
 )
 EXCLUDED_SUFFIXES = {'.dump', '.sqlite', '.sqlite3', '.db', '.pfx', '.key', '.pem', '.zip'}
-REQUIRED = {'StudyFlow/compose.yaml', 'StudyFlow/.env.example', 'StudyFlow/README.md',
+SCHEDULE_EXAMPLE = 'StudyFlow/frontend/public/import-examples/schedule-json-example.zip'
+REQUIRED = {SCHEDULE_EXAMPLE, 'StudyFlow/docs/qa/studyflow-dgtu-2026-12-05.pdf', 'StudyFlow/compose.yaml', 'StudyFlow/.env.example', 'StudyFlow/README.md',
             'StudyFlow/frontend/package-lock.json', 'StudyFlow/services/Dockerfile',
             'StudyFlow/docs/windows-release.md', 'StudyFlow/compose.release.yaml',
             'StudyFlow/scripts/dgtu_public_archive.py', 'StudyFlow/scripts/dgtu_archive_enrichment.py', 'StudyFlow/database/snapshots/dgtu-2026-11-09.named.jsonl.gz'}
@@ -60,12 +61,13 @@ def main():
                 raise ValueError('Не совпадает контрольная сумма полного снимка ДГТУ')
             for name in names:
                 path = PurePosixPath(name)
-                allowed_snapshot_path = name in {ARCHIVE_NAME, 'StudyFlow/database/', 'StudyFlow/database/snapshots/'}
+                allowed_snapshot_path = name in {ARCHIVE_NAME, 'StudyFlow/database/', 'StudyFlow/database/snapshots/',
+                                                 'StudyFlow/database/snapshots/README.md'}
                 if (any(part in {'.git', 'node_modules', 'backups'} for part in path.parts)
                     or ('database' in path.parts and not allowed_snapshot_path)
                     or any(str(path) == 'StudyFlow/' + excluded or str(path).startswith('StudyFlow/' + excluded + '/')
                            for excluded in SOURCE_TEST_PATHS)
-                    or path.suffix.lower() in EXCLUDED_SUFFIXES
+                    or (path.suffix.lower() in EXCLUDED_SUFFIXES and name != SCHEDULE_EXAMPLE)
                     or (path.name.lower().startswith('.env') and path.name != '.env.example')):
                     raise ValueError('Недопустимый файл в комплекте: ' + name)
             archive.writestr('StudyFlow/RELEASE-COMMIT.txt', sha + '\n')

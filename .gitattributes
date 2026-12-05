@@ -2,7 +2,6 @@ services/Catalog/Migrations/002_json_import.sql text eol=lf
 services/Catalog/Migrations/003_characteristics.sql text eol=lf
 services/Planning/Migrations/004_import_publications.sql text eol=lf
 
-database/current/*.dump binary
 services/Catalog/Migrations/001_catalog.sql text eol=crlf
 services/Planning/Migrations/001_planning.sql text eol=crlf
 services/Planning/Migrations/002_imports.sql text eol=crlf

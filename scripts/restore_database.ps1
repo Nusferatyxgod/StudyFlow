@@ -1,10 +1,13 @@
 # Restore a StudyFlow snapshot. Replaces the databases included in its manifest.
 [CmdletBinding()]
 param(
-    [string]$Folder = 'database/current',
+    [string]$Folder,
     [string]$ProjectName
 )
 $ErrorActionPreference = 'Stop'
+if ([string]::IsNullOrWhiteSpace($Folder)) {
+    throw 'Specify -Folder with a verified local backup. Restore replaces databases and is not part of installation.'
+}
 Set-Location (Split-Path $PSScriptRoot -Parent)
 $manifest = Get-Content (Join-Path $Folder 'manifest.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 $legacy = @('catalog', 'planning', 'published', 'identity')
