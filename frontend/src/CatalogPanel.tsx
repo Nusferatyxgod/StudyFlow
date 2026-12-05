@@ -167,8 +167,8 @@ export default function CatalogPanel({ active, section, session, restored, sessi
           <label htmlFor={prefix + 'entry-name'}>{kind === 'teachers' ? 'ФИО преподавателя' : 'Название'}</label><input id={prefix + 'entry-name'} value={draft.name} onChange={e => setDraft({ ...draft, name: e.target.value })} required maxLength={150} />
           {kind === 'rooms' && <>
             <label htmlFor={prefix + 'capacity'}>Вместимость (пусто — неизвестна)</label><input id={prefix + 'capacity'} type="number" min={1} max={10000} step={1} value={draft.capacity} onChange={e => setDraft({ ...draft, capacity: e.target.value })} />
-            <label htmlFor={prefix + 'room-type'}>Тип аудитории</label><select id={prefix + 'room-type'} value={draft.roomType} onChange={e => setDraft({ ...draft, roomType: e.target.value })}><option value="">Неизвестен</option><option>Лекционная</option><option>Компьютерная</option><option>Лаборатория</option></select>
-            <label><input type="checkbox" checked={draft.equipmentKnown} onChange={e => setDraft({ ...draft, equipmentKnown: e.target.checked })} />Оснащение аудитории проверено</label>
+            <label htmlFor={prefix + 'room-type'}>Тип аудитории</label><select id={prefix + 'room-type'} value={draft.roomType} onChange={e => setDraft({ ...draft, roomType: e.target.value })}><option value="">Неизвестен</option><option>Лекционная</option><option>Компьютерная</option><option>Лаборатория</option><option>Практическая</option><option>Смешанная</option><option>Спортивная</option><option>Универсальная</option></select>
+            <label><input type="checkbox" checked={draft.equipmentKnown} onChange={e => setDraft({ ...draft, equipmentKnown: e.target.checked })} />Учитывать выбранное оснащение при расчёте</label>
             <fieldset><legend>Оборудование</legend>{data.equipment.map(entry => <label className="check" key={entry.id}><input type="checkbox" checked={draft.equipmentIds.includes(entry.id)} onChange={() => toggle('equipmentIds', entry.id)} />{entry.name}</label>)}{!data.equipment.length && <p>Сначала добавьте оборудование.</p>}</fieldset>
           </>}
           {kind === 'groups' && <><label htmlFor={prefix + 'student-count'}>Численность группы (пусто — неизвестна)</label><input id={prefix + 'student-count'} type="number" min={1} max={10000} step={1} value={draft.studentCount} onChange={e => setDraft({ ...draft, studentCount: e.target.value })} /></>}
@@ -220,14 +220,14 @@ export default function CatalogPanel({ active, section, session, restored, sessi
       <label>Поиск в справочнике<input value={search} onChange={e => { setSearch(e.target.value); setPage(1) }} /></label>
       {!loading && <ul className="catalog-list">{filtered.slice((visiblePage - 1) * 25, visiblePage * 25).map(entry => <li key={entry.id} className="card">
         <h3>{entry.name}</h3>
-        {kind === 'rooms' && <><p>{entry.roomType ?? 'Тип неизвестен'} · мест: {entry.capacity ?? 'неизвестно'}</p><p>Оборудование: {entry.equipmentIds.map(id => data.equipment.find(x => x.id === id)?.name ?? 'Неизвестное оборудование').join(', ') || (entry.equipmentKnown ? 'Нет' : 'Неизвестно')}{!entry.equipmentKnown && !!entry.equipmentIds.length && ' · перечень неполный'}</p></>}
+        {kind === 'rooms' && <><p>{entry.roomType ?? 'Тип неизвестен'} · мест: {entry.capacity ?? 'неизвестно'}</p><p>Оборудование: {entry.equipmentIds.map(id => { const name = data.equipment.find(x => x.id === id)?.name; return name?.toLocaleLowerCase('ru') === 'пк' ? 'ПК' : name ?? 'Неизвестное оборудование' }).join(', ') || (entry.equipmentKnown ? 'Нет' : 'Неизвестно')}{!entry.equipmentKnown && !!entry.equipmentIds.length && ' · перечень неполный'}</p></>}
         {kind === 'groups' && <p>Студентов: {entry.studentCount ?? 'неизвестно'}</p>}
         {kind === 'subjects' && entry.code && <p>Код: {entry.code}</p>}
         {kind === 'subjects' && <p>Закреплённые преподаватели: {data.teachers.filter(teacher => (entry.teacherIds ?? []).includes(teacher.id)).map(teacher => teacher.name).join(', ') || 'Не назначены'}</p>}
         {kind === 'teachers' && <p>Дисциплины: {entry.subjectIds.map(id => data.subjects.find(x => x.id === id)?.name ?? `№${id}`).join(', ') || 'Не указаны'}</p>}
         {entry.characteristics && <>
           {entry.characteristics.status === 'test' && <small>Часть характеристик требует уточнения.</small>}
-          {kind === 'rooms' && entry.characteristics.profile && entry.characteristics.profile !== entry.roomType && <p>Назначение: {entry.characteristics.profile}</p>}
+          {kind === 'rooms' && entry.characteristics.profile && !entry.roomType && <p>Назначение: {entry.characteristics.profile}</p>}
           {kind === 'rooms' && entry.characteristics.computerCount != null && entry.characteristics.computerCount > 0 && <p>Компьютеров: {entry.characteristics.computerCount}</p>}
           {!!entry.characteristics.requirements?.length && <details><summary>Оборудование для занятий</summary>{entry.characteristics.requirements.map(r => <p key={r.kind}>{lessonKindLabel(r.kind)}: {r.equipment.join(', ') || 'Без специального оборудования'}{r.software ? ` · ${r.software}` : ''}</p>)}</details>}
           {!(kind === 'rooms' && entry.characteristics.profile === 'ПК') && !!entry.characteristics.evidence?.length && <details><summary>Сведения ДГТУ</summary>{entry.characteristics.evidence.map((e, i) => <p key={i}>{e.value} · <a href={e.sourceUrl} target="_blank" rel="noreferrer">Источник</a></p>)}</details>}

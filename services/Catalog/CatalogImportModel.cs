@@ -43,7 +43,7 @@ static class CatalogImportModel
                 if(rows.Count>=10000) throw new InvalidDataException("За один импорт допустимо до 10000 записей.");
                 var label=Text(item,kind=="teachers"?"displayName":kind=="rooms"?"label":"name")?.Trim();
                 var roomType=kind=="rooms"?Text(item,"roomType"):null;
-                if(roomType is not (null or "Лекционная" or "Компьютерная" or "Лаборатория")) { warnings.Add("Неизвестные типы аудиторий сохранены в оригинале; тип Catalog остаётся неизвестным.");roomType=null; }
+                if(roomType is not (null or "Лекционная" or "Компьютерная" or "Лаборатория" or "Практическая" or "Смешанная" or "Спортивная" or "Универсальная")) { warnings.Add("Неизвестные типы аудиторий сохранены в оригинале; тип Catalog остаётся неизвестным.");roomType=null; }
                 bool equipmentKnown=kind!="rooms";
                 if(kind=="rooms" && item.TryGetProperty("equipment",out var equipment) && equipment.ValueKind!=JsonValueKind.Null)
                 {
