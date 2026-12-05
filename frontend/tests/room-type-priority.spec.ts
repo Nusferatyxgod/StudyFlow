@@ -28,17 +28,20 @@ test('Составитель предпочитает тип, допускает
   await room(35, 'Лаборатория', [], '02 без оборудования')
   const preferred = await room(35, 'Лаборатория', [eqChem], '99 лаборатория')
   const reserve = await room(35, 'Универсальная', [eqAgro], '00 подходящая резервная')
-  const subjectId = await create('catalog/subjects', { name: tag })
-  const teacherId = await create('catalog/teachers', { name: tag, subjectIds: [subjectId] })
   const groupId = await create('catalog/groups', { name: tag, studentCount: 30 })
   const date = '2098-01-06'
   const nativeDay = new Date(date + 'T12:00:00Z').getUTCDay()
   const calendarId = await create('planning/calendars', { version: 0, input: { name: tag, from: date, to: date, excludedDates: [],
     slots: [{ weekday: nativeDay || 7, startsAt: '08:30', endsAt: '10:05' }] } })
-  const work = (equipmentId: number) => create('planning/workload', { version: 0, input: {
-    kind: 'Лабораторная', subjectId, from: date, to: date, teacherIds: [teacherId], participants: [{ groupId, subgroup: 0 }],
-    equipmentIds: [equipmentId], durationMinutes: 95, lessonCount: 1,
-  } })
+  async function work(equipmentId: number) {
+    const subject = tag + ' ' + equipmentId
+    const subjectId = await create('catalog/subjects', { name: subject })
+    const teacherId = await create('catalog/teachers', { name: subject, subjectIds: [subjectId] })
+    return create('planning/workload', { version: 0, input: {
+      kind: 'Лабораторная', subjectId, from: date, to: date, teacherIds: [teacherId], participants: [{ groupId, subgroup: 0 }],
+      equipmentIds: [equipmentId], durationMinutes: 95, lessonCount: 1,
+    } })
+  }
   const primaryId = await work(eqChem)
   const reserveId = await work(eqAgro)
   const noRoomId = await work(eqNoRoom)
@@ -55,11 +58,14 @@ test('Составитель предпочитает тип, допускает
     if (previous != null) await page.getByRole('checkbox', { name: new RegExp('№' + previous + ' ·') }).uncheck()
     await page.getByRole('checkbox', { name: new RegExp('№' + id + ' ·') }).check()
     previous = id
-    const response = page.waitForResponse(r => r.url().endsWith('/api/planning/workload-calculation/preview') && r.request().method() === 'POST')
+    const response = page.waitForResponse(r => r.url().endsWith('/api/planning/workload-calculation/preview-stream') && r.request().method() === 'POST')
     await page.getByRole('button', { name: 'Рассчитать предварительно', exact: true }).click()
     const result = await response
     expect(result.status()).toBe(200)
-    return result.json()
+    const events = (await result.text()).trim().split('\n').map(line => JSON.parse(line))
+    const last = events.at(-1)
+    expect(last?.type, JSON.stringify(last)).toBe('result')
+    return last.data
   }
   const first = await preview(primaryId)
   expect(first.placed).toHaveLength(1)

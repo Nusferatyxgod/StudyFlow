@@ -33,6 +33,7 @@ curl -fsS http://localhost:8080/api/public/groups | python3 -c 'import json,sys;
 curl -fsS --get --data-urlencode 'group=ИС-21' http://localhost:8080/api/public/schedule | python3 -c 'import json,sys; assert len(json.load(sys.stdin)) == 2'
 curl -fsS --get --data-urlencode 'group=UNKNOWN' http://localhost:8080/api/public/schedule | python3 -c 'import json,sys; assert json.load(sys.stdin) == []'
 (cd frontend && with_fresh_identity npm run test:e2e)
+(cd frontend && RUN_ROOM_PRIORITY_TEST=1 with_fresh_identity npm run test:e2e -- tests/room-type-priority.spec.ts)
 with_fresh_identity python3 scripts/planning_check.py
 with_fresh_identity python3 scripts/import_check.py
 with_fresh_identity python3 scripts/json_import_check.py
