@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { expect, test } from '@playwright/test'
 
 test('Составитель показывает выигрыш от баланса учебного дня', async ({ page, request }) => {
@@ -18,7 +19,7 @@ test('Составитель показывает выигрыш от балан
   const teacherId = await create('catalog/teachers', { name: tag, subjectIds: [subjectId] })
   const equipmentId = await create('catalog/equipment', { name: tag })
   await create('catalog/rooms', { name: tag, capacity: 30, equipmentKnown: true, equipmentIds: [equipmentId] })
-  const from = '2026-09-07', to = '2026-09-12'
+  const from = '2097-06-03', to = '2097-06-08'
   const times = [['08:30', '10:05'], ['10:15', '11:50'], ['12:00', '13:35'], ['14:15', '15:50'], ['16:00', '17:35'], ['17:45', '19:20']]
   const calendar = await create('planning/calendars', { version: 0, input: { name: tag, from, to, excludedDates: [],
     slots: [1, 2].flatMap(weekday => times.map(([startsAt, endsAt]) => ({ weekday, startsAt, endsAt }))) } })
@@ -62,7 +63,7 @@ test('Пара без ПК остаётся в расписании только
   const pc = snapshot.equipment.find((item: { name: string }) => item.name === 'Компьютеры')?.id ??
     await create('catalog/equipment', { name: 'Компьютеры' })
   await create('catalog/rooms', { name: tag, capacity: 30, equipmentKnown: true, equipmentIds: [requirement] })
-  const from = '2026-09-07'
+  const from = '2097-06-03'
   const calendar = await create('planning/calendars', { version: 0, input: { name: tag, from, to: from, excludedDates: [],
     slots: [{ weekday: 1, startsAt: '08:30', endsAt: '10:05' }] } })
   const workload = await create('planning/workload', { version: 0, input: { kind: 'Лабораторная', subjectId, from, to: from,
@@ -81,14 +82,16 @@ test('Пара без ПК остаётся в расписании только
   await page.getByRole('button', { name: 'Сохранить результат в черновик' }).click()
   await page.getByText(/Черновик от .*занятий: 1/).click()
   await page.getByRole('button', { name: 'Посмотреть публикацию черновика расчёта' }).click()
-  const publish = page.getByRole('button', { name: 'Опубликовать с исключениями' })
+  const card = page.getByRole('heading', { name: 'Просмотр публикации рассчитанного черновика' }).locator('..')
+  const publish = card.getByRole('button', { name: 'Опубликовать с резервными аудиториями' })
   await expect(publish).toBeDisabled()
-  await page.getByRole('checkbox', { name: /Опубликовать как исключение/ }).check()
-  const sent = page.waitForResponse(r => r.url().endsWith('/confirm-exceptions') && r.request().method() === 'POST')
+  await card.getByRole('checkbox', { name: /Подтверждаю резервные аудитории для всех 1 / }).check()
+  const sent = page.waitForResponse(r => r.url().endsWith('/confirm-computer-reserve') && r.request().method() === 'POST')
   await publish.click()
   expect((await sent).ok()).toBeTruthy()
 
   await page.goto('/schedule')
+  await page.getByLabel('Поиск в расписании', { exact: true }).fill(tag)
   await expect(page.getByText('Пара состоится · ПК не подтверждены', { exact: true })).toBeVisible()
 })
 
@@ -100,7 +103,7 @@ test('Диспетчер подтверждает все 201 резервную 
   expect(login.ok()).toBeTruthy()
   const { token } = await login.json()
   const headers = { Authorization: `Bearer ${token}` }
-  const tag = 'Тест массовой публикации'
+  const tag = 'Тест массовой публикации ' + randomUUID().slice(0, 8)
   async function create(path: string, data: object) {
     const response = await request.post(`/api/${path}`, { headers, data })
     expect(response.ok()).toBeTruthy()
@@ -111,15 +114,15 @@ test('Диспетчер подтверждает все 201 резервную 
   const snapshot = await (await request.get('/api/catalog/snapshot', { headers })).json()
   const pc = snapshot.equipment.find((item: { name: string }) => item.name === 'Компьютеры')?.id ??
     await create('catalog/equipment', { name: 'Компьютеры' })
-  const from = '2026-10-05', to = '2026-11-29'
+  const from = '2097-07-01', to = '2097-08-25'
   const times = [['08:30', '10:05'], ['10:15', '11:50'], ['12:00', '13:35']]
   const calendarId = await create('planning/calendars', { version: 0, input: { name: tag, from, to, excludedDates: [],
     slots: [1, 2, 3, 4, 5].flatMap(weekday => times.map(([startsAt, endsAt]) => ({ weekday, startsAt, endsAt }))) } })
   const workloadIds: number[] = []
   for (let i=1; i<=3; i++) {
-    await create('catalog/rooms', { name: `Аудитория Р-${i}`, capacity: 30, equipmentKnown: true, equipmentIds: [requirement] })
-    const groupId = await create('catalog/groups', { name: `ВИС-Р${i}`, studentCount: 30 })
-    const teacherId = await create('catalog/teachers', { name: `Преподаватель ${i}`, subjectIds: [subjectId] })
+    await create('catalog/rooms', { name: `${tag} ауд. ${i}`, capacity: 30, equipmentKnown: true, equipmentIds: [requirement] })
+    const groupId = await create('catalog/groups', { name: `${tag} группа ${i}`, studentCount: 30 })
+    const teacherId = await create('catalog/teachers', { name: `${tag} преподаватель ${i}`, subjectIds: [subjectId] })
     workloadIds.push(await create('planning/workload', { version: 0, input: { kind: 'Лабораторная', subjectId, from, to,
       teacherIds: [teacherId], equipmentIds: [requirement, pc], participants: [{ groupId, subgroup: 0 }], durationMinutes: 95, lessonCount: 67 } }))
   }
