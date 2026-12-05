@@ -33,7 +33,7 @@ sealed class ImportPublisher(NpgsqlDataSource source, IHttpClientFactory clients
         save.Parameters.AddWithValue(NpgsqlDbType.Jsonb, JsonSerializer.Serialize(plan, DgtuImport.Json));
         await save.ExecuteNonQueryAsync(ct);
         return Results.Ok(new { plan.Id, plan.SourceVersion, plan.BaseRevision, plan.Added, plan.Changed, plan.Removed, plan.Unchanged,
-            plan.Changes, plan.ChangesTruncated, plan.LessonIds, notice = ImportPublicationModel.Notice });
+            plan.Changes, plan.ChangesTruncated, plan.LessonIds, plan.PreservedLiveEdits, notice = ImportPublicationModel.Notice });
     }
     public async Task<IResult> Confirm(Guid id, Guid planId, PublicationConfirmation input, HttpContext http, CancellationToken ct)
     {

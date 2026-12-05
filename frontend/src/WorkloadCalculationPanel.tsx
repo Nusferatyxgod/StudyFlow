@@ -29,7 +29,7 @@ type Edit = { draftId: string; workloadId: number; number: number; version: numb
 type PublicRow = { id: number; date: string; startsAt: string; endsAt: string; subject: string; teacher: string; room: string; replacementStatus?: string | null; weekType?: string | null; participants: { group: string; subgroup: number }[] }
 type PublicationException = { workloadId: number; number: number; subject: string; date: string; startsAt: string; endsAt: string; reasons: string[] }
 const exceptionKey = (lesson: { workloadId: number; number: number }) => `${lesson.workloadId}:${lesson.number}`
-type PublicationPlan = { draftId: string; id: string; baseRevision: number; added: number; updated: number; removed: number; selection: { workloadId: number; number: number }[] | null; lessons: PublicRow[]; removedLessons: PublicRow[]; computerReserveApprovalCount?: number; exceptions?: PublicationException[] }
+type PublicationPlan = { draftId: string; id: string; baseRevision: number; added: number; updated: number; removed: number; preservedLiveEdits?: number; selection: { workloadId: number; number: number }[] | null; lessons: PublicRow[]; removedLessons: PublicRow[]; computerReserveApprovalCount?: number; exceptions?: PublicationException[] }
 type SelectedLesson = { draftId: string; workloadId: number; number: number }
 function averageStart(sum: number | null, count: number | null) {
   if (sum === null || count === null || count === 0) return 'нет занятий'
@@ -431,6 +431,7 @@ export default function WorkloadCalculationPanel({ session, data, workloadRevisi
       <button type="submit" disabled={!editing.teacherId || !editing.roomId}>Сохранить рассчитанное занятие</button> <button type="button" onClick={() => setEditing(null)}>Отменить изменение рассчитанного занятия</button>
     </fieldset></form>}
     {publication && <div className="card"><h3>Просмотр публикации рассчитанного черновика</h3><p>{publication.selection ? `Выбрано пар: ${publication.selection.length}.` : 'Публикуется весь черновик.'} Будет добавлено: {publication.added}; обновлено: {publication.updated}; удалено: {publication.removed}. Остальные опубликованные занятия сохраняются. Исходная публичная версия: {publication.baseRevision}.</p>
+      {!!publication.preservedLiveEdits && <p role="note">Сохранены прямые изменения. Количество пар — {publication.preservedLiveEdits}. Редактировать и восстанавливать их можно в рабочем расписании.</p>}
       {bulkComputerReserve && <section aria-label="Подтверждение резервных аудиторий"><fieldset className="draft-day__warning" disabled={busy}>
         <legend>Резервные аудитории без подтверждённых ПК</legend>
         <p>Резервных пар: {reserveCount}. Они останутся в расписании с отметкой для студентов. Занятость, доступность и остальные требования проверяются повторно.</p>

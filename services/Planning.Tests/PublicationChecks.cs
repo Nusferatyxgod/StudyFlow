@@ -24,6 +24,8 @@ static class PublicationChecks
         var removed = ImportPublicationModel.Build(id, 4, document with { Lessons = [] }, published);
         Check(removed.Removed == 1 && removed.Snapshot.Lessons.SequenceEqual([external]), "Удаление своих занятий удалило чужие.");
         Check(!JsonSerializer.Serialize(old, DgtuImport.Json).Contains("baseRevision") && !JsonSerializer.Serialize(external, DgtuImport.Json).Contains("participants"), "Совместимость контрольных сумм старых публикаций нарушена.");
+        Check(!JsonSerializer.Serialize(old, DgtuImport.Json).Contains("cancelledLessons") && !JsonSerializer.Serialize(old, DgtuImport.Json).Contains("protectedOrigins"),
+            "Новые поля истории изменили сериализацию старого снимка.");
         try { ImportPublicationModel.Build(id, 5, edit with { Lessons = [edit.Lessons[0] with { EndsAt = "08:00" }] }, published); throw new Exception("Некорректное время опубликовано."); }
         catch (InvalidDataException) { }
         var first = document.Lessons[0];
@@ -34,6 +36,23 @@ static class PublicationChecks
         var selected = ImportPublicationModel.Build(id, 7, edits, both, [first.Id]);
         Check(selected.Changed == 1 && selected.Unchanged == 0 && selected.Removed == 0 && selected.LessonIds!.SequenceEqual([first.Id]), "Неверный состав выбранных изменений.");
         var other = both.Lessons.Single(l => l.OriginKey == $"import:{id}:{second.Id}");
+        var original = both.Lessons.Single(l => l.OriginKey == $"import:{id}:{first.Id}");
+        var live = original with { StartsAt = "17:00", EndsAt = "18:30" };
+        var protectedSnapshot = both with { Lessons = [external, live, other], ProtectedOrigins = [live.OriginKey!] };
+        var protectedPlan = ImportPublicationModel.Build(id, 7, edits, protectedSnapshot);
+        Check(protectedPlan.PreservedLiveEdits == 1 && protectedPlan.Changed == 1 && protectedPlan.Snapshot.Lessons.Contains(live),
+            "Старый импорт переписал прямой перенос или заблокировал другую пару.");
+        var cancelledSnapshot = both with { Lessons = [external, other], CancelledLessons = [original], ProtectedOrigins = [original.OriginKey!] };
+        var protectedCancellation = ImportPublicationModel.Build(id, 7, pairDocument, cancelledSnapshot);
+        Check(protectedCancellation.Added == 0 && !protectedCancellation.Snapshot.Lessons.Any(l => l.OriginKey == original.OriginKey) &&
+            protectedCancellation.Snapshot.CancelledLessons!.Single() == original,
+            "Старый импорт восстановил отменённую рабочую пару или потерял историю отмены.");
+        var reserved = original with { Id = 999 };
+        var additional = first with { Id = first.Id + 200, Date = "2026-10-07" };
+        var newRow = ImportPublicationModel.Build(id, 7, pairDocument with { Lessons = [first, second, additional] },
+            cancelledSnapshot with { CancelledLessons = [reserved] }, [additional.Id]);
+        Check(newRow.Snapshot.Lessons.Single(l => l.OriginKey == $"import:{id}:{additional.Id}").Id == 1000,
+            "Новая пара повторно использовала номер отменённой пары.");
         Check(selected.Snapshot.Lessons.Contains(other) && selected.Snapshot.Lessons.Contains(external), "Выборочная публикация изменила невыбранную или чужую пару.");
         var deleting = edits with { Lessons = [edits.Lessons[1]], RemovedLessons = [edits.Lessons[0]] };
         var deletion = ImportPublicationModel.Build(id, 8, deleting, both, [first.Id]);

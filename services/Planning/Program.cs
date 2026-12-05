@@ -72,6 +72,7 @@ routes.MapPut("/lessons/{id:int}",(int id,LessonInput input,PlanningStore store,
 routes.MapDelete("/lessons/{id:int}",(int id,PlanningStore store,CancellationToken ct)=>store.Delete(id,ct));
 routes.MapGet("/publications",async (PlanningStore store,CancellationToken ct)=>Results.Ok(await store.Publications(ct)));
 routes.MapPost("/publish",(PlanningStore store,HttpContext http,CancellationToken ct)=>store.Publish(http,ct));
+routes.MapGet("/published-lessons",(string group,string date,PublishedCorrection correction,CancellationToken ct)=>correction.Lessons(group,date,ct));
 routes.MapPut("/published-lessons/{id:int}/move",(int id,PublishedMove input,PublishedCorrection correction,HttpContext http,CancellationToken ct)=>correction.Move(id,input,false,http,ct));
 routes.MapPost("/published-lessons/{id:int}/move-preview",(int id,PublishedMove input,PublishedCorrection correction,HttpContext http,CancellationToken ct)=>correction.Move(id,input,true,http,ct));
 routes.MapPost("/published-changes/preview",(PublishedChange input,PublishedCorrection correction,HttpContext http,CancellationToken ct)=>correction.Change(input,true,http,ct));

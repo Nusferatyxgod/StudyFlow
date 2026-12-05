@@ -15,6 +15,7 @@ test('опубликованную пару можно перенести без
     if (path === '/api/catalog/groups') return route.fulfill({ json: [{ id: 3010, name: 'ВИС31' }] })
     if (path === '/api/public/version') return route.fulfill({ json: { revision: 42 } })
     if (path === '/api/public/schedule') return route.fulfill({ json: [pair, { ...pair, id: 722, date: '2026-12-11' }] })
+    if (path === '/api/planning/published-lessons') return route.fulfill({ json: { revision: 42, rows: [pair], cancelled: [] } })
     if (path === '/api/planning/published-lessons/721/move-preview') return route.fulfill({ json: { revision: 42, warnings: [] } })
     if (req.method() === 'PUT' || req.method() === 'POST') {
       received.push({ method: req.method(), path, body: req.postDataJSON() })

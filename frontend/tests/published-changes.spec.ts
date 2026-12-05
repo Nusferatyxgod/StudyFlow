@@ -24,6 +24,9 @@ async function open(page: Page) {
     ] })
     if (pathname === '/api/public/version') return route.fulfill({ json: { revision: 42 } })
     if (pathname === '/api/public/schedule') return route.fulfill({ json: [pairs[searchParams.get('group') === 'ВИС32' ? 1 : 0]] })
+    if (pathname === '/api/planning/published-lessons') return route.fulfill({ json: {
+      revision: 42, rows: [pairs[searchParams.get('group') === 'ВИС32' ? 1 : 0]], cancelled: [],
+    } })
     if (req.method() === 'POST' || req.method() === 'PUT' || req.method() === 'DELETE') {
       calls.push({ action: pathname, payload: req.postDataJSON() })
       if (pathname.endsWith('/preview')) return route.fulfill({ json: { revision: 42, warnings: ['Тестовое предупреждение'] } })

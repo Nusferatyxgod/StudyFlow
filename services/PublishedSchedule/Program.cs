@@ -58,7 +58,11 @@ app.MapPut("/api/internal/snapshot",async Task<IResult> (ScheduleSnapshot snapsh
     if(!CryptographicOperations.FixedTimeEquals(SHA256.HashData(Encoding.UTF8.GetBytes(given)),SHA256.HashData(Encoding.UTF8.GetBytes(key))))return Results.Unauthorized();
     if(snapshot.Revision<=0 || snapshot.TimeZone!="Europe/Moscow" || snapshot.Lessons is null || snapshot.Lessons.Length>PublicScheduleLimits.MaxLessons || snapshot.Lessons.Any(x => x is null) || snapshot.Lessons.Select(x=>x.Id).Distinct().Count()!=snapshot.Lessons.Length)return Results.BadRequest();
     if (snapshot.Groups is not null && (snapshot.Groups.Length > 5000 || snapshot.Groups.Any(x => string.IsNullOrWhiteSpace(x) || x.Length > 150))) return Results.BadRequest();
-    foreach(var lesson in snapshot.Lessons)
+    var cancelled = snapshot.CancelledLessons ?? [];
+    if(cancelled.Any(x => x is null) || cancelled.Length > PublicScheduleLimits.MaxLessons ||
+        snapshot.Lessons.Concat(cancelled).Select(x => x.Id).Distinct().Count() != snapshot.Lessons.Length + cancelled.Length ||
+        snapshot.ProtectedOrigins?.Any(string.IsNullOrWhiteSpace) == true) return Results.BadRequest();
+    foreach(var lesson in snapshot.Lessons.Concat(cancelled))
         if(lesson.Id<=0 || lesson.TeacherId is <=0 || lesson.RoomId is <=0 || lesson.GroupId is <=0 || lesson.Participants?.Any(p=>p?.GroupId is <=0)==true || string.IsNullOrWhiteSpace(lesson.Group) || lesson.Group.Length > 150 || new[]{lesson.Day,lesson.Subject,lesson.Teacher,lesson.Room}.Any(x=>x is null||x.Length>2000)
             || lesson.Participants is null && new[]{lesson.Day,lesson.Subject,lesson.Teacher,lesson.Room}.Any(x=>string.IsNullOrWhiteSpace(x)||x.Length>150)
             || lesson.Participants is not null && (lesson.Participants.Length is < 1 or > 500 || lesson.Participants.Any(p => p is null || string.IsNullOrWhiteSpace(p.Group) || p.Group.Length > 150 || p.Subgroup < 0))

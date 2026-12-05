@@ -7,6 +7,18 @@ record PublishedMove(long Revision, DateOnly Date, TimeOnly StartsAt, TimeOnly E
 record PublishedChange(long Revision, string Operation, int? LessonId, int? OtherLessonId, LessonInput? Lesson, bool AllowUnknownCapacity=false);
 sealed class PublishedCorrection(NpgsqlDataSource source, PublishedClient published, CatalogClient catalog, PlanningStore planning)
 {
+    public async Task<IResult> Lessons(string group, string date, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(group) || group.Length > 150 || !DateOnly.TryParseExact(date, "yyyy-MM-dd", out _))
+            return Results.BadRequest(new { message = "Выберите группу и дату." });
+        var current = await published.Read(ct);
+        bool Matches(PublicLesson lesson) => lesson.Date == date &&
+            (lesson.Participants?.Any(p => p.Group == group) ?? lesson.Group == group);
+        return Results.Ok(new { revision = current.Revision,
+            rows = current.Lessons.Where(l => Matches(l) && l.ReplacementStatus != "cancelled").ToArray(),
+            cancelled = (current.CancelledLessons ?? []).Where(Matches).ToArray() });
+    }
+
     public async Task<IResult> Move(int id, PublishedMove input, bool preview, HttpContext http, CancellationToken ct)
     {
         if (id<=0 || input.Revision<=0 || input.Date.Year is <2000 or >2100 || input.StartsAt>=input.EndsAt ||
@@ -39,12 +51,12 @@ sealed class PublishedCorrection(NpgsqlDataSource source, PublishedClient publis
             return Results.Conflict(new { message=block });
         if (preview) return Results.Ok(new { revision=current.Revision, warnings=conflict.Warnings });
         current.Lessons[index]=moved;
-        return await Publish(connection,tx,current,current.Lessons,ct);
+        return await Publish(connection,tx,current,current.Lessons,[moved],ct);
     }
 
     public async Task<IResult> Change(PublishedChange change, bool preview, HttpContext http, CancellationToken ct)
     {
-        if(change.Revision<=0 || change.Operation is not ("add" or "remove" or "swap"))
+        if(change.Revision<=0 || change.Operation is not ("add" or "remove" or "swap" or "restore"))
             return Results.BadRequest(new { message="Выберите действие и обновите расписание." });
         await using var connection=await source.OpenConnectionAsync(ct);
         await using var tx=await connection.BeginTransactionAsync(ct);
@@ -54,11 +66,12 @@ sealed class PublishedCorrection(NpgsqlDataSource source, PublishedClient publis
             return Results.Conflict(new { message="Расписание изменилось. Обновите список и проверьте изменение ещё раз." });
         var lessonId=change.LessonId.GetValueOrDefault();
         var index=Array.FindIndex(current.Lessons,l=>l.Id==lessonId);
-        if(change.Operation!="add" && (lessonId<=0 || index<0))
+        if(change.Operation is not ("add" or "restore") && (lessonId<=0 || index<0))
             return Results.NotFound(new { message="Пара не найдена в опубликованном расписании." });
         var warnings=new HashSet<string>();
         var replaced=new HashSet<int>();
         var candidates=new List<PublicLesson>();
+        var cancelled=current.CancelledLessons ?? [];
         int otherIndex=-1;
         Dictionary<string,CatalogItem[]>? data=null;
         if(change.Operation=="add")
@@ -73,9 +86,22 @@ sealed class PublishedCorrection(NpgsqlDataSource source, PublishedClient publis
             if(change.AllowUnknownCapacity && (data["rooms"].Single(r=>r.Id==input.RoomId).Capacity is null ||
                data["groups"].Single(g=>g.Id==input.GroupId).StudentCount is null))
                 warnings.Add("Вместимость или численность не указана в справочниках. Места подтверждены диспетчером вручную для этой пары. Справочники не изменились.");
-            var max=current.Lessons.Select(x=>x.Id).DefaultIfEmpty(0).Max();
+            var max=current.Lessons.Concat(cancelled).Select(x=>x.Id).DefaultIfEmpty(0).Max();
             if(max==int.MaxValue) return Results.Conflict(new { message="Не удалось выделить номер для новой пары." });
             candidates.Add(CatalogClient.Public(new(max+1,input),data) with { OriginKey="live:"+Guid.NewGuid().ToString("N") });
+        }
+        else if(change.Operation=="restore")
+        {
+            if(change.Lesson is not null || change.OtherLessonId is not null)
+                return Results.BadRequest(new { message="Выберите одну отменённую пару." });
+            var saved=cancelled.FirstOrDefault(l=>l.Id==lessonId);
+            if(saved is null) return Results.NotFound(new { message="Отменённая пара не найдена. Обновите список." });
+            if(index>=0 || saved.OriginKey is not null && current.Lessons.Any(l=>l.OriginKey==saved.OriginKey))
+                return Results.Conflict(new { message="Эта пара уже есть в расписании. Обновите список." });
+            if(current.Lessons.Length>=PublicScheduleLimits.MaxLessons)
+                return Results.Conflict(new { message="Достигнут предел количества опубликованных пар." });
+            candidates.Add(saved);
+            data=await catalog.ReadAsync(http,ct);
         }
         else if(change.Operation=="swap")
         {
@@ -100,9 +126,7 @@ sealed class PublishedCorrection(NpgsqlDataSource source, PublishedClient publis
             if(change.OtherLessonId is not null || change.Lesson is not null)
                 return Results.BadRequest(new { message="Удаление принимает только одну выбранную пару." });
             warnings.Add("Эта пара исчезнет у студентов. Другие пары останутся без изменений.");
-            if(current.Lessons[index].OriginKey?.StartsWith("import:",StringComparison.Ordinal)==true ||
-               current.Lessons[index].OriginKey?.StartsWith("generated:",StringComparison.Ordinal)==true)
-                warnings.Add("Исходный черновик не меняется. Не публикуйте эту старую строку снова, если не хотите её восстановить.");
+            warnings.Add("Отменённую пару можно будет найти по этой группе и дате и восстановить после проверки.");
         }
         if(data is not null)
         {
@@ -132,14 +156,20 @@ sealed class PublishedCorrection(NpgsqlDataSource source, PublishedClient publis
                 lessons=[.. lessons,candidates[0]];
                 break;
             case "remove":
+                cancelled=[.. cancelled,current.Lessons[index]];
                 lessons=lessons.Where(l=>l.Id!=lessonId).ToArray();
+                break;
+            case "restore":
+                lessons=[.. lessons,candidates[0]];
+                cancelled=cancelled.Where(l=>l.Id!=lessonId).ToArray();
                 break;
             case "swap":
                 lessons[index]=candidates[0];
                 lessons[otherIndex]=candidates[1];
                 break;
         }
-        return await Publish(connection,tx,current,lessons,ct);
+        var edited=change.Operation=="remove" ? new[] { current.Lessons[index] } : candidates.ToArray();
+        return await Publish(connection,tx,current with { CancelledLessons=cancelled },lessons,edited,ct);
     }
 
     private static PublicLesson WithSlot(PublicLesson pair,string date,string starts,string ends) =>
@@ -147,7 +177,7 @@ sealed class PublishedCorrection(NpgsqlDataSource source, PublishedClient publis
             StartsAt=starts, EndsAt=ends, PairNumber=pair.Date==date && pair.StartsAt==starts && pair.EndsAt==ends ? pair.PairNumber : null,
             WeekType=pair.Date==date ? pair.WeekType : null };
 
-    private async Task<IResult> Publish(NpgsqlConnection connection,NpgsqlTransaction tx,ScheduleSnapshot current,PublicLesson[] lessons,CancellationToken ct)
+    private async Task<IResult> Publish(NpgsqlConnection connection,NpgsqlTransaction tx,ScheduleSnapshot current,PublicLesson[] lessons,PublicLesson[] edited,CancellationToken ct)
     {
         await using(var advance=new NpgsqlCommand("""
             SELECT setval(pg_get_serial_sequence('publications','revision'), GREATEST($1,last_value), true)
@@ -160,7 +190,8 @@ sealed class PublishedCorrection(NpgsqlDataSource source, PublishedClient publis
         await using var create=new NpgsqlCommand("INSERT INTO publications(payload) VALUES ('{}'::jsonb) RETURNING revision",connection,tx);
         var revision=(long)(await create.ExecuteScalarAsync(ct))!;
 
-        var snapshot=current with { Revision=revision, BaseRevision=current.Revision, Lessons=lessons, PublicationKind="live-changes" };
+        var protectedOrigins=(current.ProtectedOrigins ?? []).Concat(edited.Select(l=>l.OriginKey).OfType<string>()).Distinct(StringComparer.Ordinal).ToArray();
+        var snapshot=current with { Revision=revision, BaseRevision=current.Revision, Lessons=lessons, PublicationKind="live-changes", ProtectedOrigins=protectedOrigins };
         await using(var save=new NpgsqlCommand("UPDATE publications SET payload=$1 WHERE revision=$2",connection,tx))
         {
             save.CommandTimeout=300;

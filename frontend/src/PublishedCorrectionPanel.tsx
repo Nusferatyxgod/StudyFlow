@@ -6,11 +6,11 @@ import CatalogSearchPicker from './CatalogSearchPicker'
 
 type PublicPair = { id: number; subject: string; teacher: string; room: string; date: string; startsAt: string; endsAt: string; replacementStatus?: string }
 type Slot = Pick<PublicPair, 'date' | 'startsAt' | 'endsAt'>
-type PublicSelection = { revision: number; rows: PublicPair[] }
-type Operation = 'add' | 'remove' | 'swap'
+type PublicSelection = { revision: number; rows: PublicPair[]; cancelled: PublicPair[] }
+type Operation = 'add' | 'remove' | 'swap' | 'restore'
 type Addition = Slot & { groupId: number; subjectId: number; teacherId: number; roomId: number; equipmentIds: number[] }
 type Change = { revision: number; operation: Operation; lessonId?: number; otherLessonId?: number; lesson?: Addition; allowUnknownCapacity?: boolean }
-const operationName = { add: 'Добавление пары', remove: 'Отмена пары', swap: 'Обмен двух пар' }
+const operationName = { add: 'Добавление пары', remove: 'Отмена пары', swap: 'Обмен двух пар', restore: 'Восстановление пары' }
 const label = (slot: Slot) => `${slot.date.split('-').reverse().join('.')} · ${slot.startsAt}–${slot.endsAt}`
 export default function PublishedCorrectionPanel({ data, session, onPublished }: {
   data: Data; session: Session; onPublished: () => void
@@ -43,15 +43,13 @@ export default function PublishedCorrectionPanel({ data, session, onPublished }:
   }
   function clearSearch() { setSelection(null); clearEditor() }
   async function findPairs(name: string, date: string, requiredRevision?: number): Promise<PublicSelection | null> {
-    const current = await api<{ revision: number }>('/api/public/version', { cache: 'no-store' })
+    const current = await api<PublicSelection>(`/api/planning/published-lessons?group=${encodeURIComponent(name)}&date=${date}`,
+      { cache: 'no-store' }, session.token)
     if (!current.revision) return null
     if (requiredRevision !== undefined && current.revision !== requiredRevision) {
       throw new Error('Расписание обновилось. Снова найдите первую пару.')
     }
-    const rows = await api<PublicPair[]>(`/api/public/schedule?group=${encodeURIComponent(name)}`, { cache: 'no-store' })
-    const last = await api<{ revision: number }>('/api/public/version', { cache: 'no-store' })
-    if (current.revision !== last.revision) throw new Error('Расписание обновилось. Повторите поиск пары.')
-    return { revision: last.revision, rows: rows.filter(row => row.date === date && row.replacementStatus !== 'cancelled') }
+    return current
   }
   function beginChange(next: Operation, row?: PublicPair) {
     clearEditor(); setError(''); setMessage(''); setOperation(next)
@@ -85,7 +83,7 @@ export default function PublishedCorrectionPanel({ data, session, onPublished }:
     const base = { revision: selection.revision, operation }
     const change: Change | null = operation === 'add'
       ? validAddition && addition ? { ...base, lesson: addition, ...(allowUnknownCapacity ? { allowUnknownCapacity: true } : {}) } : null
-      : pair && operation === 'remove' ? { ...base, lessonId: pair.id }
+      : pair && (operation === 'remove' || operation === 'restore') ? { ...base, lessonId: pair.id }
       : pair && otherPair && pair.id !== otherPair.id ? { ...base, lessonId: pair.id, otherLessonId: otherPair.id } : null
     if (!change) return
     setBusy(true); setError(''); setMessage(''); setReady(null)
@@ -169,6 +167,13 @@ export default function PublishedCorrectionPanel({ data, session, onPublished }:
         <button type="button" disabled={busy} onClick={() => beginChange('remove', row)}>Отменить пару</button>
         <button type="button" disabled={busy} onClick={() => beginChange('swap', row)}>Обменять с другой парой</button>
       </li>)}</ul>)}
+    {!!selection?.cancelled.length && <section aria-label="Отменённые рабочие пары">
+      <h3>Отменённые пары на эту дату</h3>
+      <ul className="catalog-list">{selection.cancelled.map(row => <li className="card" key={row.id}>
+        <strong>{row.subject}</strong><p>{label(row)} · {row.teacher || 'Преподаватель не указан'} · {row.room || 'Аудитория не указана'}</p>
+        <button type="button" disabled={busy} onClick={() => beginChange('restore', row)}>Восстановить пару</button>
+      </li>)}</ul>
+    </section>}
     {!operation && pair && slot && <form className="card" onSubmit={check}>
       <h3>{pair.subject}</h3>
       <label htmlFor="published-new-date">Новая дата</label><input id="published-new-date" type="date" required min="2000-01-01" max="2100-12-31" value={slot.date} disabled={busy} onChange={e => change({ ...slot, date: e.target.value })} />
@@ -237,6 +242,7 @@ export default function PublishedCorrectionPanel({ data, session, onPublished }:
       {ready && <div role="group" aria-label="Подтверждение точечной правки">
         {operation === 'add' && addition && <p>Будет добавлена пара: {data.subjects.find(x => x.id === addition.subjectId)?.name} · {label(addition)} · {data.rooms.find(x => x.id === addition.roomId)?.name}.</p>}
         {operation === 'remove' && pair && <p>В расписании будет отменена только эта пара: {pair.subject} · {label(pair)}.</p>}
+        {operation === 'restore' && pair && <p>Будет восстановлена пара: {pair.subject} · {label(pair)} · {pair.room || 'Аудитория не указана'}.</p>}
         {operation === 'swap' && pair && otherPair && <><p>{pair.subject}: {label(pair)} → {label(otherPair)}.</p><p>{otherPair.subject}: {label(otherPair)} → {label(pair)}.</p></>}
         <p>Другие пары останутся без изменений.</p>
         {ready.warnings.map(warning => <p role="note" key={warning}>{warning}</p>)}
