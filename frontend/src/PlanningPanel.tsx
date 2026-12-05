@@ -64,7 +64,12 @@ export default function PlanningPanel({ session, data, loadingCatalog, onCatalog
     setBusy(true); setError(''); setSuggestions(null)
     try {
       setSuggestions(await api<Suggestions>('/api/planning/suggestions', { method: 'POST', body: JSON.stringify({ groupId: input.groupId, subjectId: input.subjectId, date: input.date, slots, equipmentIds: input.equipmentIds }) }, session.token))
-    } catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
+    } catch (e) {
+      const failure = errorMessage(e)
+      setError(slots.length === 1 && failure === 'Слишком много сочетаний для полной проверки занятости. Сократите число интервалов.'
+        ? 'Автоподбор не смог проверить все сочетания на эту дату даже для одного интервала. Это не значит, что всё занято. Выберите преподавателя и аудиторию вручную или попробуйте другую дату.'
+        : failure)
+    } finally { setBusy(false) }
   }
   const name = (kind: keyof Data, id: number) => data[kind].find(x => x.id === id)?.name ?? `Удалённая запись №${id}`
   const selectors: { field: 'groupId' | 'teacherId' | 'subjectId' | 'roomId'; kind: keyof Data; label: string; placeholder: string }[] = [
@@ -100,7 +105,13 @@ export default function PlanningPanel({ session, data, loadingCatalog, onCatalog
     <ImportPanel session={session} data={data} onCatalogApplied={onCatalogApplied} />
     <details className="card planning-option"><summary><span className="option-icon" aria-hidden="true">✎</span><span className="option-copy"><strong>Создание занятий вручную</strong><small>Добавьте отдельную пару и проверьте занятость ресурсов.</small></span></summary>
     <p>Ручной редактор ниже работает с общим черновиком. Импорты хранятся отдельно и публикуются через просмотр изменений выше. Даты и время — по Москве. В ручном редакторе проверяются пересечения, вместимость, дисциплины преподавателя и оборудование. Публикация общего черновика заменяет расписание всех групп целиком; после публикации импортированных занятий эта операция заблокирована для защиты остальных пар.</p>
-    {error && <p role="alert" className="error">{error}</p>}
+    {error && <div className="planning-error-toast">
+      <div role="alert" className="error">
+        <strong>Не удалось выполнить действие</strong>
+        <p>{error}</p>
+      </div>
+      <button type="button" aria-label="Закрыть уведомление об ошибке" onClick={() => setError('')}>×</button>
+    </div>}
     <p role="status" aria-live="polite">{loading ? 'Загружаем черновик…' : message}</p>
     <button onClick={() => { setError(''); reload() }} disabled={busy || loading}>Обновить черновик</button>
     {!loading && <><h3>Занятия в черновике: {lessons.length}</h3><ul className="catalog-list">{lessons.map(lesson => <li key={lesson.id} className="card">

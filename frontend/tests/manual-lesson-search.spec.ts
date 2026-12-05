@@ -69,3 +69,51 @@ test('находит занятие поиском по большому спр�
   await expect.poll(() => saved).toEqual({ groupId: 8006, teacherId: 48, subjectId: 40, roomId: 50,
     date: '2026-12-10', startsAt: '09:00', endsAt: '10:30', equipmentIds: [] })
 })
+
+for (const width of [393, 1366]) {
+  test(`ошибка подбора заметна без прокрутки, экран ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 })
+    await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' })
+    let queries = 0
+    await page.route('**/api/**', route => {
+      const path = new URL(route.request().url()).pathname
+      if (path === '/api/auth/resume') return route.fulfill({ json: {
+        token: 'fixture', user: { role: 'dispatcher', login: 'dispatcher', displayName: 'Диспетчер', id: 1 },
+      } })
+      if (path === '/api/catalog/groups') return route.fulfill({ json: [{ id: 1, name: 'ВИС11' }] })
+      if (path === '/api/catalog/subjects') return route.fulfill({ json: [{ id: 2, name: 'лаб Информатика' }] })
+      if (path === '/api/planning/suggestions') {
+        queries++
+        return route.fulfill({ status: 400, json: {
+          message: 'Слишком много сочетаний для полной проверки занятости. Сократите число интервалов.',
+        } })
+      }
+      if (path === '/api/public/version') return route.fulfill({ json: { revision: 1 } })
+      return route.fulfill({ json: [] })
+    })
+    await page.goto('/planner')
+    await page.getByText('Создание занятий вручную', { exact: true }).click()
+    await chooseCatalogOption(page, 'Группа занятия', 'ВИС11')
+    await chooseCatalogOption(page, 'Дисциплина занятия', 'лаб Информатика')
+    await page.getByLabel('Дата занятия').fill('2026-12-07')
+    const intervals = page.getByLabel('Интервалы через запятую')
+    const find = page.getByRole('button', { name: 'Найти варианты' })
+    const error = page.getByRole('alert').filter({ hasText: 'Не удалось выполнить действие' })
+    const close = page.getByRole('button', { name: 'Закрыть уведомление об ошибке' })
+    await intervals.fill('14:15')
+    await find.scrollIntoViewIfNeeded()
+    const scrollBefore = await page.evaluate(() => window.scrollY)
+    await find.click()
+    await expect(error).toContainText('Укажите интервалы через запятую')
+    await expect(error).toBeInViewport({ ratio: 1 })
+    expect(await page.evaluate(() => window.scrollY)).toBe(scrollBefore)
+    expect(queries).toBe(0)
+    await close.click()
+    await expect(error).toHaveCount(0)
+    await intervals.fill('14:15-17:50')
+    await find.click()
+    await expect(error).toContainText('Это не значит, что всё занято')
+    await expect(error).toBeInViewport({ ratio: 1 })
+    expect(queries).toBe(1)
+  })
+}
