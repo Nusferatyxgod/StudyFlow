@@ -12,6 +12,7 @@ from dgtu_archive_enrichment import (ARCHIVE, ARCHIVE_HASH, CatalogApi, COMPUTIN
 
 TYPE_DEFAULT_CAPACITY = {'Лаборатория':35, 'Компьютерная':35, 'Лекционная':110}
 TYPES = {'laboratory':'Лаборатория', 'lecture':'Лекционная'}
+OTHER_TYPES = {'practical':'Практическая', 'mixed':'Смешанная', 'sport':'Спортивная'}
 ROOM_FIELDS = ('capacity','roomType','equipmentIds','equipmentKnown')
 
 
@@ -97,6 +98,9 @@ def make_plan(evidence,catalog):
             elif computer and usage != 'sport':
                 after['roomType']='Компьютерная'
                 record['sources']['roomType']='official_pc' if official else 'archive_repeated_it_practicals'
+            elif usage in OTHER_TYPES:
+                after['roomType']=OTHER_TYPES[usage]
+                record['sources']['roomType']='archive_observed_use_category'
         if after['capacity'] is None and after['roomType'] in TYPE_DEFAULT_CAPACITY:
             after['capacity']=TYPE_DEFAULT_CAPACITY[after['roomType']]
             record['sources']['capacity']='user_operating_default_not_physical_inventory'

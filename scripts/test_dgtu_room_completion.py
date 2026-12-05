@@ -25,8 +25,10 @@ class RoomCompletionTest(unittest.TestCase):
         out={x['id']:x['after'] for x in result['allRooms']}
         self.assertEqual(out[10],{'capacity':110,'roomType':'Лекционная','equipmentKnown':False,'equipmentIds':[]})
         self.assertEqual(out[11],{'capacity':35,'roomType':'Лаборатория','equipmentKnown':True,'equipmentIds':[3,9]})
-        for i in (12,13,15):
-            self.assertIsNone(out[i]['capacity']);self.assertIsNone(out[i]['roomType'])
+        for i in (12,13,15): self.assertIsNone(out[i]['capacity'])
+        self.assertEqual(out[12]['roomType'],'Практическая')
+        self.assertEqual(out[13]['roomType'],'Спортивная')
+        self.assertIsNone(out[15]['roomType'])
         self.assertEqual(out[14],{'capacity':24,'roomType':'Компьютерная','equipmentKnown':True,'equipmentIds':[3]})
         self.assertEqual(out[16],{'capacity':80,'roomType':'Лекционная','equipmentKnown':True,'equipmentIds':[]})
         self.assertEqual(out[17],{'capacity':35,'roomType':'Компьютерная','equipmentKnown':True,'equipmentIds':[3]})
