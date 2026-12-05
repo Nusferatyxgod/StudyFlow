@@ -1,0 +1,11 @@
+{
+  "schemaVersion": "0.1",
+  "datasetId": "studyflow-synthetic-example",
+  "entityType": "equipment",
+  "items": [
+    {
+      "id": "equipment:example",
+      "name": "Пример оборудования"
+    }
+  ]
+}

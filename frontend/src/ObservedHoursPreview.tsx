@@ -53,6 +53,7 @@ export default function ObservedHoursPreview({ groups, onPrepare }: { groups: { 
   const pages = Math.max(1, Math.ceil(rows.length / 20)), currentPage = Math.min(page, pages)
   return <details className="calendar-section"><summary>Подготовить приблизительную нагрузку по расписанию</summary>
     <p>Для отсутствующего плана используйте сохранённый отчёт оценки. Это число наблюдаемых строк, не подтверждённые часы плана: замены, повторы и неполный период могут исказить результат. Подготовка заменит несохранённую форму.</p>
+    <p><a href="/import-examples/observed-hours-example.json" download>Скачать пример оценки по расписанию (JSON)</a>. Данные вымышлены.</p>
     <label htmlFor="observed-hours-file">Файл оценки по расписанию</label><input id="observed-hours-file" type="file" accept=".json,application/json" onChange={e => void readFile(e)} />
     {error && <p role="alert" className="error">{error}</p>}
     {data && <><p>Группа источника: {data.groupName} · ID {data.groupId} · {data.year || 'год не указан'}. Период наблюдения: {data.first} – {data.last}. Подлинность файла не проверяется.</p>

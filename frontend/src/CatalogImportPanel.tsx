@@ -67,6 +67,11 @@ export default function CatalogImportPanel({ session, data, onApplied, sourceDra
   const rows = plan?.rows.filter(row => `${labels[row.kind]} ${row.input.name} ${row.externalId}`.toLocaleLowerCase('ru').includes(search.toLocaleLowerCase('ru'))) ?? []
   return <details className="card"><summary>Импорт справочников JSON</summary>
     <p>Выберите groups.json, teachers.json, subjects.json, rooms.json или equipment.json схемы 0.1. Можно загрузить один файл или несколько. Занятия не нужны. Связи оборудования и дисциплин преподавателей пока задаются вручную.</p>
+    <p>Примеры файлов: <a href="/import-examples/catalog/groups.json" download>группы</a>{' · '}
+      <a href="/import-examples/catalog/teachers.json" download>преподаватели</a>{' · '}
+      <a href="/import-examples/catalog/subjects.json" download>дисциплины</a>{' · '}
+      <a href="/import-examples/catalog/rooms.json" download>аудитории</a>{' · '}
+      <a href="/import-examples/catalog/equipment.json" download>оборудование</a>. Названия файлов оставьте как есть.</p>
     {error && <p role="alert" className="error">{error}</p>}
     <p role="status">{busy ? 'Обрабатываем справочники…' : message}</p>
     {sourceDraftId && <button disabled={busy} onClick={() => void loadSavedSource()}>Взять справочники из выбранного снимка</button>}

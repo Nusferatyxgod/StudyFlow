@@ -172,6 +172,7 @@ export default function ImportPanel({ session, data, onCatalogApplied }: { sessi
         <summary>Загрузить расписание из JSON</summary>
         <form onSubmit={previewJson}>
         <p>Если у вас готовая выгрузка, выберите папку целиком, не отдельные файлы.</p>
+        <p><a href="/import-examples/schedule-json-example.zip" download>Скачать пример папки JSON (ZIP)</a>. Распакуйте архив и выберите папку <code>schedule-json-example</code>, не ZIP. В примере одна вымышленная пара.</p>
         <label>Папка снимка JSON 0.1<input aria-label="Папка снимка JSON 0.1" type="file" multiple ref={input => { input?.setAttribute('webkitdirectory', '') }} disabled={busy} onChange={e => setFolderFiles(Array.from(e.target.files ?? []))} /></label>
         <p>Выбрано файлов: {folderFiles.length}.</p>
         <button type="submit" disabled={busy || !folderFiles.length}>Предварительный просмотр JSON</button>

@@ -1,0 +1,16 @@
+{
+  "schemaVersion": "0.1",
+  "datasetId": "studyflow-synthetic-example",
+  "entityType": "groups",
+  "items": [
+    {
+      "id": "group:example",
+      "name": "Пример-21",
+      "facultyId": "faculty:example",
+      "academicYear": "2026-2027",
+      "course": 2,
+      "studentCount": 30,
+      "subgroups": []
+    }
+  ]
+}

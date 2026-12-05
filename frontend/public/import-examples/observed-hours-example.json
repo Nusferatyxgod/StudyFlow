@@ -1,0 +1,48 @@
+{
+  "schema": "studyflow-observed-hours-estimate-1",
+  "synthetic": true,
+  "status": "approximation_from_observed_schedule",
+  "snapshot": {
+    "group": {
+      "source_url": "https://example.invalid/studyflow/synthetic-example",
+      "source_sha256": "c4b97bc59d84f580e19734fe0921bc1d71b40ff03ee9b771362fa28228f3ba3f",
+      "name_source": "Пример-21",
+      "id": "synthetic-group-21"
+    },
+    "metadata": {
+      "academicYear": "2026-2027",
+      "synthetic": true
+    }
+  },
+  "period": {
+    "from": "2026-10-05",
+    "to": "2026-10-05"
+  },
+  "coverage": {
+    "complete": false
+  },
+  "notice": "Синтетический пример, не данные ДГТУ.",
+  "estimates": [
+    {
+      "subject_source": "Пример: базы данных",
+      "subgroup_source": "",
+      "group_label_source": "Пример-21",
+      "observed_rows": 1,
+      "estimated_academic_hours": 2,
+      "rows": [
+        {
+          "source_index": 0,
+          "source": {
+            "date": "2026-10-05",
+            "startsAt": "09:00",
+            "endsAt": "10:30",
+            "group": "Пример-21",
+            "subject": "Пример: базы данных",
+            "teacher": "Пример преподавателя",
+            "room": "Пример: аудитория 201"
+          }
+        }
+      ]
+    }
+  ]
+}

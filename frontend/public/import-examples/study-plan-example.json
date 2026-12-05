@@ -1,0 +1,33 @@
+{
+  "schema": "studyflow-dgtu-plan-observation-0.1",
+  "synthetic": true,
+  "source": {
+    "url": "https://example.invalid/studyflow/synthetic-example",
+    "sha256": "c4b97bc59d84f580e19734fe0921bc1d71b40ff03ee9b771362fa28228f3ba3f"
+  },
+  "groups": [
+    {
+      "name": "Пример-21",
+      "source_group_id": "synthetic-group-21",
+      "academic_year": "2026-2027"
+    }
+  ],
+  "rows": [
+    {
+      "source_row_id": "synthetic-row-1",
+      "source_values": {
+        "discipline": "Пример: базы данных",
+        "course": "2",
+        "semester": "3",
+        "profile": "Пример профиля",
+        "lecture_hours": "4",
+        "practice_hours": "24"
+      },
+      "source_cells": [
+        {
+          "text": "Пример: базы данных"
+        }
+      ]
+    }
+  ]
+}

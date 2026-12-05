@@ -1,0 +1,16 @@
+{
+  "schemaVersion": "0.1",
+  "datasetId": "studyflow-synthetic-example",
+  "entityType": "rooms",
+  "items": [
+    {
+      "id": "room:example",
+      "label": "Пример: аудитория 201",
+      "number": "201",
+      "buildingId": null,
+      "capacity": 35,
+      "roomType": "Практическая",
+      "equipment": []
+    }
+  ]
+}

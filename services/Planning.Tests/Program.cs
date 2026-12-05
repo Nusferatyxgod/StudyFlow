@@ -28,6 +28,11 @@ static SourceRow Row(int group, long code, long[] codes, int subgroup = 0, int t
     subgroup == 0 ? "лек Базы данных" : $"лаб Базы данных п/г {subgroup}", teacher, "Иванова А. В.", room,
     3, null, 0, subgroup > 0 ? subgroup : null, subgroup, 1, false, codes,
     JsonSerializer.SerializeToElement(new Dictionary<string, object> { ["учебныйГод"] = "2026-2027", ["код"] = code, ["номерПодгруппы"] = 0 }));
+if (args.Length == 2 && args[0] == "--validate-import-examples")
+{
+    ImportExampleChecks.Validate(args[1]);
+    return;
+}
 if (args.Length == 2 && args[0] == "--validate-json-folder")
 {
     var folder = Path.GetFullPath(args[1]);

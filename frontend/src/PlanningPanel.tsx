@@ -10,6 +10,7 @@ import CalendarPanel from './CalendarPanel'
 import WorkloadCalculationPanel from './WorkloadCalculationPanel'
 import CatalogSearchPicker from './CatalogSearchPicker'
 import PlannerStatusBar, { type PlannerStatus } from './PlannerStatusBar'
+import SuggestionSlotPicker, { standardPairs } from './SuggestionSlotPicker'
 type Input = { groupId: number; teacherId: number; subjectId: number; roomId: number; date: string; startsAt: string; endsAt: string; equipmentIds: number[] }
 type Lesson = { id: number; input: Input }
 type Publication = { revision: number; delivered: boolean; createdAt: string }
@@ -32,7 +33,7 @@ export default function PlanningPanel({ session, data, loadingCatalog, onCatalog
   const [availabilityRevision, setAvailabilityRevision] = useState(0)
   const [draftRevision, setDraftRevision] = useState(0)
   const [workloadRevision, setWorkloadRevision] = useState(0)
-  const [intervals, setIntervals] = useState('09:00-10:30, 10:45-12:15')
+  const [intervals, setIntervals] = useState(() => standardPairs.slice(0, 2).join(', '))
   const [suggestions, setSuggestions] = useState<Suggestions | null>(null)
   const [plannerStatus, setPlannerStatus] = useState<(PlannerStatus & { source: 'manual' | 'published' }) | null>(null)
   const correction = useRef<PublishedCorrectionHandle>(null)
@@ -153,7 +154,11 @@ export default function PlanningPanel({ session, data, loadingCatalog, onCatalog
       <fieldset><legend>Необходимое оборудование</legend>{!data.equipment.length && <p>Оборудование не внесено в справочник. Если оно нужно для пары, открой <a href="/catalog" target="_blank" rel="noopener noreferrer">справочники (новая вкладка)</a> и добавь запись во вкладке «Оборудование». Если не нужно, продолжай без него. <button type="button" onClick={onCatalogApplied}>Обновить справочники</button></p>}{data.equipment.map(item => <label key={item.id} className="check"><input type="checkbox" checked={input.equipmentIds.includes(item.id)} onChange={() => { setSuggestions(null); setInput({ ...input, equipmentIds: input.equipmentIds.includes(item.id) ? input.equipmentIds.filter(x => x !== item.id) : [...input.equipmentIds, item.id] }) }} />{item.name}</label>)}</fieldset>
       {editing === null && <div className="card"><h4>Подобрать свободный вариант</h4><p>Выберите группу, дисциплину, дату и необходимое оборудование выше. Подбор найдёт подходящих преподавателей и аудитории на указанные интервалы.</p>
         <label htmlFor="suggestion-slots">Интервалы через запятую</label><input id="suggestion-slots" value={intervals} onChange={e => { setIntervals(e.target.value); setSuggestions(null) }} />
-        <button type="button" disabled={!input.groupId || !input.subjectId || !input.date} onClick={() => void suggest()}>Найти варианты</button>
+        <div className="actions">
+          <SuggestionSlotPicker intervals={intervals} disabled={busy || loading || loadingCatalog}
+            onApply={value => { setIntervals(value); setSuggestions(null); setError(''); setMessage('') }} />
+          <button type="button" disabled={!input.groupId || !input.subjectId || !input.date} onClick={() => void suggest()}>Найти варианты</button>
+        </div>
         {suggestions && <div><p role="status">Найдено вариантов: {suggestions.options.length}. Подходящих преподавателей: {suggestions.qualifiedTeachers}, аудиторий по требованиям: {suggestions.eligibleRooms}.</p><p>{suggestions.notice}</p>{suggestions.warnings.map(w => <p role="note" key={w}>{w}</p>)}
           <ul>{suggestions.options.map((option, index) => <li key={`${option.teacherId}-${option.roomId}-${option.startsAt}`}><button type="button" onClick={() => { setInput({ ...option, startsAt: option.startsAt.slice(0, 5), endsAt: option.endsAt.slice(0, 5) }); setSuggestions(null); setMessage('Вариант выбран. Проверьте поля и сохраните занятие.') }}>Выбрать вариант {index + 1}: {option.startsAt.slice(0, 5)}–{option.endsAt.slice(0, 5)}, {name('teachers', option.teacherId)}, {name('rooms', option.roomId)}</button></li>)}</ul></div>}
       </div>}

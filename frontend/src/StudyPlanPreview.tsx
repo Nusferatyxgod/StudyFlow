@@ -53,6 +53,7 @@ export default function StudyPlanPreview({ groups, onPrepare }: { groups: { id: 
   const pages = Math.max(1, Math.ceil(rows.length / 20)), currentPage = Math.min(page, pages)
   return <details className="calendar-section"><summary>Подготовить нагрузку из учебного плана ДГТУ</summary>
     <p>Выберите сохранённый JSON-отчёт плана. Содержимое обрабатывается в браузере; происхождение и профиль нужно проверить. Одна пара считается как два учебных часа. Подготовка строки начинает новую форму и заменяет её несохранённое содержимое.</p>
+    <p><a href="/import-examples/study-plan-example.json" download>Скачать пример отчёта учебного плана (JSON)</a>. Учебный пример, не официальный план ДГТУ.</p>
     <label htmlFor="study-plan-file">Файл отчёта учебного плана</label><input id="study-plan-file" type="file" accept=".json,application/json" onChange={e => void readFile(e)} />
     {error && <p role="alert" className="error">{error}</p>}
     {plan && <><p>Источник по файлу: {plan.source.url} · SHA-256 страницы: {plan.source.sha256}. Подлинность файла автоматически не проверяется.</p>

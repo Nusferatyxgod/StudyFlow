@@ -1,0 +1,12 @@
+{
+  "schemaVersion": "0.1",
+  "datasetId": "studyflow-synthetic-example",
+  "entityType": "subjects",
+  "items": [
+    {
+      "id": "subject:example",
+      "name": "Пример: базы данных",
+      "code": "DEMO-BD"
+    }
+  ]
+}

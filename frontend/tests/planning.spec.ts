@@ -315,7 +315,7 @@ test('Ручное занятие, конфликт, публикация и п�
   await chooseCatalogOption(page, 'Дисциплина занятия', 'Базы данных')
   await page.getByLabel('Дата занятия').fill('2026-11-04')
   await page.getByRole('button', { name: 'Найти варианты', exact: true }).click()
-  await expect(page.getByText(/Найдено вариантов: [1-9]/)).toBeVisible()
+  await expect(page.getByRole('complementary', { name: 'Статус составителя' }).getByText(/Найдено вариантов: [1-9]/)).toBeVisible()
   await page.getByRole('button', { name: /^Выбрать вариант 1:/ }).click()
   await expect(page.getByLabel('Преподаватель занятия')).not.toHaveValue('')
   await expect(page.getByLabel('Аудитория занятия')).not.toHaveValue('')

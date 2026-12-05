@@ -1,0 +1,13 @@
+{
+  "schemaVersion": "0.1",
+  "datasetId": "studyflow-synthetic-example",
+  "entityType": "teachers",
+  "items": [
+    {
+      "id": "teacher:example",
+      "sourceId": null,
+      "displayName": "Пример преподавателя",
+      "departmentName": "Пример кафедры"
+    }
+  ]
+}

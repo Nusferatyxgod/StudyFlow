@@ -1,0 +1,20 @@
+.sf-slot-picker {
+  box-sizing: border-box; width: min(94vw, 29rem); max-height: 90dvh; padding: 0;
+  border: 1px solid var(--sf-border, #d4ddeb); border-radius: .85rem;
+  color: var(--sf-text, #283650); background: var(--sf-surface, white);
+}
+.sf-slot-picker::backdrop { background: #101725a3; }
+.sf-slot-picker__body { padding: .85rem 1rem; }
+.sf-slot-picker__head, .sf-slot-picker__actions { display: flex; gap: .5rem; justify-content: space-between; align-items: center; flex-wrap: wrap; }
+.sf-slot-picker__head h3 { margin: 0; }
+.sf-slot-picker__head button { width: 44px; min-height: 44px; padding: 0; }
+.sf-slot-picker__body p { margin: .55rem 0; }
+.sf-slot-picker .sf-slot-picker__list { display: grid; gap: .4rem; border: 0; padding: 0; margin: .6rem 0; }
+.sf-slot-picker__list label.check {
+  display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: .55rem;
+  min-height: 44px; padding: .3rem .6rem; margin: 0; border-radius: .45rem;
+  border: 1px solid var(--sf-border, #d4ddeb); background: var(--sf-subtle, #f5f8ff);
+}
+.sf-slot-picker__list label:has(input:checked) { border-color: var(--sf-accent, #5168a4); }
+.sf-slot-picker__hint { font-size: .86em; }
+.sf-slot-picker__actions button { min-height: 44px; }
