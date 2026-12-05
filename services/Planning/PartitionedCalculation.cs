@@ -137,6 +137,9 @@ static class PartitionedCalculation
             qualityReport = balanced.Report;
         }
         budgetExhausted |= Expired();
+        current = RoomTypePreference.Improve(input, current, ct);
+        warnings.Remove(RoomTypePreference.Warning);
+        if (current.Any(l => l.RoomTypeMismatch)) warnings.Add(RoomTypePreference.Warning);
         if (budgetExhausted) warnings.Add(input.Request.AllowComputerRoomFallback
             ? "Достигнут предел времени основного расчёта; оставшееся время выделено на резервные аудитории."
             : "Достигнут общий предел времени расчёта по частям; сохранён целостный найденный вариант. Его можно продолжить.");

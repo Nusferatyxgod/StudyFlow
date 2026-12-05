@@ -14,6 +14,7 @@ if (args.Contains("--job-store"))
     await CalculationJobChecks.Store(Environment.GetEnvironmentVariable("JOB_TEST_DATABASE") ?? throw new Exception("JOB_TEST_DATABASE is required"));
     return;
 }
+RoomTypePreferenceChecks.Run();
 OccupancyIndexChecks.Run();
 CalculationValidationChecks.Run();
 WeekDiagnosisChecks.Run();
