@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useState, type ReactNode } from 'react'
 import { api, errorMessage } from './api'
 import { addDays } from './DeadlineRadar'
 import { GroupHomework } from './TeacherHomework'
@@ -7,7 +7,8 @@ import './StudentProfile.css'
 type StudentProfileProps = {
   displayName: string
   token: string
-  onOpenSchedule: (group?: string) => void
+  onStudentGroup: (group: string | null) => void
+  schedule: ReactNode
 }
 type ScheduleLesson = {
   id: number; group: string; date: string; startsAt: string; endsAt: string; subject: string; teacher: string; room: string
@@ -24,7 +25,7 @@ function moscowClock() {
   return { today: [get('year'), get('month'), get('day')].join('-'), time: [get('hour'), get('minute')].join(':') }
 }
 const normalize = (value: string) => value.toLocaleLowerCase('ru').replace(/[\s-]+/g, '')
-export default function StudentProfile({ displayName, token, onOpenSchedule }: StudentProfileProps) {
+export default function StudentProfile({ displayName, token, onStudentGroup, schedule }: StudentProfileProps) {
   const titleId = useId()
   const pickerId = useId()
   const { today, time } = moscowClock()
@@ -38,16 +39,15 @@ export default function StudentProfile({ displayName, token, onOpenSchedule }: S
   const [groupsError, setGroupsError] = useState('')
   const [lessonsError, setLessonsError] = useState('')
   const [result, setResult] = useState<{ group: string; lessons: ScheduleLesson[]; total: number } | null>(null)
-  const [dayOffset, setDayOffset] = useState<0 | 1>(0)
   const [retry, setRetry] = useState(0)
   useEffect(() => {
     const controller = new AbortController()
     api<{ group: string | null }>(preferences, { cache: 'no-store', signal: controller.signal }, token)
-      .then(data => { if (!controller.signal.aborted) { setGroup(data.group); setGroupError('') } })
-      .catch(e => { if (!controller.signal.aborted) setGroupError(errorMessage(e)) })
+      .then(data => { if (!controller.signal.aborted) { setGroup(data.group); onStudentGroup(data.group); setGroupError('') } })
+      .catch(e => { if (!controller.signal.aborted) { setGroupError(errorMessage(e)); onStudentGroup(null) } })
       .finally(() => { if (!controller.signal.aborted) setPrefReady(true) })
     return () => controller.abort()
-  }, [retry, token])
+  }, [retry, token, onStudentGroup])
   useEffect(() => {
     const controller = new AbortController()
     api<string[]>('/api/public/resources?kind=groups', { signal: controller.signal })
@@ -70,15 +70,11 @@ export default function StudentProfile({ displayName, token, onOpenSchedule }: S
     a.date.localeCompare(b.date) || a.startsAt.localeCompare(b.startsAt) || a.id - b.id) : []
   const next = ordered.find(row => row.replacementStatus !== 'cancelled'
     && (row.date > today || (row.date === today && row.endsAt > time)))
-  const selectedDay = addDays(today, dayOffset)
-  const agenda = ordered.filter(row => row.date === selectedDay)
-  const maybeTruncated = result?.group === group && result.total > ordered.length &&
-    ordered[ordered.length - 1]?.date <= selectedDay
   async function chooseGroup(value: string) {
     setSaving(true); setGroupError('')
     try {
       const saved = await api<{ group: string }>(preferences, { method: 'PUT', body: JSON.stringify({ group: value }) }, token)
-      setGroup(saved.group); setEditing(false); setQuery(''); setLessonsError('')
+      setGroup(saved.group); onStudentGroup(saved.group); setEditing(false); setQuery(''); setLessonsError('')
     } catch (e) { setGroupError(errorMessage(e)) }
     finally { setSaving(false) }
   }
@@ -112,28 +108,10 @@ export default function StudentProfile({ displayName, token, onOpenSchedule }: S
             <p>{[next.room && 'Ауд. ' + next.room, next.teacher].filter(Boolean).join(' · ') || 'Аудитория и преподаватель не указаны'}</p>
             {next.isReplacement && <span className="lesson-replacement">Замена</span>}
           </div> : <p className="student-empty">Ближайших пар на неделю нет в опубликованном расписании.</p>)}
-        {group && !lessonsError && result?.group === group && <details className="student-day-agenda">
-          <summary>Пары на день</summary>
-          <div className="student-day-agenda__tabs" role="group" aria-label="День расписания">
-            <button type="button" aria-pressed={dayOffset === 0} onClick={() => setDayOffset(0)}>Сегодня</button>
-            <button type="button" aria-pressed={dayOffset === 1} onClick={() => setDayOffset(1)}>Завтра</button>
-          </div>
-          <p className="student-day-agenda__date" aria-live="polite">{shortDay.format(new Date(selectedDay + 'T00:00:00Z'))} · МСК</p>
-          {!agenda.length && !maybeTruncated && <p className="student-empty">На этот день пары не опубликованы.</p>}
-          <ul>{agenda.map(row => <li key={row.id}>
-            <span className="student-day-agenda__time">{row.startsAt}–{row.endsAt}</span>
-            <div className="student-day-agenda__info"><strong>{row.subject || 'Дисциплина не указана'}</strong>
-              <span>{[row.room && 'Ауд. ' + row.room, row.teacher].filter(Boolean).join(' · ') || 'Данные об аудитории и преподавателе не указаны'}</span>
-              {row.replacementStatus === 'cancelled' ? <span className="lesson-cancelled">Отменено</span>
-                : row.isReplacement && <span className="lesson-replacement">Замена</span>}
-              {row.replacementStatus === 'computer-room-fallback' && <span className="lesson-replacement">Пара состоится · ПК не подтверждены</span>}
-            </div>
-          </li>)}</ul>
-          {maybeTruncated && <p className="student-empty">Для полного списка откройте расписание.</p>}
-        </details>}
-        <button type="button" className="student-schedule-link" onClick={() => onOpenSchedule(group ?? undefined)}>Открыть расписание</button>
+        {schedule && <a className="student-schedule-link" href="#schedule-heading">К полному расписанию</a>}
       </section>
       <GroupHomework key={group ?? ''} token={token} group={group} today={today} />
     </div>
+    {schedule && <div className="student-schedule-embedded">{schedule}</div>}
   </section>
 }

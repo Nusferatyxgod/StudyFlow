@@ -208,8 +208,7 @@ function App() {
   const [savedGroups, setSavedGroups] = useState(readSavedGroups)
   const [otherSelected, setOtherSelected] = useState<string[]>([])
   const [kind, setKind] = useState<'groups' | 'teachers' | 'rooms'>('groups')
-  const selected = kind === 'groups' ? savedGroups : otherSelected
-  const setSelected = kind === 'groups' ? setSavedGroups : setOtherSelected
+  const [studentSelected, setStudentSelected] = useState<string[]>([])
   const [quickPeriod, setQuickPeriod] = useState<QuickPeriod>('all')
   const today = moscowToday()
   const [query, setQuery] = useState('')
@@ -230,6 +229,20 @@ function App() {
   const view = !session || requestedView === 'schedule' ? requestedView
     : staff ? requestedView === 'student' || (requestedView === 'admin' && !admin) ? 'catalog' : requestedView : 'student'
   const changeSession = useCallback((value: Session | null) => { setSession(value); setSessionError('') }, [])
+  const student = session?.user.role === 'student' && view === 'student'
+  const [studentGroup, setStudentGroup] = useState<{ userId: number; group: string | null } | null>(null)
+  const studentReady = student && session?.user.id === studentGroup?.userId
+  const scheduleVisible = view === 'schedule' || studentReady
+  const selected = kind === 'groups' ? (student ? studentSelected : savedGroups) : otherSelected
+  const setSelected = kind === 'groups' ? (student ? setStudentSelected : setSavedGroups) : setOtherSelected
+  const selectStudentGroup = useCallback((group: string | null) => {
+    if (!session) return
+    setStudentGroup({ userId: session.user.id, group })
+    setKind('groups'); setStudentSelected(group ? [group] : []); setOtherSelected([]); setResourceSearch('')
+    setQuery(''); setFrom(''); setTo(''); setQuickPeriod('all'); setPage(1)
+    setLessons([]); setError(''); setLoading(true)
+    setRetry(value => value + 1)
+  }, [session])
   const [retry, setRetry] = useState(0)
   const [notice, setNotice] = useState<string | null>(null)
   useEffect(() => {
@@ -269,20 +282,20 @@ function App() {
     document.title = page + ' · StudyFlow'
   }, [view, session])
   useEffect(() => {
-    if (view !== 'schedule') return
+    if (!scheduleVisible) return
     const controller = new AbortController()
     getJson<{ notice: string | null }>('/api/public/notice', controller.signal).then(data => setNotice(data.notice)).catch(() => { if (!controller.signal.aborted) setNotice('Сведения о проверке опубликованного расписания временно недоступны.') })
     return () => controller.abort()
-  }, [view, retry])
+  }, [scheduleVisible, retry])
   useEffect(() => {
-    if (view !== 'schedule') return
+    if (!scheduleVisible) return
     const controller = new AbortController()
     getJson<string[]>(`/api/public/resources?kind=${kind}`, controller.signal).then(setGroups)
       .catch(() => { if (!controller.signal.aborted) setError('Не удалось загрузить список для выбора.') })
     return () => controller.abort()
-  }, [view, kind, retry])
+  }, [scheduleVisible, kind, retry])
   useEffect(() => {
-    if (view !== 'schedule') return
+    if (!scheduleVisible) return
     const controller = new AbortController()
     const timer = setTimeout(() => {
       const params = new URLSearchParams({ kind, q: query, from, to, page: String(page) })
@@ -292,7 +305,7 @@ function App() {
       }).catch(() => { if (!controller.signal.aborted) { setError('Расписание временно недоступно. Проверьте даты и повторите.'); setLoading(false) } })
     }, 250)
     return () => { clearTimeout(timer); controller.abort() }
-  }, [view, kind, selected, query, from, to, page, retry])
+  }, [scheduleVisible, kind, selected, query, from, to, page, retry])
   function openRoute(route: Route) {
     if (window.location.pathname !== paths[route]) window.history.pushState(null, '', paths[route])
     setView(route)
@@ -347,19 +360,9 @@ function App() {
         if (compact) dismissFilters()
       }} />
       </div>
-  return <div className="app">
-    <a className="skip" href="#schedule">Перейти к содержимому</a>
-    <header className="site-header"><div className="header-inner"><div className="brand"><span className="brand-mark" aria-hidden="true">S</span><span><strong>StudyFlow</strong><small>Расписание с ясностью</small></span></div><nav aria-label="Основная навигация"><a href={paths.schedule} aria-current={view === 'schedule' ? 'page' : undefined} onClick={event => followRoute(event, 'schedule')}>Расписание</a> {staff ? <>
-      <a href={paths.planner} aria-current={view === 'planner' ? 'page' : undefined} onClick={event => followRoute(event, 'planner')}>Составитель</a>
-      <a href={paths.catalog} aria-current={view === 'catalog' ? 'page' : undefined} onClick={event => followRoute(event, 'catalog')}>Справочники</a>
-      {admin && <a href={paths.admin} aria-current={view === 'admin' ? 'page' : undefined} onClick={event => followRoute(event, 'admin')}>Преподаватели</a>}
-    </> : <a href={paths.student} aria-current={view !== 'schedule' ? 'page' : undefined} onClick={event => followRoute(event, 'student')}>{session ? 'Кабинет' : 'Войти'}</a>}</nav><Accessibility /></div></header>
-    <main id="schedule" tabIndex={-1}>
-      <div hidden={view === 'schedule'}>
-        <CatalogPanel active={view !== 'schedule'} section={view === 'planner' ? 'planning' : view === 'student' ? 'student' : view === 'admin' ? 'admin' : 'catalog'} session={session} restored={restored} sessionError={sessionError} setSession={changeSession} onOpenSchedule={group => { if (group) changeFilter(() => { setKind('groups'); setSavedGroups([group]); setResourceSearch(''); setQuery(''); setFrom(''); setTo(''); setQuickPeriod('all') }); openRoute('schedule') }} />
-      </div>
-      <div hidden={view !== 'schedule'}>
-      <div className="page-intro"><div><h1 id="schedule-heading" tabIndex={-1}>Расписание занятий<span className="title-dot">.</span></h1><p className="intro-copy">Найди пары по группе, преподавателю или аудитории.</p></div></div>
+  const ScheduleHeading = student ? 'h2' : 'h1'
+  const scheduleContent = <div>
+      <div className="page-intro"><div><ScheduleHeading id="schedule-heading" tabIndex={-1}>Расписание занятий<span className="title-dot">.</span></ScheduleHeading><p className="intro-copy">Найди пары по группе, преподавателю или аудитории.</p></div></div>
       {notice && <p role="note" className="source-notice">{notice}</p>}
       <div className="schedule-layout">{!compact && <aside className="filter-panel"><div className="filter-heading"><div><p className="section-kicker">НАСТРОЙТЕ ПРОСМОТР</p><h2>Найти занятия</h2></div><span aria-hidden="true">⌕</span></div><p className="filter-help">Выберите, чьё расписание показать, или воспользуйтесь поиском.</p>{filterFields}</aside>}<section className="schedule-results" aria-label="Результаты расписания"><div className="results-heading"><div><p className="section-kicker">ОПУБЛИКОВАННОЕ РАСПИСАНИЕ</p><h2>Ваши занятия</h2><p>{selected.length ? selected.join(' · ') : 'Выберите фильтры, чтобы найти нужные пары.'}</p></div><button className="refresh-button" aria-label="Обновить расписание" onClick={() => { setError(''); setLoading(true); setRetry(x => x + 1) }}><span aria-hidden="true">↻</span> <span className="refresh-label">Обновить расписание</span></button></div>
       <div className="quick-periods" role="group" aria-label="Период расписания">
@@ -367,7 +370,7 @@ function App() {
           <button key={period} type="button" aria-pressed={quickPeriod === period} onClick={() => choosePeriod(period)}>{title}</button>
         )}
       </div>
-      {view === 'schedule' && <StudentCalendar today={today} from={from} to={to} compact={compact}
+      {scheduleVisible && <StudentCalendar today={today} from={from} to={to} compact={compact}
         before={<button ref={filterTrigger} type="button" className="student-filter-trigger" aria-haspopup="dialog"
           aria-expanded={filterOpen} aria-controls={filterOpen ? filterId : undefined} onClick={() => setFilterOpen(true)}>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
@@ -376,7 +379,7 @@ function App() {
           Поиск{(selected.length > 0 || query) && <i aria-hidden="true" />}
         </button>}
         onDay={day => setPeriod(day === today ? 'today' : 'day', day, day)} />}
-      {compact && filterOpen && view === 'schedule' && <ScheduleSheet id={filterId} title="Поиск занятий" onDismiss={dismissFilters}>
+      {compact && filterOpen && scheduleVisible && <ScheduleSheet id={filterId} title="Поиск занятий" onDismiss={dismissFilters}>
         {filterFields}
         <button type="button" className="schedule-sheet__done" onClick={dismissFilters}>Показать занятия</button>
       </ScheduleSheet>}
@@ -400,6 +403,18 @@ function App() {
       </div></li>})}</ul>
       {!loading && !error && <div className="toolbar"><p>Найдено занятий: {total} · страница {page} из {Math.max(1, Math.ceil(total / 50))}</p><button disabled={page === 1} onClick={() => { setLoading(true); setPage(p => p - 1) }}>Назад</button><button disabled={page * 50 >= total} onClick={() => { setLoading(true); setPage(p => p + 1) }}>Далее</button></div>}
       </section></div></div>
+  return <div className="app">
+    <a className="skip" href="#schedule">Перейти к содержимому</a>
+    <header className="site-header"><div className="header-inner"><div className="brand"><span className="brand-mark" aria-hidden="true">S</span><span><strong>StudyFlow</strong><small>Расписание с ясностью</small></span></div><nav aria-label="Основная навигация"><a href={paths.schedule} aria-current={view === 'schedule' ? 'page' : undefined} onClick={event => followRoute(event, 'schedule')}>Расписание</a> {staff ? <>
+      <a href={paths.planner} aria-current={view === 'planner' ? 'page' : undefined} onClick={event => followRoute(event, 'planner')}>Составитель</a>
+      <a href={paths.catalog} aria-current={view === 'catalog' ? 'page' : undefined} onClick={event => followRoute(event, 'catalog')}>Справочники</a>
+      {admin && <a href={paths.admin} aria-current={view === 'admin' ? 'page' : undefined} onClick={event => followRoute(event, 'admin')}>Преподаватели</a>}
+    </> : <a href={paths.student} aria-current={view !== 'schedule' ? 'page' : undefined} onClick={event => followRoute(event, 'student')}>{session ? 'Кабинет' : 'Войти'}</a>}</nav><Accessibility /></div></header>
+    <main id="schedule" tabIndex={-1}>
+      <div hidden={view === 'schedule'}>
+        <CatalogPanel active={view !== 'schedule'} section={view === 'planner' ? 'planning' : view === 'student' ? 'student' : view === 'admin' ? 'admin' : 'catalog'} session={session} restored={restored} sessionError={sessionError} setSession={changeSession} onStudentGroup={selectStudentGroup} studentSchedule={studentReady ? scheduleContent : null} />
+      </div>
+      {view === 'schedule' && scheduleContent}
     </main>
   </div>
 }

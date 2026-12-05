@@ -1,6 +1,6 @@
 import TeacherAdmin from './TeacherAdmin'
 import { useEffect, useRef, useState } from 'react'
-import type { FormEvent } from 'react'
+import type { FormEvent, ReactNode } from 'react'
 import { api, ApiError, errorMessage } from './api'
 import PlanningPanel from './PlanningPanel'
 import { lessonKindLabel } from './lessonKind'
@@ -20,9 +20,9 @@ const labels: Record<Kind, string> = { rooms: 'Аудитории', groups: 'Г�
 const emptyData: Data = { rooms: [], groups: [], teachers: [], subjects: [], equipment: [] }
 function blank(): Draft { return { name: '', capacity: '', roomType: '', studentCount: '', code: '', equipmentIds: [], teacherIds: [], expectedTeacherIds: [], equipmentKnown: false } }
 
-export default function CatalogPanel({ active, section, session, restored, sessionError, setSession, onOpenSchedule }: {
+export default function CatalogPanel({ active, section, session, restored, sessionError, setSession, onStudentGroup, studentSchedule }: {
   active: boolean; section: 'catalog' | 'planning' | 'student' | 'admin'; session: Session | null; restored: boolean; sessionError: string
-  setSession: (session: Session | null) => void; onOpenSchedule: (group?: string) => void
+  setSession: (session: Session | null) => void; onStudentGroup: (group: string | null) => void; studentSchedule: ReactNode
 }) {
   const student = session?.user.role === 'student'
   const teacher = session?.user.role === 'teacher'
@@ -209,7 +209,7 @@ export default function CatalogPanel({ active, section, session, restored, sessi
       {section !== 'admin' && <button type="button" disabled={busy} onClick={() => switchAuthMode(true)}>Регистрация студента</button>}
     </form> : <>
       <div className="toolbar"><p>{session.user.displayName} · {teacher ? 'Преподаватель' : session.user.role === 'admin' ? 'Администратор' : canEdit ? 'Диспетчер' : 'Студент'}</p><button onClick={signOut} disabled={busy}>Выйти</button></div>
-      {student && active && <StudentProfile key={session.user.id} displayName={session.user.displayName} token={session.token} onOpenSchedule={onOpenSchedule} />}
+      {student && active && <StudentProfile key={session.user.id} displayName={session.user.displayName} token={session.token} onStudentGroup={onStudentGroup} schedule={studentSchedule} />}
       {teacher && active && <TeacherHomework key={session.user.id} token={session.token} />}
       {session.user.role === 'admin' && active && section === 'admin' && <TeacherAdmin token={session.token} />}
       {canEdit && active && section === 'planning' && <PlanningPanel session={session} data={data} loadingCatalog={loading} onCatalogApplied={reload} />}

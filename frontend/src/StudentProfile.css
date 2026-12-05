@@ -68,3 +68,7 @@
 .homework-instructions { margin: .25rem 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .group-homework { border-inline-start: 4px solid #405aa9; }
 .homework-readonly { color: #4a5871; margin: .35rem 0 .7rem; font-size: .9em; }
+
+.student-schedule-link { display: inline-block; font-weight: 650; }
+.student-schedule-embedded { padding: clamp(.85rem, 2.2vw, 1.65rem); min-width: 0; }
+.student-schedule-embedded #schedule-heading { font-size: clamp(1.55rem, 3vw, 2rem); scroll-margin-top: 1rem; }
