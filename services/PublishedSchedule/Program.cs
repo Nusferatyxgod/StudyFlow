@@ -180,21 +180,41 @@ app.MapGet("/api/public/search",async Task<IResult> (HttpContext http,NpgsqlData
     await using var present=new NpgsqlCommand("SELECT EXISTS(SELECT 1 FROM public_snapshot WHERE singleton=true)",connection,tx);
     if((bool)(await present.ExecuteScalarAsync(ct))!)
     {
-        const string where="""
+        const string scope="""
             FROM public_search_lessons l WHERE ($1='' OR l.date_value >= $1) AND ($2='' OR l.date_value <= $2)
             AND (cardinality($3::text[])=0 OR EXISTS(SELECT 1 FROM public_search_resources r WHERE r.lesson_id=l.id AND r.kind=$4 AND r.name=ANY($3)))
-            AND ($5='' OR strpos(lower(l.subject),lower($5))>0 OR strpos(lower(l.teacher),lower($5))>0 OR strpos(lower(l.room),lower($5))>0
-              OR EXISTS(SELECT 1 FROM unnest(l.group_names) AS g(name) WHERE strpos(lower(g.name),lower($5))>0))
             """;
+        const string exact="""
+            AND (strpos(public_search_fold(l.subject),public_search_fold($5))>0 OR strpos(public_search_fold(l.teacher),public_search_fold($5))>0 OR strpos(public_search_fold(l.room),public_search_fold($5))>0
+                OR EXISTS(SELECT 1 FROM unnest(l.group_names) AS g(name) WHERE strpos(public_search_fold(g.name),public_search_fold($5))>0))
+            """;
+        const string indexedMatch="""
+            AND public_search_fields(l.subject,l.teacher,l.room,l.group_names)
+                LIKE ('%' || replace(replace(replace(public_search_fold($5),'!','!!'),'%','!%'),'_','!_') || '%') ESCAPE '!'
+            """;
+        const string shortMatch="""
+            AND strpos(public_search_fields(l.subject,l.teacher,l.room,l.group_names),public_search_fold($5))>0
+            """;
+        var withQuery = query.Length != 0;
+        var boundedDates = from.Length != 0 && to.Length != 0 &&
+            DateOnly.ParseExact(to,"yyyy-MM-dd").DayNumber - DateOnly.ParseExact(from,"yyyy-MM-dd").DayNumber <= 92;
+        // A short time window can use the existing date index without a second
+        // trigram scan. Keep the Unicode-aware per-field match on this path.
+        var filter = boundedDates ? exact : query.EnumerateRunes().Count() >= 3 ? indexedMatch : shortMatch;
+        // The newline separator can only participate in a false cross-field match
+        // when the query itself includes a newline. Validate those queries per field.
+        var where = scope + (withQuery ? " " + filter : "") + (!boundedDates && query.Contains('\n') ? " " + exact : "");
+        var offsetParameter = withQuery ? "$6" : "$5";
         void Filters(NpgsqlCommand command)
         {
             command.Parameters.AddWithValue(from);command.Parameters.AddWithValue(to);
             command.Parameters.AddWithValue(NpgsqlDbType.Array|NpgsqlDbType.Text,selected.ToArray());
-            command.Parameters.AddWithValue(kind);command.Parameters.AddWithValue(query);
+            command.Parameters.AddWithValue(kind);
+            if (withQuery) command.Parameters.AddWithValue(query);
         }
         await using var count=new NpgsqlCommand($"SELECT count(*) {where}",connection,tx);
         Filters(count);var total=(long)(await count.ExecuteScalarAsync(ct))!;
-        await using var indexed=new NpgsqlCommand($"SELECT l.payload::text {where} ORDER BY l.date_value,l.starts_at,l.id OFFSET $6 LIMIT 50",connection,tx);
+        await using var indexed=new NpgsqlCommand($"SELECT l.payload::text {where} ORDER BY l.date_value,l.starts_at,l.id OFFSET {offsetParameter} LIMIT 50",connection,tx);
         Filters(indexed);indexed.Parameters.AddWithValue((page-1)*50);
         await using var reader=await indexed.ExecuteReaderAsync(ct);var found=new List<PublicLesson>();
         while(await reader.ReadAsync(ct))found.Add(JsonSerializer.Deserialize<PublicLesson>(reader.GetString(0),json)!);
