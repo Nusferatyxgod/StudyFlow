@@ -6,31 +6,118 @@ import CatalogSearchPicker from './CatalogSearchPicker'
 
 type PublicPair = { id: number; subject: string; teacher: string; room: string; date: string; startsAt: string; endsAt: string; replacementStatus?: string }
 type Slot = Pick<PublicPair, 'date' | 'startsAt' | 'endsAt'>
+type PublicSelection = { revision: number; rows: PublicPair[] }
+type Operation = 'add' | 'remove' | 'swap'
+type Addition = Slot & { groupId: number; subjectId: number; teacherId: number; roomId: number; equipmentIds: number[] }
+type Change = { revision: number; operation: Operation; lessonId?: number; otherLessonId?: number; lesson?: Addition; allowUnknownCapacity?: boolean }
+const operationName = { add: 'Добавление пары', remove: 'Отмена пары', swap: 'Обмен двух пар' }
 const label = (slot: Slot) => `${slot.date.split('-').reverse().join('.')} · ${slot.startsAt}–${slot.endsAt}`
-export default function PublishedCorrectionPanel({ groups, session, onPublished }: {
-  groups: Data['groups']; session: Session; onPublished: () => void
+export default function PublishedCorrectionPanel({ data, session, onPublished }: {
+  data: Data; session: Session; onPublished: () => void
 }) {
+  const { groups } = data
   const [group, setGroup] = useState(0)
   const [day, setDay] = useState('')
-  const [selection, setSelection] = useState<{ revision: number; rows: PublicPair[] } | null>(null)
+  const [selection, setSelection] = useState<PublicSelection | null>(null)
   const [pair, setPair] = useState<PublicPair | null>(null)
   const [slot, setSlot] = useState<Slot | null>(null)
   const [preview, setPreview] = useState<{ warnings: string[] } | null>(null)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
+  const [operation, setOperation] = useState<Operation | null>(null)
+  const [addition, setAddition] = useState<Addition | null>(null)
+  const [allowUnknownCapacity, setAllowUnknownCapacity] = useState(false)
+  const [otherGroup, setOtherGroup] = useState(0)
+  const [otherDay, setOtherDay] = useState('')
+  const [otherRows, setOtherRows] = useState<PublicPair[] | null>(null)
+  const [otherPair, setOtherPair] = useState<PublicPair | null>(null)
+  const [ready, setReady] = useState<{ change: Change; warnings: string[] } | null>(null)
+  const eligibleTeachers = data.teachers.filter(teacher => teacher.subjectIds.includes(addition?.subjectId ?? 0))
+  const validAddition = !!(addition?.subjectId && addition.roomId && addition.date && addition.startsAt && addition.endsAt &&
+    addition.startsAt < addition.endsAt && eligibleTeachers.some(teacher => teacher.id === addition.teacherId))
+
+  function clearOther() { setOtherRows(null); setOtherPair(null); setReady(null) }
+  function clearEditor() {
+    setOperation(null); setAddition(null); setAllowUnknownCapacity(false); setPair(null); setSlot(null); setPreview(null); clearOther()
+  }
+  function clearSearch() { setSelection(null); clearEditor() }
+  async function findPairs(name: string, date: string, requiredRevision?: number): Promise<PublicSelection | null> {
+    const current = await api<{ revision: number }>('/api/public/version', { cache: 'no-store' })
+    if (!current.revision) return null
+    if (requiredRevision !== undefined && current.revision !== requiredRevision) {
+      throw new Error('Расписание обновилось. Снова найдите первую пару.')
+    }
+    const rows = await api<PublicPair[]>(`/api/public/schedule?group=${encodeURIComponent(name)}`, { cache: 'no-store' })
+    const last = await api<{ revision: number }>('/api/public/version', { cache: 'no-store' })
+    if (current.revision !== last.revision) throw new Error('Расписание обновилось. Повторите поиск пары.')
+    return { revision: last.revision, rows: rows.filter(row => row.date === date && row.replacementStatus !== 'cancelled') }
+  }
+  function beginChange(next: Operation, row?: PublicPair) {
+    clearEditor(); setError(''); setMessage(''); setOperation(next)
+    if (row) setPair(row)
+    if (next === 'add') setAddition({ groupId: group, subjectId: 0, teacherId: 0, roomId: 0,
+      date: day, startsAt: '09:00', endsAt: '10:30', equipmentIds: [] })
+    if (next === 'swap') {
+      setOtherGroup(group); setOtherDay(day)
+      setOtherRows(selection?.rows.filter(item => item.id !== row?.id) ?? null)
+    }
+  }
+  function editAddition(patch: Partial<Addition>) {
+    setAddition(current => current ? { ...current, ...patch } : null)
+    if ('roomId' in patch) setAllowUnknownCapacity(false)
+    setReady(null)
+  }
+  async function findOther(event: FormEvent) {
+    event.preventDefault()
+    const name = groups.find(item => item.id === otherGroup)?.name
+    if (!selection || !pair || !name || !otherDay || busy) return
+    setBusy(true); setError(''); clearOther()
+    try {
+      const result = await findPairs(name, otherDay, selection.revision)
+      if (!result) throw new Error('Опубликованное расписание недоступно. Снова найдите первую пару.')
+      setOtherRows(result.rows.filter(item => item.id !== pair.id))
+    } catch (e) { setError(errorMessage(e)) }
+    finally { setBusy(false) }
+  }
+  async function previewChange() {
+    if (!selection || busy || !operation) return
+    const base = { revision: selection.revision, operation }
+    const change: Change | null = operation === 'add'
+      ? validAddition && addition ? { ...base, lesson: addition, ...(allowUnknownCapacity ? { allowUnknownCapacity: true } : {}) } : null
+      : pair && operation === 'remove' ? { ...base, lessonId: pair.id }
+      : pair && otherPair && pair.id !== otherPair.id ? { ...base, lessonId: pair.id, otherLessonId: otherPair.id } : null
+    if (!change) return
+    setBusy(true); setError(''); setMessage(''); setReady(null)
+    try {
+      const result = await api<{ revision: number; warnings: string[] }>('/api/planning/published-changes/preview',
+        { method: 'POST', body: JSON.stringify(change) }, session.token)
+      if (result.revision !== change.revision) throw new Error('Расписание обновилось. Повторите поиск.')
+      setReady({ change, warnings: result.warnings })
+    } catch (e) { setError(errorMessage(e)) }
+    finally { setBusy(false) }
+  }
+  async function confirmChange() {
+    if (!ready || busy) return
+    setBusy(true); setError(''); setMessage('')
+    try {
+      const result = await api<{ revision: number; message: string }>('/api/planning/published-changes/confirm',
+        { method: 'POST', body: JSON.stringify(ready.change) }, session.token)
+      setMessage(result.message)
+      clearSearch()
+      onPublished()
+    } catch (e) { setError(errorMessage(e)); setReady(null) }
+    finally { setBusy(false) }
+  }
   async function load(event: FormEvent) {
     event.preventDefault()
     const name = groups.find(item => item.id === group)?.name
     if (!name || !day) return
-    setBusy(true); setError(''); setMessage(''); setSelection(null); setPair(null); setSlot(null); setPreview(null)
+    setBusy(true); setError(''); setMessage(''); clearSearch()
     try {
-      const first = await api<{ revision: number }>('/api/public/version', { cache: 'no-store' })
-      if (!first.revision) { setMessage('Опубликованного расписания пока нет.'); return }
-      const rows = await api<PublicPair[]>(`/api/public/schedule?group=${encodeURIComponent(name)}`, { cache: 'no-store' })
-      const last = await api<{ revision: number }>('/api/public/version', { cache: 'no-store' })
-      if (first.revision !== last.revision) { setError('Расписание обновилось. Повторите поиск пары.'); return }
-      setSelection({ revision: last.revision, rows: rows.filter(row => row.date === day && row.replacementStatus !== 'cancelled') })
+      const result = await findPairs(name, day)
+      if (result) setSelection(result)
+      else setMessage('Опубликованного расписания пока нет.')
     } catch (e) { setError(errorMessage(e)) }
     finally { setBusy(false) }
   }
@@ -60,26 +147,29 @@ export default function PublishedCorrectionPanel({ groups, session, onPublished 
   }
   function change(slot: Slot) { setSlot(slot); setPreview(null) }
   return <details className="card planning-option" id="published-correction">
-    <summary><span className="option-copy"><strong>Перенести опубликованную пару</strong><small>Поменяйте дату или время одной пары без пересчёта.</small></span></summary>
+    <summary><span className="option-copy"><strong>Перенести опубликованную пару</strong><small>Перенос, добавление, отмена и обмен пар без пересчёта.</small></span></summary>
     <p>Найдите пару по группе и дате. Изменение увидят студенты только после подтверждения.</p>
     <form onSubmit={load}>
       <CatalogSearchPicker id="published-group" label="Группа опубликованной пары" value={group} options={groups} disabled={busy}
-        placeholder="Введите название группы" onChange={value => { setGroup(value); setSelection(null); setPair(null); setPreview(null) }} />
+        placeholder="Введите название группы" onChange={value => { setGroup(value); clearSearch() }} />
       <label htmlFor="published-date">Текущая дата пары</label>
       <input id="published-date" type="date" value={day} min="2000-01-01" max="2100-12-31" required disabled={busy}
-        onChange={e => { setDay(e.target.value); setSelection(null); setPair(null); setPreview(null) }} />
+        onChange={e => { setDay(e.target.value); clearSearch() }} />
       <button type="submit" disabled={!group || !day || busy}>Найти пары</button>
     </form>
     {error && <p role="alert" className="error">{error}</p>}
     <p role="status">{busy ? 'Проверяю расписание…' : message}</p>
+    {selection && <button type="button" disabled={busy} onClick={() => beginChange('add')}>Добавить пару на эту дату</button>}
     {selection && (selection.rows.length === 0 ? <p>У этой группы на выбранную дату нет опубликованных пар.</p> :
       <ul className="catalog-list">{selection.rows.map(row => <li className="card" key={row.id}>
         <strong>{row.subject}</strong><p>{label(row)} · {row.teacher || 'Преподаватель не указан'} · {row.room || 'Аудитория не указана'}</p>
         <button type="button" disabled={busy} onClick={() => {
-          setPair(row); setSlot({ date: row.date, startsAt: row.startsAt, endsAt: row.endsAt }); setPreview(null); setError('')
+          clearEditor(); setMessage(''); setPair(row); setSlot({ date: row.date, startsAt: row.startsAt, endsAt: row.endsAt }); setPreview(null); setError('')
         }}>Перенести пару</button>
+        <button type="button" disabled={busy} onClick={() => beginChange('remove', row)}>Отменить пару</button>
+        <button type="button" disabled={busy} onClick={() => beginChange('swap', row)}>Обменять с другой парой</button>
       </li>)}</ul>)}
-    {pair && slot && <form className="card" onSubmit={check}>
+    {!operation && pair && slot && <form className="card" onSubmit={check}>
       <h3>{pair.subject}</h3>
       <label htmlFor="published-new-date">Новая дата</label><input id="published-new-date" type="date" required min="2000-01-01" max="2100-12-31" value={slot.date} disabled={busy} onChange={e => change({ ...slot, date: e.target.value })} />
       <label htmlFor="published-new-start">Новое начало</label><input id="published-new-start" type="time" required value={slot.startsAt} disabled={busy} onChange={e => change({ ...slot, startsAt: e.target.value })} />
@@ -92,5 +182,66 @@ export default function PublishedCorrectionPanel({ groups, session, onPublished 
         <button type="button" disabled={busy} onClick={() => void publish()}>Опубликовать перенос одной пары</button>
       </div>}
     </form>}
+    {operation && <section className="card" aria-labelledby="published-operation-title">
+      <h3 id="published-operation-title">{operationName[operation]}</h3>
+      {pair && <p>Пара: {pair.subject} · {label(pair)} · {pair.room || 'Аудитория не указана'}</p>}
+      {operation === 'add' && addition && <fieldset disabled={busy}>
+        <legend>Для группы {groups.find(item => item.id === addition.groupId)?.name}</legend>
+        <CatalogSearchPicker id="published-add-subject" label="Дисциплина добавляемой пары" value={addition.subjectId}
+          options={data.subjects} placeholder="Введите название или код" onChange={subjectId => {
+            if (subjectId !== addition.subjectId) editAddition({ subjectId, teacherId: 0 })
+          }} />
+        <CatalogSearchPicker id="published-add-teacher" label="Преподаватель добавляемой пары" value={addition.teacherId}
+          options={eligibleTeachers} disabled={!addition.subjectId} placeholder={addition.subjectId ? 'Введите фамилию' : 'Сначала выберите дисциплину'}
+          onChange={teacherId => editAddition({ teacherId })} />
+        {!!addition.subjectId && !eligibleTeachers.length && <p>Нет преподавателей, закреплённых за дисциплиной. Добавьте назначение в <a href="/catalog" target="_blank" rel="noopener noreferrer">справочниках</a>.</p>}
+        <CatalogSearchPicker id="published-add-room" label="Аудитория добавляемой пары" value={addition.roomId}
+          options={data.rooms} placeholder="Введите номер или название" onChange={roomId => editAddition({ roomId })} />
+        <label htmlFor="published-add-date">Дата добавляемой пары</label>
+        <input id="published-add-date" type="date" min="2000-01-01" max="2100-12-31" required value={addition.date}
+          onChange={e => editAddition({ date: e.target.value })} />
+        <label htmlFor="published-add-start">Начало добавляемой пары</label>
+        <input id="published-add-start" type="time" required value={addition.startsAt} onChange={e => editAddition({ startsAt: e.target.value })} />
+        <label htmlFor="published-add-end">Окончание добавляемой пары</label>
+        <input id="published-add-end" type="time" required value={addition.endsAt} onChange={e => editAddition({ endsAt: e.target.value })} />
+        <label className="check"><input type="checkbox" checked={allowUnknownCapacity} aria-describedby="published-add-capacity-help"
+          onChange={event => { setAllowUnknownCapacity(event.target.checked); setReady(null) }} />
+          Если вместимость или размер группы неизвестны, подтверждаю: я проверил, что мест хватит.</label>
+        <p id="published-add-capacity-help">Если по известным данным мест не хватает, добавить пару нельзя. Проверка оборудования не меняется.</p>
+        <fieldset><legend>Оборудование добавляемой пары</legend>
+          {!data.equipment.length && <p>В справочнике пока нет оборудования. Если оно нужно, сначала добавьте его в справочники.</p>}
+          {data.equipment.map(item => <label className="check" key={item.id}><input type="checkbox" checked={addition.equipmentIds.includes(item.id)}
+            onChange={() => editAddition({ equipmentIds: addition.equipmentIds.includes(item.id) ? addition.equipmentIds.filter(id => id !== item.id) : [...addition.equipmentIds, item.id] })} />{item.name}</label>)}
+        </fieldset>
+      </fieldset>}
+      {operation === 'swap' && <div>
+        <form onSubmit={findOther}>
+          <CatalogSearchPicker id="published-swap-group" label="Группа второй пары" value={otherGroup} options={groups} disabled={busy}
+            placeholder="Введите название группы" onChange={id => { setOtherGroup(id); clearOther() }} />
+          <label htmlFor="published-swap-date">Дата второй пары</label>
+          <input id="published-swap-date" type="date" min="2000-01-01" max="2100-12-31" required disabled={busy} value={otherDay}
+            onChange={e => { setOtherDay(e.target.value); clearOther() }} />
+          <button type="submit" disabled={!otherGroup || !otherDay || busy}>Найти вторую пару</button>
+        </form>
+        {otherRows && (otherRows.length ? <ul className="catalog-list">{otherRows.map(row => <li className="card" key={row.id}>
+          <strong>{row.subject}</strong><p>{label(row)} · {row.teacher || 'Преподаватель не указан'} · {row.room || 'Аудитория не указана'}</p>
+          <button type="button" disabled={busy} aria-pressed={otherPair?.id === row.id}
+            onClick={() => { setOtherPair(row); setReady(null) }}>Выбрать второй: {row.subject} · {row.startsAt}</button>
+        </li>)}</ul> : <p>На эту дату нет другой опубликованной пары.</p>)}
+      </div>}
+      <div className="actions">
+        <button type="button" disabled={busy || !!ready || (operation === 'swap' && !otherPair) || (operation === 'add' && !validAddition)}
+          onClick={() => void previewChange()}>Посмотреть: {operationName[operation].toLocaleLowerCase('ru')}</button>
+        <button type="button" disabled={busy} onClick={() => { clearEditor(); setError('') }}>Не менять расписание</button>
+      </div>
+      {ready && <div role="group" aria-label="Подтверждение точечной правки">
+        {operation === 'add' && addition && <p>Будет добавлена пара: {data.subjects.find(x => x.id === addition.subjectId)?.name} · {label(addition)} · {data.rooms.find(x => x.id === addition.roomId)?.name}.</p>}
+        {operation === 'remove' && pair && <p>В расписании будет отменена только эта пара: {pair.subject} · {label(pair)}.</p>}
+        {operation === 'swap' && pair && otherPair && <><p>{pair.subject}: {label(pair)} → {label(otherPair)}.</p><p>{otherPair.subject}: {label(otherPair)} → {label(pair)}.</p></>}
+        <p>Другие пары останутся без изменений.</p>
+        {ready.warnings.map(warning => <p role="note" key={warning}>{warning}</p>)}
+        <button type="button" disabled={busy} onClick={() => void confirmChange()}>Подтвердить: {operationName[operation].toLocaleLowerCase('ru')}</button>
+      </div>}
+    </section>}
   </details>
 }

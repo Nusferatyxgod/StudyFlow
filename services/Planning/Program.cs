@@ -74,6 +74,8 @@ routes.MapGet("/publications",async (PlanningStore store,CancellationToken ct)=>
 routes.MapPost("/publish",(PlanningStore store,HttpContext http,CancellationToken ct)=>store.Publish(http,ct));
 routes.MapPut("/published-lessons/{id:int}/move",(int id,PublishedMove input,PublishedCorrection correction,HttpContext http,CancellationToken ct)=>correction.Move(id,input,false,http,ct));
 routes.MapPost("/published-lessons/{id:int}/move-preview",(int id,PublishedMove input,PublishedCorrection correction,HttpContext http,CancellationToken ct)=>correction.Move(id,input,true,http,ct));
+routes.MapPost("/published-changes/preview",(PublishedChange input,PublishedCorrection correction,HttpContext http,CancellationToken ct)=>correction.Change(input,true,http,ct));
+routes.MapPost("/published-changes/confirm",(PublishedChange input,PublishedCorrection correction,HttpContext http,CancellationToken ct)=>correction.Change(input,false,http,ct));
 routes.MapPost("/publications/{revision:long}/retry",(long revision,PlanningStore store,CancellationToken ct)=>store.Retry(revision,ct));
 routes.MapPost("/imports/preview",()=>Results.Json(new { message="Загрузка ZIP удалена. Выберите папку JSON в планировании." },statusCode:410));
 routes.MapPost("/imports/excel/inspect",(ImportStore store,HttpContext http,CancellationToken ct)=>store.ExcelInspect(http,ct));

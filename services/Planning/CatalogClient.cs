@@ -13,14 +13,14 @@ sealed class CatalogClient(IHttpClientFactory clients)
         return await response.Content.ReadFromJsonAsync<Dictionary<string,CatalogItem[]>>(ct)
             ?? throw new HttpRequestException("Empty catalogue snapshot");
     }
-    public static string? Validate(LessonInput input,Dictionary<string,CatalogItem[]> data)
+    public static string? Validate(LessonInput input,Dictionary<string,CatalogItem[]> data,bool allowUnknownCapacity=false)
     {
         CatalogItem? Find(string kind,int id)=>data[kind].FirstOrDefault(x=>x.Id==id);
         var group=Find("groups",input.GroupId); var teacher=Find("teachers",input.TeacherId);
         var subject=Find("subjects",input.SubjectId); var room=Find("rooms",input.RoomId);
         if(group is null || teacher is null || subject is null || room is null) return "Связанная запись удалена или не существует. Обновите справочники.";
         if(!teacher.SubjectIds.Contains(input.SubjectId)) return "Преподаватель не ведёт выбранную дисциплину.";
-        if(room.Capacity is null || group.StudentCount is null) return "Вместимость аудитории или численность группы неизвестна. Проверка вместимости невозможна; уточните справочники.";
+        if(!allowUnknownCapacity && (room.Capacity is null || group.StudentCount is null)) return "Вместимость аудитории или численность группы неизвестна. Проверка вместимости невозможна; уточните справочники.";
         if(room.Capacity<group.StudentCount) return "В аудитории недостаточно мест для группы.";
         if((input.EquipmentIds?.Length??0)>0 && !room.EquipmentKnown) return "Оснащение аудитории неизвестно. Уточните его перед проверкой требований к оборудованию.";
         if((input.EquipmentIds??[]).Any(id=>Find("equipment",id) is null || !room.EquipmentIds.Contains(id))) return "В аудитории нет необходимого оборудования.";
