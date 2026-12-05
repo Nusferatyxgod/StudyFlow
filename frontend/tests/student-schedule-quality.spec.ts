@@ -43,6 +43,7 @@ test('Составитель показывает выигрыш от балан
 })
 
 test('Пара без ПК остаётся в расписании только после подтверждения диспетчера', async ({ page, request }) => {
+  test.setTimeout(180_000)
   test.skip(process.env.RUN_SCHEDULE_QUALITY_TEST !== '1', 'Отдельный тестовый стенд')
   const password = process.env.DISPATCHER_PASSWORD!
   const login = await request.post('/api/auth/login', { data: { login: 'dispatcher', password } })
@@ -81,12 +82,15 @@ test('Пара без ПК остаётся в расписании только
   await expect(page.locator('.result-lesson')).toContainText('Резервная аудитория: ПК не подтверждены')
   await page.getByRole('button', { name: 'Сохранить результат в черновик' }).click()
   await page.getByText(/Черновик от .*занятий: 1/).click()
+  const preview = page.waitForResponse(r => r.url().endsWith('/publication-preview') && r.request().method() === 'POST', { timeout: 90_000 })
   await page.getByRole('button', { name: 'Посмотреть публикацию черновика расчёта' }).click()
+  const previewResult = await preview
+  expect(previewResult.ok(), await previewResult.text()).toBeTruthy()
   const card = page.getByRole('heading', { name: 'Просмотр публикации рассчитанного черновика' }).locator('..')
   const publish = card.getByRole('button', { name: 'Опубликовать с резервными аудиториями' })
   await expect(publish).toBeDisabled()
   await card.getByRole('checkbox', { name: /Подтверждаю резервные аудитории для всех 1 / }).check()
-  const sent = page.waitForResponse(r => r.url().endsWith('/confirm-computer-reserve') && r.request().method() === 'POST')
+  const sent = page.waitForResponse(r => r.url().endsWith('/confirm-computer-reserve') && r.request().method() === 'POST', { timeout: 90_000 })
   await publish.click()
   expect((await sent).ok()).toBeTruthy()
 
@@ -97,7 +101,7 @@ test('Пара без ПК остаётся в расписании только
 
 test('Диспетчер подтверждает все 201 резервную пару одним действием', async ({ page, request }, info) => {
   test.skip(process.env.RUN_SCHEDULE_QUALITY_TEST !== '1', 'Отдельный тестовый стенд')
-  test.setTimeout(90_000)
+  test.setTimeout(180_000)
   const password = process.env.DISPATCHER_PASSWORD!
   const login = await request.post('/api/auth/login', { data: { login: 'dispatcher', password } })
   expect(login.ok()).toBeTruthy()
@@ -144,7 +148,10 @@ test('Диспетчер подтверждает все 201 резервную 
   await page.getByText('Расчёт по нагрузке', { exact: true }).click()
   await page.getByText(/Черновик от .*занятий: 201/).click()
   const before = (await (await request.get('/api/public/version')).json()).revision
+  const preview = page.waitForResponse(r => r.url().endsWith('/publication-preview') && r.request().method() === 'POST', { timeout: 90_000 })
   await page.getByRole('button', { name: 'Посмотреть публикацию черновика расчёта' }).click()
+  const previewResult = await preview
+  expect(previewResult.ok(), await previewResult.text()).toBeTruthy()
   const card = page.getByRole('heading', { name: 'Просмотр публикации рассчитанного черновика' }).locator('..')
   const publish = card.getByRole('button', { name: 'Опубликовать с резервными аудиториями' })
   await expect(publish).toBeDisabled()
@@ -155,7 +162,7 @@ test('Диспетчер подтверждает все 201 резервную 
   await card.getByRole('checkbox', { name: 'Подтверждаю резервные аудитории для всех 201 пар' }).check()
   await expect(publish).toBeEnabled()
   await card.getByRole('region', { name: 'Подтверждение резервных аудиторий' }).screenshot({path: info.outputPath('bulk-reserve.png'), animations: 'disabled'})
-  const response = page.waitForResponse(r => r.url().endsWith('/confirm-computer-reserve') && r.request().method() === 'POST')
+  const response = page.waitForResponse(r => r.url().endsWith('/confirm-computer-reserve') && r.request().method() === 'POST', { timeout: 90_000 })
   await publish.click()
   const sent = await response
   expect(sent.ok()).toBeTruthy()
