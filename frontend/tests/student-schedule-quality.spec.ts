@@ -81,7 +81,7 @@ test('Пара без ПК остаётся в расписании только
   await page.getByRole('button', { name: 'Рассчитать предварительно', exact: true }).click()
   await expect(page.locator('.result-lesson')).toContainText('Резервная аудитория: ПК не подтверждены')
   await page.getByRole('button', { name: 'Сохранить результат в черновик' }).click()
-  await page.getByText(/Черновик от .*занятий: 1$/).first().click()
+  await page.getByText(/Черновик от .*занятий: 1$/).locator('..').filter({ hasText: tag }).locator('summary').click()
   const preview = page.waitForResponse(r => r.url().endsWith('/publication-preview') && r.request().method() === 'POST', { timeout: 90_000 })
   await page.getByRole('button', { name: 'Посмотреть публикацию черновика расчёта' }).click()
   const previewResult = await preview
@@ -146,7 +146,7 @@ test('Диспетчер подтверждает все 201 резервную 
   await page.getByLabel('Пароль', { exact: true }).fill(password)
   await page.getByRole('button', { name: 'Войти', exact: true }).click()
   await page.getByText('Расчёт по нагрузке', { exact: true }).click()
-  await page.getByText(/Черновик от .*занятий: 201$/).first().click()
+  await page.getByText(/Черновик от .*занятий: 201$/).locator('..').filter({ hasText: tag }).locator('summary').click()
   const before = (await (await request.get('/api/public/version')).json()).revision
   const preview = page.waitForResponse(r => r.url().endsWith('/publication-preview') && r.request().method() === 'POST', { timeout: 90_000 })
   await page.getByRole('button', { name: 'Посмотреть публикацию черновика расчёта' }).click()
