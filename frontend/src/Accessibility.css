@@ -83,6 +83,7 @@
 :root[data-sf-theme='dark'] .app :is(h1, h2, h3, h4, legend) { color: var(--sf-title) !important; }
 :root[data-sf-theme='dark'] .app :is(.intro-copy, .section-kicker, .student-empty, .filter-help, .lesson-time, .student-calendar__month-grid > span, .range-calendar__info small, .radar-task__title span, .range-calendar__trigger small) { color: var(--sf-muted) !important; }
 :root[data-sf-theme='dark'] .app :is(a, .lesson-day__flag) { color: var(--sf-accent) !important; }
+:root[data-sf-theme='dark'] .app .option-icon { background: var(--sf-active); color: var(--sf-title) !important; }
 :root[data-sf-theme='dark'] .app :is(.site-header, .filter-panel, .schedule-results, .card, .student-profile, .student-pane, dialog, .intro-aside, .skip, .result-day, .result-filter, .calculation-stage, .calculation-trace li, .planning-steps > div, .cwm, .cwm-sidebar, .cwm-inspector, .cwm-body, .cwm-day, .cwm-calendar, .cwm-search__field, .student-calendar__month, .range-calendar__month) {
   background: var(--sf-surface) !important; border-color: var(--sf-border) !important; color: var(--sf-text) !important;
 }

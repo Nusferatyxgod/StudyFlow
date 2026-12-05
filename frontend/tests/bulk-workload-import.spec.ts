@@ -92,3 +92,38 @@ test('строка с проблемой указывает точное мес�
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(393)
   expect(counts().applyCalls).toBe(0)
 })
+
+for (const colorScheme of ['light', 'dark'] as const) {
+  test(`импорт нагрузки читается в теме ${colorScheme}, включая ошибки и статус`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' })
+    await page.setViewportSize({ width: colorScheme === 'dark' ? 393 : 1366, height: 900 })
+    await showImporter(page, true)
+    await expect(page.locator('html')).toHaveAttribute('data-sf-theme', colorScheme)
+    const panel = page.locator('.bulk-workload')
+    await expect(panel).toBeVisible()
+    await page.getByRole('button', { name: 'Проверить файл нагрузки' }).click()
+    await expect(panel.locator('.bulk-workload__invalid')).toBeVisible()
+    await expect(panel.locator('.bulk-workload__stats span').first()).toBeVisible()
+    const ratios = await panel.evaluate(element => {
+      function luminance(color: string) {
+        const [r, g, b] = Array.from(color.matchAll(/[\d.]+/g), match => Number(match[0]) / 255)
+          .map(c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+      }
+      return [
+        ['summary strong', '.bulk-workload'],
+        ['summary small', '.bulk-workload'],
+        ['.bulk-workload__body a', '.bulk-workload'],
+        ['.bulk-workload__period label', '.bulk-workload'],
+        ['thead th', 'thead'],
+        ['.bulk-workload__invalid td', '.bulk-workload__invalid'],
+        ['.bulk-workload__stats span', '.bulk-workload__stats span'],
+      ].map(([text, surface]) => {
+        const fg = luminance(getComputedStyle(element.querySelector(text)!).color)
+        const bg = luminance(getComputedStyle(element.closest(surface) ?? element.querySelector(surface)!).backgroundColor)
+        return { text, contrast: (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05) }
+      })
+    })
+    for (const { text, contrast } of ratios) expect(contrast, text).toBeGreaterThanOrEqual(4.5)
+  })
+}
