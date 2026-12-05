@@ -25,10 +25,10 @@ type QualityScore = { penalty: number; late: number; saturdays: number; windows:
 export type Result = { fallbackReport?: { placed: number; candidatesChecked: number; elapsedMs: number; limitReached: boolean } | null; qualityReport?: { before: QualityScore; after: QualityScore; moves: number; pairedMoves?: number; candidatesChecked: number; elapsedMs: number; limitReached: boolean } | null; calculationId: string; searchMethod: 'sequential' | 'cp-sat' | 'checkpoint' | 'partitioned'; spreadAcrossDays: boolean; spreadGroupDays: boolean; minimizeGroupGaps: boolean; preferEarlier: boolean; searchReport: { attempted: boolean; limitReached: boolean; diagnostics: { earlyChecks: number; candidatesChecked: number; candidatesAccepted: number; outcome: string } | null; initialPlaced: number | null; resultPlaced: number; initialNewDays: number | null; resultNewDays: number | null; initialGroupDays: number | null; resultGroupDays: number | null; initialGaps: number | null; resultGaps: number | null; initialStartMinutes: number | null; resultStartMinutes: number | null } | null; partitionReport?: { parts: number; repairAttempts: number; repairImprovements: number; elapsedMs: number; budgetExhausted: boolean }; placed: Lesson[]; weekCoverage?: WorkloadWeekCoverage[]; unplaced: UnplacedWorkload[]; alreadyScheduled: { workloadId: number; count: number; target: number }[]; warnings: string[]; notice: string }
 export type GeneratedDraft = { id: string; calendarId?: number; version: number; createdAt: string; lessons: Lesson[]; removedLessons: Lesson[] }
 type Edit = { draftId: string; workloadId: number; number: number; version: number; date: string; startsAt: string; endsAt: string; teacherId: number; roomId: number }
-type PublicRow = { id: number; date: string; startsAt: string; endsAt: string; subject: string; teacher: string; room: string; weekType?: string | null; participants: { group: string; subgroup: number }[] }
+type PublicRow = { id: number; date: string; startsAt: string; endsAt: string; subject: string; teacher: string; room: string; replacementStatus?: string | null; weekType?: string | null; participants: { group: string; subgroup: number }[] }
 type PublicationException = { workloadId: number; number: number; subject: string; date: string; startsAt: string; endsAt: string; reasons: string[] }
 const exceptionKey = (lesson: { workloadId: number; number: number }) => `${lesson.workloadId}:${lesson.number}`
-type PublicationPlan = { draftId: string; id: string; baseRevision: number; added: number; updated: number; removed: number; selection: { workloadId: number; number: number }[] | null; lessons: PublicRow[]; removedLessons: PublicRow[]; exceptions?: PublicationException[] }
+type PublicationPlan = { draftId: string; id: string; baseRevision: number; added: number; updated: number; removed: number; selection: { workloadId: number; number: number }[] | null; lessons: PublicRow[]; removedLessons: PublicRow[]; computerReserveApprovalCount?: number; exceptions?: PublicationException[] }
 type SelectedLesson = { draftId: string; workloadId: number; number: number }
 function averageStart(sum: number | null, count: number | null) {
   if (sum === null || count === null || count === 0) return 'нет занятий'
@@ -76,7 +76,13 @@ export default function WorkloadCalculationPanel({ session, data, workloadRevisi
   const [publication, setPublication] = useState<PublicationPlan | null>(null)
   const [approvedExceptions, setApprovedExceptions] = useState<string[]>([])
   const publicationExceptions = publication?.exceptions ?? []
-  const allExceptionsApproved = publicationExceptions.length <= 200 && publicationExceptions.every(row => approvedExceptions.includes(exceptionKey(row)))
+  const [approvedComputerReserve, setApprovedComputerReserve] = useState(false)
+  const [publicationPage, setPublicationPage] = useState(1)
+  const reserveCount = publication?.computerReserveApprovalCount ?? 0
+  const bulkComputerReserve = reserveCount > 200 && reserveCount === publicationExceptions.length
+  const allExceptionsApproved = bulkComputerReserve ? approvedComputerReserve :
+    publicationExceptions.length <= 200 && publicationExceptions.every(row => approvedExceptions.includes(exceptionKey(row)))
+  const publicationPageCount = Math.max(1, Math.ceil((publication?.lessons.length ?? 0) / 25))
   const [editing, setEditing] = useState<Edit | null>(null)
   const [selectedLessons, setSelectedLessons] = useState<SelectedLesson[]>([])
   const [removing, setRemoving] = useState<Edit | null>(null)
@@ -149,7 +155,7 @@ export default function WorkloadCalculationPanel({ session, data, workloadRevisi
     catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
   }
   async function previewPublication(draftId: string, selectedOnly = false) {
-    setBusy(true); setError(''); setMessage(''); setPublication(null); setApprovedExceptions([])
+    setBusy(true); setError(''); setMessage(''); setPublication(null); setApprovedExceptions([]); setApprovedComputerReserve(false); setPublicationPage(1)
     const lessons = selectedLessons.filter(item => item.draftId === draftId).map(({ workloadId, number }) => ({ workloadId, number }))
     try { const plan = await api<Omit<PublicationPlan, 'draftId'>>(`/api/planning/generated-drafts/${draftId}/publication-preview${selectedOnly ? '-selected' : ''}`, { method: 'POST', ...(selectedOnly ? { body: JSON.stringify({ lessons }) } : {}) }, session.token); setPublication({ ...plan, draftId }) }
     catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
@@ -160,8 +166,10 @@ export default function WorkloadCalculationPanel({ session, data, workloadRevisi
     const exceptions = publicationExceptions.map(({ workloadId, number }) => ({ workloadId, number }))
     const path = `/api/planning/generated-drafts/${publication.draftId}/publication-plans/${publication.id}/confirm`
     try {
-      const result = await api<{ message: string }>(path + (exceptions.length ? '-exceptions' : ''), {
-        method: 'POST', ...(exceptions.length ? { body: JSON.stringify({ lessons: exceptions }) } : {}),
+      const result = await api<{ message: string }>(path + (bulkComputerReserve ? '-computer-reserve' : exceptions.length ? '-exceptions' : ''), {
+        method: 'POST',
+        ...(bulkComputerReserve ? { body: JSON.stringify({ expectedCount: reserveCount }) } :
+          exceptions.length ? { body: JSON.stringify({ lessons: exceptions }) } : {}),
       }, session.token)
       setMessage([result.message, ...(exceptions.length ? [`Опубликовано исключений: ${exceptions.length}.`] : [])].join(' '))
       setPublication(null); setApprovedExceptions([])
@@ -417,13 +425,21 @@ export default function WorkloadCalculationPanel({ session, data, workloadRevisi
       <button type="submit">Сохранить рассчитанное занятие</button> <button type="button" onClick={() => setEditing(null)}>Отменить изменение рассчитанного занятия</button>
     </fieldset></form>}
     {publication && <div className="card"><h3>Просмотр публикации рассчитанного черновика</h3><p>{publication.selection ? `Выбрано пар: ${publication.selection.length}.` : 'Публикуется весь черновик.'} Будет добавлено: {publication.added}; обновлено: {publication.updated}; удалено: {publication.removed}. Остальные опубликованные занятия сохраняются. Исходная публичная версия: {publication.baseRevision}.</p>
-      <ul>{publication.lessons.map(lesson => <li key={lesson.id}>{lesson.date} {lesson.startsAt.slice(0, 5)}–{lesson.endsAt.slice(0, 5)} · {lesson.subject} · тип недели: {lesson.weekType ?? 'не указан'} · {lesson.participants.map(p => `${p.group}${p.subgroup ? `, подгруппа ${p.subgroup}` : ''}`).join('; ')} · {lesson.teacher} · {lesson.room}</li>)}</ul>
+      {bulkComputerReserve && <section aria-label="Подтверждение резервных аудиторий"><fieldset className="draft-day__warning" disabled={busy}>
+        <legend>Резервные аудитории без подтверждённых ПК</legend>
+        <p>Резервных пар: {reserveCount}. Они останутся в расписании с отметкой для студентов. Занятость, доступность и остальные требования проверяются повторно.</p>
+        <label className="check"><input type="checkbox" checked={approvedComputerReserve} onChange={event => setApprovedComputerReserve(event.currentTarget.checked)} />Подтверждаю резервные аудитории для всех {reserveCount} пар</label>
+      </fieldset>
+        <div className="actions"><button disabled={busy || !allExceptionsApproved} onClick={() => void publish()}>Опубликовать с резервными аудиториями</button><button disabled={busy} onClick={() => setPublication(null)}>Отменить просмотр публикации</button></div>
+      </section>}
+      <ul>{publication.lessons.slice((publicationPage - 1) * 25, publicationPage * 25).map(lesson => <li key={lesson.id}>{lesson.date} {lesson.startsAt.slice(0, 5)}–{lesson.endsAt.slice(0, 5)} · {lesson.subject} · тип недели: {lesson.weekType ?? 'не указан'} · {lesson.participants.map(p => `${p.group}${p.subgroup ? `, подгруппа ${p.subgroup}` : ''}`).join('; ')} · {lesson.teacher} · {lesson.room}{lesson.replacementStatus === 'computer-room-fallback' && <strong> · ПК не подтверждены</strong>}</li>)}</ul>
+      {publicationPageCount > 1 && <div className="actions"><span>Страница публикации {publicationPage} из {publicationPageCount}</span><button disabled={busy || publicationPage <= 1} onClick={() => setPublicationPage(publicationPage - 1)}>Предыдущие пары публикации</button><button disabled={busy || publicationPage >= publicationPageCount} onClick={() => setPublicationPage(publicationPage + 1)}>Следующие пары публикации</button></div>}
       {!!publication.removedLessons.length && <><h4>Будут удалены из публикации</h4><ul>{publication.removedLessons.map(lesson => <li key={lesson.id}>{lesson.date} {lesson.startsAt.slice(0, 5)}–{lesson.endsAt.slice(0, 5)} · {lesson.subject} · {lesson.teacher} · {lesson.room}</li>)}</ul></>}
-      {!!publicationExceptions.length && <fieldset className="draft-day__warning" disabled={busy}>
+      {!bulkComputerReserve && !!publicationExceptions.length && <fieldset className="draft-day__warning" disabled={busy}>
         <legend>Пары с исключениями</legend>
         <p>Отметьте каждую пару, которую хотите показать студентам несмотря на указанное исключение. Резервный кабинет не разрешает накладки и не отменяет проверку остальных требований. Чтобы исключить пару из публикации, вернитесь к черновику и выберите нужные занятия.</p>
         {publicationExceptions.length > 200 && <p>Выберите для отдельной публикации не больше 200 пар.</p>}
-        {publicationExceptions.map(row => {
+        {publicationExceptions.length <= 200 && publicationExceptions.map(row => {
           const key = exceptionKey(row)
           return <div key={key}>
             <label className="check"><input type="checkbox" checked={approvedExceptions.includes(key)} onChange={event => {
@@ -434,7 +450,7 @@ export default function WorkloadCalculationPanel({ session, data, workloadRevisi
           </div>
         })}
       </fieldset>}
-      <button disabled={busy || !allExceptionsApproved} onClick={() => void publish()}>{publicationExceptions.length ? 'Опубликовать с исключениями' : 'Подтвердить публикацию рассчитанного черновика'}</button> <button disabled={busy} onClick={() => setPublication(null)}>Отменить просмотр публикации</button>
+      {!bulkComputerReserve && <><button disabled={busy || !allExceptionsApproved} onClick={() => void publish()}>{publicationExceptions.length ? 'Опубликовать с исключениями' : 'Подтвердить публикацию рассчитанного черновика'}</button> <button disabled={busy} onClick={() => setPublication(null)}>Отменить просмотр публикации</button></>}
     </div>}
     {deleting && <div className="card"><p>Удалить выбранный черновик расчёта и освободить его ресурсы? Публичное расписание не изменится.</p><button disabled={busy} onClick={() => void removeDraft()}>Подтвердить удаление черновика расчёта</button> <button disabled={busy} onClick={() => setDeleting(null)}>Отмена</button></div>}
   </details>

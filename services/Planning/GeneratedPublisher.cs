@@ -7,6 +7,7 @@ record GeneratedLessonKey(int WorkloadId, int Number);
 record GeneratedPublicationSelection(GeneratedLessonKey[] Lessons);
 record GeneratedPublicationException(int WorkloadId, int Number, string Subject, DateOnly Date, TimeOnly StartsAt, TimeOnly EndsAt, string[] Reasons);
 record GeneratedPublicationExceptions(GeneratedLessonKey[] Lessons);
+record GeneratedComputerReserveApproval(int ExpectedCount);
 record GeneratedPublicationPlan(Guid Id, Guid DraftId, int DraftVersion, long BaseRevision, ScheduleSnapshot Snapshot, int Added, int Updated, int Removed, GeneratedLessonKey[]? Selection = null, GeneratedPublicationException[]? ApprovedExceptions = null);
 sealed class GeneratedPublisher(NpgsqlDataSource source, CatalogClient catalog, PublishedClient published, OccupancyReader occupancy, PlanningStore planning)
 {
@@ -24,6 +25,10 @@ sealed class GeneratedPublisher(NpgsqlDataSource source, CatalogClient catalog, 
     }
     private static GeneratedLessonKey Key(CalculatedLesson lesson) => new(lesson.WorkloadId, lesson.Number);
     private static bool CanApprove(CalculatedLesson lesson) => lesson.ComputerRoomFallback || lesson.ManualMoveWarnings is { Length: > 0 };
+    // Bulk approval applies only to the PC waiver, never removals or manual warnings.
+    private static int ComputerReserveApprovalCount(CalculatedLesson[] lessons, CalculatedLesson[] removed) =>
+        removed.Length != 0 || lessons.Any(l => l.ManualMoveWarnings is { Length: > 0 })
+            ? 0 : lessons.Count(l => l.ComputerRoomFallback);
     private static GeneratedPublicationException Describe(CalculatedLesson lesson, Dictionary<string, CatalogItem[]> data) =>
         new(lesson.WorkloadId, lesson.Number, data["subjects"].Single(s => s.Id == lesson.SubjectId).Name,
             lesson.Date, lesson.StartsAt, lesson.EndsAt, (lesson.ManualMoveWarnings ?? []).Concat(lesson.ComputerRoomFallback ? [ComputerRoomFallback.Warning] : Array.Empty<string>()).ToArray());
@@ -84,11 +89,12 @@ sealed class GeneratedPublisher(NpgsqlDataSource source, CatalogClient catalog, 
         var keys = lessons.Select(l => WorkloadCalculation.Origin(id, l)).ToHashSet(StringComparer.Ordinal);
         var removedKeys = removed.Select(l => WorkloadCalculation.Origin(id, l)).ToHashSet(StringComparer.Ordinal);
         return Results.Ok(new { plan.Id, plan.BaseRevision, plan.Added, plan.Updated, plan.Removed, selection = plan.Selection,
+            computerReserveApprovalCount = ComputerReserveApprovalCount(lessons, removed),
             exceptions = lessons.Where(CanApprove).Select(l => Describe(l, data)).ToArray(),
             lessons = plan.Snapshot.Lessons.Where(l => l.OriginKey is not null && keys.Contains(l.OriginKey)),
             removedLessons = current.Lessons.Where(l => l.OriginKey is not null && removedKeys.Contains(l.OriginKey)) });
     }
-    public async Task<IResult> Confirm(Guid id, Guid planId, HttpContext http, CancellationToken ct, GeneratedLessonKey[]? approved = null)
+    public async Task<IResult> Confirm(Guid id, Guid planId, HttpContext http, CancellationToken ct, GeneratedLessonKey[]? approved = null, int? computerReserveCount = null)
     {
         var data = await catalog.ReadAsync(http, ct);
         ScheduleSnapshot snapshot;
@@ -136,7 +142,10 @@ sealed class GeneratedPublisher(NpgsqlDataSource source, CatalogClient catalog, 
                 if (plan.Selection is not null) lessons = lessons.Where(l => plan.Selection.Any(x => x.WorkloadId == l.WorkloadId && x.Number == l.Number)).ToArray();
                 if (plan.Selection is not null) removed = removed.Where(l => plan.Selection.Any(x => x.WorkloadId == l.WorkloadId && x.Number == l.Number)).ToArray();
                 var candidates = lessons.Where(CanApprove).Select(Key).ToHashSet();
-                var allowed = approved?.ToHashSet() ?? [];
+                if (computerReserveCount is int expected &&
+                    (expected <= 0 || ComputerReserveApprovalCount(lessons, removed) != expected))
+                    return Results.Conflict(new { message = "Групповое подтверждение работает только для указанного числа резервных пар без ПК, без ручных исключений и удалений. Подготовьте новый просмотр." });
+                var allowed = computerReserveCount is null ? approved?.ToHashSet() ?? [] : candidates;
                 if (approved is not null && (approved.Length is < 1 or > 200 || allowed.Count != approved.Length || !allowed.IsSubsetOf(candidates)))
                     return Results.BadRequest(new { message = "Подтвердите только отмеченные исключения из этого просмотра." });
                 if (!candidates.SetEquals(allowed))
@@ -196,17 +205,21 @@ sealed class GeneratedPublisher(NpgsqlDataSource source, CatalogClient catalog, 
                 var approvedOrigins = forcedLessons.Select(l => WorkloadCalculation.Origin(id, l)).ToHashSet(StringComparer.Ordinal);
                 var normalLessons = lessons.Where(l => !IsException(l)).ToArray();
                 var dates = normalLessons.Select(l => l.Date.ToString("yyyy-MM-dd")).Distinct().ToArray();
-                var occupied = (await occupancy.Read(connection, tx, data, dates, null, null, ct)).ToLookup(l => l.Date);
-                var blocks = normalLessons.Length == 0 ? [] : await UnavailabilityStore.Read(connection, tx, ct);
+                var occupied = new OccupancyIndex(await occupancy.Read(connection, tx, data, dates, null, null, ct));
+                var blocks = (normalLessons.Length == 0 ? [] : await UnavailabilityStore.Read(connection, tx, ct))
+                    .ToLookup(b => (b.Input.Kind, b.Input.ResourceId));
                 long checks = 0;
                 foreach (var lesson in normalLessons)
                 {
                     var input = new LessonInput(lesson.Participants[0].GroupId, lesson.TeacherId, lesson.SubjectId, lesson.RoomId, lesson.Date, lesson.StartsAt, lesson.EndsAt, lesson.EquipmentIds);
-                    if (UnavailabilityStore.Conflict(input, blocks, lesson.Participants) is {} blocked) return Results.Conflict(new { message = blocked });
+                    ct.ThrowIfCancellationRequested();
+                    var relevantBlocks = blocks[("teachers", lesson.TeacherId)].Concat(blocks[("rooms", lesson.RoomId)])
+                        .Concat(lesson.Participants.Select(p => p.GroupId).Distinct().SelectMany(groupId => blocks[("groups", groupId)])).ToArray();
+                    if (UnavailabilityStore.Conflict(input, relevantBlocks, lesson.Participants) is {} blocked) return Results.Conflict(new { message = blocked });
                     var origin = WorkloadCalculation.Origin(id, lesson);
                     var candidate = WorkloadCalculation.ToOccupancy("публикуемый черновик", lesson.Number, lesson, origin);
-                    var neighbours = occupied[candidate.Date].Where(l => l.OriginKey != origin && (l.OriginKey is null || !approvedOrigins.Contains(l.OriginKey))).ToArray();
-                    checks += neighbours.Length + blocks.Count;
+                    var neighbours = occupied.Neighbours(candidate).Where(l => l.OriginKey != origin && (l.OriginKey is null || !approvedOrigins.Contains(l.OriginKey))).ToArray();
+                    checks += neighbours.Length + relevantBlocks.Length;
                     if (checks > 5000000) return Results.Conflict(new { message = "Слишком много проверок занятости; публикация не выполнена." });
                     var result = ScheduleOccupancy.Validate(candidate, null, neighbours);
                     if (result.Error is {} conflict) return Results.Conflict(new { message = $"Нагрузка №{lesson.WorkloadId}: {conflict}" });
@@ -242,7 +255,7 @@ sealed class GeneratedPublisher(NpgsqlDataSource source, CatalogClient catalog, 
                     """, connection, tx))
                 {
                     link.Parameters.AddWithValue(next);
-                    var audit = forcedLessons.Select(l => Describe(l, data)).ToArray();
+                    var audit = lessons.Where(l => allowed.Contains(Key(l))).Select(l => Describe(l, data)).ToArray();
                     link.Parameters.AddWithValue(NpgsqlDbType.Jsonb, JsonSerializer.Serialize(audit, Json));
                     link.Parameters.AddWithValue(planId);
                     await link.ExecuteNonQueryAsync(ct);

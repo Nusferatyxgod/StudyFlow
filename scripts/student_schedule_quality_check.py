@@ -22,6 +22,7 @@ parser.add_argument("--only-targeted", action="store_true")
 parser.add_argument("--large-reserve", action="store_true")
 parser.add_argument("--oracle-grid", action="store_true")
 parser.add_argument("--room-oracle-only", action="store_true")
+parser.add_argument("--bulk-reserve-publication", action="store_true")
 args = parser.parse_args()
 origin = urllib.parse.urlsplit(args.origin)
 assert origin.scheme == "http" and ipaddress.ip_address(origin.hostname).is_loopback
@@ -68,7 +69,7 @@ def student_score(rows):
         answer["worstDay"] = max(answer["worstDay"], penalty)
     return answer
 
-def run(name, total, groups, teachers, rooms, days, daily, pc_rooms, weeks=4, block=False, fallback=False):
+def run(name, total, groups, teachers, rooms, days, daily, pc_rooms, weeks=4, block=False, fallback=False, publish=False):
     first = dt.date(2026, 9, 7)
     last = first + dt.timedelta(days=7 * weeks - 1)
     def catalog(kind, i, **kw):
@@ -147,7 +148,14 @@ def run(name, total, groups, teachers, rooms, days, daily, pc_rooms, weeks=4, bl
         q = result.get("qualityReport")
         if quality and result["placed"]:
             assert q and q["after"] == score and score["penalty"] <= q["before"]["penalty"] and score["worstDay"] <= q["before"]["worstDay"], (name, q, score)
+        if publish:
+            assert allow_reserve and len(result["placed"]) == total and not result["unplaced"]
+            timings = verify_bulk_publication(result, f"quality-{name}-subjects-001", exercise_guards=total == 402)
+            print(json.dumps(dict(case=name, total=total, calculationSeconds=elapsed, **timings)),flush=True)
         return dict(placed=len(result["placed"]), seconds=elapsed, score=score, report=q, fallback=result.get("fallbackReport"))
+    if publish:
+        calculate(True, True)
+        return
     baseline, balanced = calculate(False), calculate(True)
     assert baseline["placed"] == balanced["placed"], (name, baseline, balanced)
     assert balanced["score"]["penalty"] <= baseline["score"]["penalty"], name
@@ -162,7 +170,116 @@ def run(name, total, groups, teachers, rooms, days, daily, pc_rooms, weeks=4, bl
                           days=days, slotsPerDay=daily, weeks=weeks, block=block, baseline=baseline, balanced=balanced, reserve=reserve)), flush=True)
     return balanced["score"]["penalty"] < baseline["score"]["penalty"]
 
+def verify_bulk_publication(result, subject_query, exercise_guards):
+    placed = result["placed"]
+    reserves = [r for r in placed if r.get("computerRoomFallback")]
+    expected = len(reserves)
+    assert expected == len(placed) // 2 and expected > 200
+    previous = call("public/version")["revision"]
+    start = time.monotonic()
+    draft = call(f"planning/workload-calculation/{result['calculationId']}/apply", {})
+    draft_time = round(time.monotonic() - start, 3)
+    path = f"planning/generated-drafts/{draft['id']}"
+    def preview(expected_count):
+        plan = call(path + "/publication-preview", {})
+        assert plan["computerReserveApprovalCount"] == expected_count
+        return plan
+
+    def endpoint(plan):
+        return f"{path}/publication-plans/{plan['id']}/confirm"
+
+    def bulk(plan, count, status=200):
+        return call(endpoint(plan)+"-computer-reserve", {"expectedCount":count},status)
+
+    start = time.monotonic()
+    plan = preview(expected)
+    preview_time = round(time.monotonic() - start, 3)
+    assert plan["added"] == len(placed) and len(plan["exceptions"]) == expected
+    assert all(len(e["reasons"]) == 1 and "компьютеров" in e["reasons"][0].lower() for e in plan["exceptions"])
+    assert call(endpoint(plan), {}, 409)
+    assert bulk(plan, expected - 1, 409)
+    if exercise_guards:
+        sample = reserves[0]
+        holder = f"{path}/lessons/{sample['workloadId']}/{sample['number']}"
+        def move(version, date):
+            edit = {k:sample[k] for k in ("startsAt","endsAt","teacherId","roomId")}
+            return call(holder, dict(edit, version=version,date=date,confirmConflicts=True), method="PUT")
+
+        # A stale preview and a fresh plan mixing both exception types are rejected.
+        draft_version = next(row["version"] for row in call("planning/generated-drafts") if row["id"] == draft["id"])
+        changed = move(draft_version, "2027-01-03")
+        assert changed["lesson"]["computerRoomFallback"] and changed["lesson"]["manualMoveWarnings"]
+        assert bulk(plan, expected, 409)
+        mixed = preview(0)
+        assert any(len(row["reasons"]) > 1 for row in mixed["exceptions"])
+        assert bulk(mixed, expected, 409)
+        updated = move(changed["version"], sample["date"])
+        assert not updated["lesson"].get("manualMoveWarnings")
+        remove = call(holder+f"?version={updated['version']}",method="DELETE")
+        assert bulk(preview(0), expected - 1, 409)
+        call(holder+"/restore", {"version":remove["version"]},method="PUT")
+        plan = preview(expected)
+        block = call("planning/unavailability", {"version":0,"input":{
+            "kind":"rooms","resourceId":sample["roomId"],"date":sample["date"],
+            "startsAt":sample["startsAt"],"endsAt":sample["endsAt"],"reason":"Room closes after preview"}})
+        denied = bulk(plan, expected, 409)
+        assert "недоступна" in denied["message"], denied
+        assert call("public/version")["revision"] == previous
+        request = urllib.request.Request(args.origin+f"/api/planning/unavailability/{block['id']}?version=1",
+            headers={"Authorization":"Bearer "+token},method="DELETE")
+        with client.open(request,timeout=10) as response:
+            assert response.status == 204
+
+        # A conflicting move in a DIFFERENT draft must not be approved by this plan.
+        spare = "2027-01-04"
+        before_time = dict(startsAt=sample["startsAt"], endsAt=sample["endsAt"])
+        cal = call("planning/calendars", {"version":0,"input":{"name":"Bulk reserve collision control",
+            "from":spare,"to":spare,"excludedDates":[],"slots":[dict(weekday=1,**before_time)]}})["id"]
+        work = call("planning/workload", {"version":0,"input":{"kind":"Лабораторная","subjectId":sample["subjectId"],
+            "teacherIds":[sample["teacherId"]],"participants":sample["participants"],"from":spare,"to":spare,
+            "durationMinutes":95,"lessonCount":1,"equipmentIds":[]}})["id"]
+        other_result = call("planning/workload-calculation/preview", {"calendarId":cal,"workloadIds":[work]})
+        assert len(other_result["placed"]) == 1
+        other = call(f"planning/workload-calculation/{other_result['calculationId']}/apply", {})["id"]
+        another = next(row for row in call("planning/generated-drafts") if row["id"] == other)
+        row = another["lessons"][0]
+        moved = call(f"planning/generated-drafts/{other}/lessons/{work}/1",dict(before_time,
+            version=another["version"],date=sample["date"],teacherId=row["teacherId"],roomId=row["roomId"],confirmConflicts=True),method="PUT")
+        assert any("ересечение" in message for message in moved["lesson"]["manualMoveWarnings"])
+        conflict = bulk(plan,expected,409)
+        assert "ересечение" in conflict["message"],conflict
+        assert call("public/version")["revision"] == previous
+        request = urllib.request.Request(args.origin+f"/api/planning/generated-drafts/{other}",
+            headers={"Authorization":"Bearer "+token},method="DELETE")
+        with client.open(request,timeout=10) as response:
+            assert response.status == 204
+
+    assert call("public/version")["revision"] == previous
+    start = time.monotonic()
+    published = bulk(plan,expected)
+    elapsed = round(time.monotonic()-start,3)
+    assert published["revision"] > previous
+    assert bulk(plan,expected)["revision"] == published["revision"]
+    visible, unique = 0, set()
+    for page in range(1,(len(placed)+49)//50+1):
+        info = call(f"public/search?kind=groups&q={urllib.parse.quote(subject_query)}&page={page}")
+        assert info["total"] == len(placed)
+        for row in info["lessons"]:
+            assert row["id"] not in unique
+            unique.add(row["id"])
+            visible += int(row.get("replacementStatus") == "computer-room-fallback")
+    assert len(unique) == len(placed) and visible == expected
+    return dict(published=len(unique), reserveMarked=visible, draftSeconds=draft_time,
+                previewSeconds=preview_time, confirmSeconds=elapsed, revision=published["revision"])
+
+
 PC_ID = call("catalog/equipment", {"name": "Компьютеры"}, 201)["id"]
+
+if args.bulk_reserve_publication:
+    run("bulk-reserve-201", 402, 3, 3, 5, 6, 7, 0, 4, fallback=True, publish=True)
+    run("bulk-reserve-5000", 10000, 100, 60, 35, 6, 7, 0, 12, fallback=True, publish=True)
+    raise SystemExit(0)
+
 
 def targeted():
     first = "2026-09-07"

@@ -91,3 +91,75 @@ test('Пара без ПК остаётся в расписании только
   await page.goto('/schedule')
   await expect(page.getByText('Пара состоится · ПК не подтверждены', { exact: true })).toBeVisible()
 })
+
+test('Диспетчер подтверждает все 201 резервную пару одним действием', async ({ page, request }, info) => {
+  test.skip(process.env.RUN_SCHEDULE_QUALITY_TEST !== '1', 'Отдельный тестовый стенд')
+  test.setTimeout(90_000)
+  const password = process.env.DISPATCHER_PASSWORD!
+  const login = await request.post('/api/auth/login', { data: { login: 'dispatcher', password } })
+  expect(login.ok()).toBeTruthy()
+  const { token } = await login.json()
+  const headers = { Authorization: `Bearer ${token}` }
+  const tag = 'Тест массовой публикации'
+  async function create(path: string, data: object) {
+    const response = await request.post(`/api/${path}`, { headers, data })
+    expect(response.ok()).toBeTruthy()
+    return (await response.json()).id as number
+  }
+  const subjectId = await create('catalog/subjects', { name: tag })
+  const requirement = await create('catalog/equipment', { name: tag })
+  const snapshot = await (await request.get('/api/catalog/snapshot', { headers })).json()
+  const pc = snapshot.equipment.find((item: { name: string }) => item.name === 'Компьютеры')?.id ??
+    await create('catalog/equipment', { name: 'Компьютеры' })
+  const from = '2026-10-05', to = '2026-11-29'
+  const times = [['08:30', '10:05'], ['10:15', '11:50'], ['12:00', '13:35']]
+  const calendarId = await create('planning/calendars', { version: 0, input: { name: tag, from, to, excludedDates: [],
+    slots: [1, 2, 3, 4, 5].flatMap(weekday => times.map(([startsAt, endsAt]) => ({ weekday, startsAt, endsAt }))) } })
+  const workloadIds: number[] = []
+  for (let i=1; i<=3; i++) {
+    await create('catalog/rooms', { name: `Аудитория Р-${i}`, capacity: 30, equipmentKnown: true, equipmentIds: [requirement] })
+    const groupId = await create('catalog/groups', { name: `ВИС-Р${i}`, studentCount: 30 })
+    const teacherId = await create('catalog/teachers', { name: `Преподаватель ${i}`, subjectIds: [subjectId] })
+    workloadIds.push(await create('planning/workload', { version: 0, input: { kind: 'Лабораторная', subjectId, from, to,
+      teacherIds: [teacherId], equipmentIds: [requirement, pc], participants: [{ groupId, subgroup: 0 }], durationMinutes: 95, lessonCount: 67 } }))
+  }
+  const origin = '/api/planning/calculation-jobs'
+  const job = await request.post(origin, { headers, data: { calculation: { calendarId, workloadIds, allowComputerRoomFallback: true }, solverSeconds: 30 } })
+  expect(job.status()).toBe(202)
+  const { id } = await job.json()
+  await expect.poll(async () => (await (await request.get(`${origin}/${id}`, { headers })).json()).status, { timeout: 45_000 }).toBe('completed')
+  const result = await (await request.get(`${origin}/${id}/result`, { headers })).json()
+  expect(result.placed).toHaveLength(201)
+  expect(result.fallbackReport.placed).toBe(201)
+  const applied = await request.post(`/api/planning/workload-calculation/${result.calculationId}/apply`, { headers })
+  expect(applied.ok()).toBeTruthy()
+
+  await page.goto('/planner')
+  await page.getByLabel('Логин', { exact: true }).fill('dispatcher')
+  await page.getByLabel('Пароль', { exact: true }).fill(password)
+  await page.getByRole('button', { name: 'Войти', exact: true }).click()
+  await page.getByText('Расчёт по нагрузке', { exact: true }).click()
+  await page.getByText(/Черновик от .*занятий: 201/).click()
+  const before = (await (await request.get('/api/public/version')).json()).revision
+  await page.getByRole('button', { name: 'Посмотреть публикацию черновика расчёта' }).click()
+  const card = page.getByRole('heading', { name: 'Просмотр публикации рассчитанного черновика' }).locator('..')
+  const publish = card.getByRole('button', { name: 'Опубликовать с резервными аудиториями' })
+  await expect(publish).toBeDisabled()
+  await expect(card.getByText('Страница публикации 1 из 9')).toBeVisible()
+  await card.getByRole('button', { name: 'Следующие пары публикации' }).click()
+  await expect(card.getByText('Страница публикации 2 из 9')).toBeVisible()
+  await expect(card.getByRole('listitem')).toHaveCount(25)
+  await card.getByRole('checkbox', { name: 'Подтверждаю резервные аудитории для всех 201 пар' }).check()
+  await expect(publish).toBeEnabled()
+  await card.getByRole('region', { name: 'Подтверждение резервных аудиторий' }).screenshot({path: info.outputPath('bulk-reserve.png'), animations: 'disabled'})
+  const response = page.waitForResponse(r => r.url().endsWith('/confirm-computer-reserve') && r.request().method() === 'POST')
+  await publish.click()
+  const sent = await response
+  expect(sent.ok()).toBeTruthy()
+  expect(sent.request().postDataJSON()).toEqual({ expectedCount: 201 })
+  await expect(page.getByText(/Опубликовано исключений: 201/)).toBeVisible()
+  const visible = await (await request.get(`/api/public/search?kind=groups&q=${encodeURIComponent(tag)}`)).json()
+  expect(visible.total).toBe(201)
+  expect(visible.lessons.every((lesson: { replacementStatus: string }) => lesson.replacementStatus === 'computer-room-fallback')).toBeTruthy()
+  expect((await (await request.get('/api/public/version')).json()).revision).toBeGreaterThan(before)
+})
