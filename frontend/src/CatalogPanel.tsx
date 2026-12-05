@@ -31,6 +31,7 @@ export default function CatalogPanel({ active, section, session, restored, sessi
   const [confirmation, setConfirmation] = useState('')
   const [login, setLogin] = useState('')
   const [password, setPassword] = useState('')
+  const [rememberMe, setRememberMe] = useState(false)
   const [busy, setBusy] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -88,7 +89,7 @@ export default function CatalogPanel({ active, section, session, restored, sessi
   async function signIn(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setBusy(true); setError(''); setMessage('')
     try {
-      const result = await api<Session>('/api/auth/login', { method: 'POST', body: JSON.stringify({ login, password }) })
+      const result = await api<Session>('/api/auth/login', { method: 'POST', body: JSON.stringify({ login, password, rememberMe }) })
       setPassword(''); setLoading(true); setSession(result); reset(); setSearch(''); setPage(1)
     } catch (e) { failure(e) }
     finally { setBusy(false) }
@@ -101,7 +102,7 @@ export default function CatalogPanel({ active, section, session, restored, sessi
     if (password !== confirmation) { setError('Пароли не совпадают.'); return }
     setBusy(true)
     try {
-      const response = await fetch('/api/auth/register', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ login, displayName, password }) })
+      const response = await fetch('/api/auth/register', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ login: login.trim(), displayName: displayName.trim(), password }) })
       if (!response.ok) {
         const body = await response.json().catch(() => ({})) as { message?: string }
         throw new ApiError(response.status, body.message ?? (response.status === 429 ? 'Слишком много попыток регистрации. Подождите минуту.' : 'Не удалось создать учётную запись. Попробуйте ещё раз.'))
@@ -194,17 +195,20 @@ export default function CatalogPanel({ active, section, session, restored, sessi
     {!restored ? <p role="status">Проверяем вход…</p> : !session ? register && section !== 'admin' ? <form onSubmit={registerStudent} className="card">
       <h2>Регистрация студента</h2>
       <p>Это отдельная учётная запись StudyFlow. Пароль от ДГТУ не нужен.</p>
-      <label htmlFor="student-name">Имя</label><input id="student-name" autoComplete="name" value={displayName} onChange={e => setDisplayName(e.target.value)} required maxLength={80} disabled={busy} />
-      <label htmlFor="register-login">Логин</label><input id="register-login" autoComplete="username" value={login} onChange={e => setLogin(e.target.value)} required minLength={3} maxLength={32} disabled={busy} />
-      <small>От 3 до 32 символов: латиница, цифры, точка, дефис или подчёркивание.</small>
+      <label htmlFor="student-name">ФИО</label><input id="student-name" autoComplete="name" aria-describedby="student-name-help" value={displayName} onChange={e => setDisplayName(e.target.value)} required maxLength={80} disabled={busy} />
+      <small id="student-name-help">Укажите фамилию, имя и отчество, если оно есть.</small>
+      <label htmlFor="register-login">Электронная почта</label><input id="register-login" inputMode="email" autoComplete="email" autoCapitalize="none" spellCheck={false} aria-describedby="register-login-help" value={login} onChange={e => setLogin(e.target.value)} required maxLength={254} disabled={busy} />
+      <small id="register-login-help">Подойдёт любой домен. Этот адрес будет вашим логином.</small>
       <label htmlFor="register-password">Пароль</label><input id="register-password" type="password" autoComplete="new-password" value={password} onChange={e => setPassword(e.target.value)} required minLength={12} maxLength={256} disabled={busy} />
       <label htmlFor="register-confirmation">Повторите пароль</label><input id="register-confirmation" type="password" autoComplete="new-password" value={confirmation} onChange={e => setConfirmation(e.target.value)} required minLength={12} maxLength={256} disabled={busy} />
       <button type="submit" disabled={busy}>{busy ? 'Создаём…' : 'Создать аккаунт'}</button>
       <button type="button" disabled={busy} onClick={() => switchAuthMode(false)}>Назад ко входу</button>
     </form> : <form onSubmit={signIn} className="card">
       <h2>Вход</h2>
-      <label htmlFor="login">Логин</label><input id="login" autoComplete="username" value={login} onChange={e => setLogin(e.target.value)} required maxLength={100} disabled={busy} />
+      <label htmlFor="login">Логин</label><input id="login" autoComplete="username" autoCapitalize="none" spellCheck={false} aria-describedby="login-help" value={login} onChange={e => setLogin(e.target.value)} required maxLength={254} disabled={busy} />
+      <small id="login-help">Если регистрировались по почте, введите её. Старые логины тоже работают.</small>
       <label htmlFor="password">Пароль</label><input id="password" type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} required maxLength={256} disabled={busy} />
+      <label className="check"><input type="checkbox" checked={rememberMe} onChange={event => setRememberMe(event.target.checked)} disabled={busy} />Запомнить меня на 30 дней</label>
       <button type="submit" disabled={busy}>{busy ? 'Входим…' : 'Войти'}</button>
       {section !== 'admin' && <button type="button" disabled={busy} onClick={() => switchAuthMode(true)}>Регистрация студента</button>}
     </form> : <>

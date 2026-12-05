@@ -214,7 +214,7 @@ jobs:
           done
           curl -fsS --max-time 5 http://localhost:5104/health/ready >/dev/null
           cd frontend
-          RUN_TEACHER_ADMIN_TEST=1 npx playwright test tests/teacher-admin.spec.ts
+          RUN_TEACHER_ADMIN_TEST=1 RUN_STUDENT_REGISTRATION_TEST=1 npx playwright test tests/teacher-admin.spec.ts tests/student-session.spec.ts
       - name: Проверить резервную копию и восстановление пяти БД
         timeout-minutes: 8
         run: |

@@ -1,6 +1,5 @@
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.RegularExpressions;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Identity;
 using Npgsql;
@@ -34,17 +33,15 @@ if (builder.Configuration.GetValue<bool>("Starter:Enabled"))
 else
     await app.Services.GetRequiredService<Accounts>().SeedAsync(builder.Configuration);
 await app.Services.GetRequiredService<TeachingAccounts>().SeedAsync();
-app.MapPost("/api/auth/register", async Task<IResult> (RegisterInput input, Accounts accounts, TeachingAccounts teaching, HttpContext context, CancellationToken ct) =>
+app.MapPost("/api/auth/register", async Task<IResult> (RegisterInput input, Accounts accounts, HttpContext context, CancellationToken ct) =>
 {
     context.Response.Headers.CacheControl = "no-store";
-    var login = input.Login?.Trim().ToLowerInvariant();
-    var displayName = input.DisplayName?.Trim();
-    if (login is null || login.Length is < 3 or > 32 || !Regex.IsMatch(login, @"\A[a-z0-9][a-z0-9_.-]*\z", RegexOptions.CultureInvariant))
-        return Results.BadRequest(new { message = "Логин: 3–32 символа, латинские буквы, цифры, точка, дефис или подчёркивание. Первый символ — буква или цифра." });
-    if (login is "admin" or "dispatcher" or "student" || teaching.Reserves(login))
-        return Results.Conflict(new { message = "Этот логин недоступен." });
-    if (string.IsNullOrWhiteSpace(displayName) || displayName.Length > 80 || displayName.Any(char.IsControl))
-        return Results.BadRequest(new { message = "Укажите имя длиной до 80 символов." });
+    var login = StudentRegistration.NormalizeEmail(input.Login);
+    var displayName = StudentRegistration.NormalizeName(input.DisplayName);
+    if (login is null)
+        return Results.BadRequest(new { message = "Укажите корректный адрес электронной почты." });
+    if (displayName is null)
+        return Results.BadRequest(new { message = "Укажите фамилию и имя, отчество — при наличии (до 80 символов)." });
     if (input.Password is not { Length: >= 12 and <= 256 } password || string.IsNullOrWhiteSpace(password))
         return Results.BadRequest(new { message = "Пароль должен содержать от 12 до 256 символов." });
     return await accounts.RegisterStudentAsync(login, displayName, password, ct)
@@ -54,9 +51,12 @@ app.MapPost("/api/auth/register", async Task<IResult> (RegisterInput input, Acco
 app.MapPost("/api/auth/login", async Task<IResult> (LoginInput input, Accounts accounts, HttpContext context, CancellationToken ct) =>
 {
     context.Response.Headers.CacheControl = "no-store";
-    if (string.IsNullOrWhiteSpace(input.Login) || input.Login.Length > 100 || string.IsNullOrEmpty(input.Password) || input.Password.Length > 256)
+    var rawLogin = input.Login?.Trim();
+    if (string.IsNullOrWhiteSpace(rawLogin) || rawLogin.Length > StudentRegistration.MaxEmailLength || string.IsNullOrEmpty(input.Password) || input.Password.Length > 256)
         return Results.BadRequest(new { message = "Введите логин и пароль." });
-    var result = await accounts.LoginAsync(input.Login.Trim().ToLowerInvariant(), input.Password, ct);
+    var login = rawLogin.Contains('@') ? StudentRegistration.NormalizeEmail(rawLogin) : rawLogin.ToLowerInvariant();
+    if (login is null) return Results.Json(new { message = "Неверный логин или пароль." }, statusCode: 401);
+    var result = await accounts.LoginAsync(login, input.Password, input.RememberMe, ct);
     if (result is null) return Results.Json(new { message = "Неверный логин или пароль." }, statusCode: 401);
     var cookie = BrowserSessionOptions(context);
     cookie.Expires = new DateTimeOffset(DateTime.SpecifyKind(result.User.ExpiresAt, DateTimeKind.Utc));
@@ -164,7 +164,7 @@ static CookieOptions BrowserSessionOptions(HttpContext context) => new()
     HttpOnly = true, SameSite = SameSiteMode.Strict, Secure = context.Request.IsHttps, Path = "/api/auth", IsEssential = true
 };
 record RegisterInput(string? Login, string? DisplayName, string? Password);
-record LoginInput(string? Login, string? Password);
+record LoginInput(string? Login, string? Password, bool RememberMe = false);
 record SessionUser(int Id, string Login, string DisplayName, string Role, DateTime ExpiresAt);
 record LoginResult(string Token, SessionUser User);
 record StudentPreferences(string? Group);
@@ -192,7 +192,7 @@ class Accounts(NpgsqlDataSource source, PasswordHasher<string> hasher)
         cmd.Parameters.AddWithValue(hasher.HashPassword(login, password));
         return await cmd.ExecuteNonQueryAsync(ct) == 1;
     }
-    public async Task<LoginResult?> LoginAsync(string login, string password, CancellationToken ct)
+    public async Task<LoginResult?> LoginAsync(string login, string password, bool rememberMe, CancellationToken ct)
     {
         int id = 0; string display = "", role = "", hash = dummyHash;
         await using (var cmd = source.CreateCommand("SELECT id,display_name,role,password_hash FROM users WHERE login=$1"))
@@ -204,7 +204,7 @@ class Accounts(NpgsqlDataSource source, PasswordHasher<string> hasher)
         var verified = hasher.VerifyHashedPassword(login, hash, password);
         if (id == 0 || verified == PasswordVerificationResult.Failed) return null;
         var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-        var expires = DateTime.UtcNow.AddHours(1);
+        var expires = DateTime.UtcNow.Add(rememberMe ? TimeSpan.FromDays(30) : TimeSpan.FromHours(1));
         await using var conn = await source.OpenConnectionAsync(ct);
         await using var tx = await conn.BeginTransactionAsync(ct);
         await using (var cleanup = new NpgsqlCommand("DELETE FROM sessions WHERE expires_at <= now()", conn, tx)) await cleanup.ExecuteNonQueryAsync(ct);

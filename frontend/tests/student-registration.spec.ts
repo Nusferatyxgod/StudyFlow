@@ -6,17 +6,17 @@ test.skip(process.env.RUN_STUDENT_REGISTRATION_TEST !== '1' || process.env.GITHU
 
 test('Студент регистрируется, входит и не может редактировать справочники', async ({ page, request }) => {
   expect(process.env.STUDYFLOW_URL).toBeUndefined()
-  const login = 'student-' + randomUUID().slice(0, 10)
+  const login = 'student+' + randomUUID().slice(0, 10) + '@campus.example'
   const password = 'test-pass-' + randomUUID()
-  const displayName = 'Тестовый пользователь'
+  const displayName = 'Иванов Семён Петрович'
   const registerPath = '/api/auth/register'
   expect((await request.post(registerPath, { data: { login, displayName, password: 'short' } })).status()).toBe(400)
 
   await page.goto('/')
   await page.getByRole('link', { name: 'Войти' }).click()
   await page.getByRole('button', { name: 'Регистрация студента' }).click()
-  await page.getByLabel('Имя', { exact: true }).fill(displayName)
-  await page.getByLabel('Логин', { exact: true }).fill(login)
+  await page.getByLabel('ФИО', { exact: true }).fill(displayName)
+  await page.getByLabel('Электронная почта', { exact: true }).fill(login)
   await page.getByLabel('Пароль', { exact: true }).fill(password)
   await page.getByLabel('Повторите пароль').fill(password)
   await page.getByRole('button', { name: 'Создать аккаунт' }).click()
@@ -36,12 +36,13 @@ test('Студент регистрируется, входит и не може
   await expect(page).toHaveURL(/\/student#schedule-heading$/)
   await expect(page.getByRole('heading', { name: /Расписание занятий/ })).toBeVisible()
 
-  const created = await request.post(registerPath, { data: { login: login + '-role', displayName, password, role: 'admin' } })
+  const roleLogin = login.replace('@', '-role@')
+  const created = await request.post(registerPath, { data: { login: roleLogin, displayName, password, role: 'admin' } })
   expect(created.status()).toBe(201)
-  const authenticated = await request.post('/api/auth/login', { data: { login: login + '-role', password } })
+  const authenticated = await request.post('/api/auth/login', { data: { login: roleLogin, password } })
   expect(authenticated.status()).toBe(200)
   const { token, user } = await authenticated.json()
-  expect(user.role).toBe('student')
+  expect(user).toMatchObject({ login: roleLogin, displayName, role: 'student' })
   const headers = { Authorization: 'Bearer ' + token }
   expect((await request.post('/api/catalog/rooms', { headers, data: { name: 'Нельзя записать' } })).status()).toBe(403)
   expect((await request.get('/api/catalog/rooms', { headers })).status()).toBe(403)
@@ -51,9 +52,9 @@ test('Студент регистрируется, входит и не може
 })
 
 test('Личный кабинет помнит группу и показывает только задания преподавателей', async ({ page, request }) => {
-  const login = 'radar-' + randomUUID().slice(0, 10)
+  const login = 'radar-' + randomUUID().slice(0, 10) + '@example.net'
   const password = 'radar-pass-' + randomUUID()
-  const displayName = 'Студент Radar'
+  const displayName = 'Орлов Антон'
   expect((await request.post('/api/auth/register', { data: { login, password, displayName } })).status()).toBe(201)
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/student')

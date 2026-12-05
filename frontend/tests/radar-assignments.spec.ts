@@ -44,7 +44,7 @@ test('ДЗ преподавателя попадает в Radar и отметк�
   const title = 'ДЗ по ООП ' + randomUUID().slice(0, 8)
   const fileTitle = 'ДЗ файлом ' + randomUUID().slice(0, 8)
   let fileId: number | undefined
-  const studentLogin = 'radar-ci-' + randomUUID().slice(0, 8)
+  const studentLogin = 'radar-ci-' + randomUUID().slice(0, 8) + '@example.net'
   const studentPassword = 'radar-ci-password-' + randomUUID()
   const group = 'ВИС31'
   const route = '/api/radar/group-assignments'
@@ -53,7 +53,7 @@ test('ДЗ преподавателя попадает в Radar и отметк�
     expect(response.status()).toBe(200)
     return { Authorization: 'Bearer ' + (await response.json()).token }
   }
-  expect((await request.post('/api/auth/register', { data: { login: studentLogin, password: studentPassword, displayName: 'Студент проверки ДЗ' } })).status()).toBe(201)
+  expect((await request.post('/api/auth/register', { data: { login: studentLogin, password: studentPassword, displayName: 'Тестов Студент' } })).status()).toBe(201)
   const headers = await auth(studentLogin, studentPassword)
   const other = await auth('student', process.env.STUDENT_PASSWORD!)
   const teacher = await auth(teacherLogin, teacherPassword!)
