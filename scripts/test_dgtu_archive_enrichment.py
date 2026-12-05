@@ -90,6 +90,41 @@ class ArchiveEnrichmentTests(unittest.TestCase):
         snapshot['teachers'][0]['sourceIds'] = []
         self.assertEqual(catalog_plan(report(), snapshot)[0], [])
 
+    def test_room_profiles_use_separate_labs_and_practices_and_dominance(self):
+        def row(day, subject, room):
+            return {'date': day, 'teacher': '', 'subject': subject, 'room': room}
+        samples = []
+        days = ('2026-09-01', '2026-09-08', '2026-09-15')
+        by_label = {
+            '1-411': ['пр. Программирование'] * 3,
+            '1-412': ['пр. Программирование'] * 3,
+            '1-413': ['лаб. Программирование'] * 3,
+            '1-414': ['лек. Программирование'] * 3,
+            '1-415': ['неизвестно'] * 3,
+            '1-416': ['лаб. Химия'] * 3,
+            'Спортзал': ['пр. Физическая культура'] * 3,
+        }
+        for label, subjects in by_label.items():
+            samples.extend(row(day, subject, label) for day, subject in zip(days, subjects))
+        samples.extend(row(day, subject, '1-417') for day in days for subject in ('лек. Химия','пр. Химия'))
+        snapshot = catalog()
+        snapshot['rooms'] = [{'id': i+500, 'name': label, 'sourceIds': [source_id(label)],
+                              'roomType': 'Лаборатория' if label == '1-412' else None}
+                             for i, label in enumerate([*by_label, '1-417'])]
+        _, rooms, _ = catalog_plan(report(samples), snapshot)
+        profiles = {r['room']: r['characteristics'] for r in rooms}
+        for label, expected in {
+            '1-411': 'Практические занятия · по архиву', '1-412': 'ПК', '1-413': 'ПК',
+            '1-414': 'Лекции · по архиву', '1-415': 'Назначение не определено · по архиву',
+            '1-416': 'Лабораторные занятия · по архиву', 'Спортзал': 'Спортивные занятия · по архиву',
+            '1-417': 'Смешанное использование · по архиву',
+        }.items():
+            self.assertEqual(profiles[label]['profile'], expected)
+            self.assertEqual(profiles[label]['status'], 'observed')
+            self.assertEqual(profiles[label]['fields'], ['profile'])
+        self.assertIn('официальный тип аудитории из этого не следует', profiles['1-413']['reason'])
+        self.assertTrue(all('не подтверждает' in p['reason'] for p in profiles.values()))
+
     def test_apply_has_room_profile_only_and_idempotent(self):
         snapshot = catalog()
         expected = copy.deepcopy(snapshot['rooms'][0])
@@ -129,7 +164,7 @@ class ArchiveEnrichmentTests(unittest.TestCase):
         _, room_changes, _ = catalog_plan(report(), snapshot)
         self.assertEqual(len(room_changes), 2)
         official = next(x['characteristics'] for x in room_changes if x['room'] == '1-424')
-        self.assertEqual((official['status'], official['fields']), ('confirmed', ['profile']))
+        self.assertEqual((official['status'], official['fields'], official['profile']), ('confirmed', ['profile'], 'ПК'))
         self.assertEqual(official['evidence'][0]['sourceUrl'], 'https://donstu.ru/index1.php')
         self.assertNotIn('computerCount', official)
         self.assertNotIn('equipmentIds', official)

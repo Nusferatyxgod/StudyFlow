@@ -230,7 +230,7 @@ export default function CatalogPanel({ active, section, session, restored, sessi
           {kind === 'rooms' && entry.characteristics.profile && entry.characteristics.profile !== entry.roomType && <p>Назначение: {entry.characteristics.profile}</p>}
           {kind === 'rooms' && entry.characteristics.computerCount != null && entry.characteristics.computerCount > 0 && <p>Компьютеров: {entry.characteristics.computerCount}</p>}
           {!!entry.characteristics.requirements?.length && <details><summary>Оборудование для занятий</summary>{entry.characteristics.requirements.map(r => <p key={r.kind}>{lessonKindLabel(r.kind)}: {r.equipment.join(', ') || 'Без специального оборудования'}{r.software ? ` · ${r.software}` : ''}</p>)}</details>}
-          {!!entry.characteristics.evidence?.length && <details><summary>Сведения ДГТУ</summary>{entry.characteristics.evidence.map((e, i) => <p key={i}>{e.value} · <a href={e.sourceUrl} target="_blank" rel="noreferrer">Источник</a></p>)}</details>}
+          {!(kind === 'rooms' && entry.characteristics.profile === 'ПК') && !!entry.characteristics.evidence?.length && <details><summary>Сведения ДГТУ</summary>{entry.characteristics.evidence.map((e, i) => <p key={i}>{e.value} · <a href={e.sourceUrl} target="_blank" rel="noreferrer">Источник</a></p>)}</details>}
         </>}
         {canEdit && <div className="actions"><button onClick={event => edit(entry, event.currentTarget)} disabled={busy}>Изменить <span className="sr-only">{entry.name}</span></button><button onClick={() => { setDeleting(entry); setError('') }} disabled={busy}>Удалить <span className="sr-only">{entry.name}</span></button></div>}
       </li>)}</ul>}

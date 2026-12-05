@@ -18,20 +18,35 @@ MIN_DATES = 3
 OFFICIAL_ROOM_SOURCE = 'https://donstu.ru/index1.php'
 OFFICIAL_ROOM_CHECKED = '2026-12-05'
 OFFICIAL_ROOM_PROFILES = {
-    '1-424': ('На сайте ДГТУ указаны стационарные ПК',
+    '1-424': ('ПК',
               'В перечне ДГТУ для аудитории перечислены стационарные компьютеры.'),
-    '25-111': ('На сайте ДГТУ указан компьютерный класс',
+    '25-111': ('ПК',
                'В перечне ДГТУ аудитория обозначена компьютерным классом и указаны компьютеры.'),
 }
 NAME = re.compile(r"[А-ЯЁа-яё]{2,}(?:[-’'][А-ЯЁа-яё]{2,})?(?: [А-ЯЁа-яё]{2,}(?:[-’'][А-ЯЁа-яё]{2,})?){2}")
 INITIALS = re.compile(r"[А-ЯЁа-яё]{2,}(?:[-’'][А-ЯЁа-яё]{2,})? [А-ЯЁа-яё]\. [А-ЯЁа-яё]\.")
 ROOM = re.compile(r'[1-9]\d?[-–]\d{1,4}[а-яa-z]?')
-PRACTICAL = re.compile(r'^(?:лаб(?:ораторная)?|практ(?:ическое)?|лр|пр)\.?\s+')
+SPORT_ROOM = re.compile(r'\+?(?:спортзал|спортивный зал|спортплощадка|спортивная площадка|бассейн)(?: ?[1-9]\d?)?')
+LAB = re.compile(r'^(?:лаб(?:ораторная)?|лр)\.?\s+')
+PRACTICAL = re.compile(r'^(?:практ(?:ическое)?|практика|пр|сем)\.?\s+')
+LECTURE = re.compile(r'^(?:лек(?:ция)?|лк)\.?\s+')
+SPORT_SUBJECT = re.compile(r'физическ[а-я]*\s+культур|физическ[а-я]*\s+воспитан|спортивн[а-я]*\s+подготовк')
+USE_LABELS = {'lecture': 'Лекции', 'practical': 'Практические занятия',
+              'laboratory': 'Лабораторные занятия', 'sport': 'Спортивные занятия'}
 COMPUTING = re.compile(r'программирован|алгоритм|баз[аы]\s+данных|структур[аы]\s+данных|вычислительн|компьютерн|информационн[а-я]*\s+(?:систем|технолог)|машинн[а-я]*\s+обучен|сетев[а-я]*\s+технолог')
 
 
 def normalize(value):
     return ' '.join(unicodedata.normalize('NFKC', value).casefold().replace('ё', 'е').split())
+
+
+def learning_kind(value):
+    if SPORT_SUBJECT.search(value):
+        return 'sport'
+    for mode, pattern in (('laboratory', LAB), ('practical', PRACTICAL), ('lecture', LECTURE)):
+        if pattern.search(value):
+            return mode
+    return None
 
 
 def source_id(value):
@@ -58,8 +73,8 @@ def analyze(header, rows, archive_hash):
     observed = defaultdict(set)
     subject_aliases, teacher_aliases = defaultdict(set), defaultdict(set)
     room_days = defaultdict(set)
-    computing_days, computing_subjects = defaultdict(set), defaultdict(set)
-    room_subject_days = defaultdict(set)
+    computing_days, computing_lab_days, computing_subjects = defaultdict(set), defaultdict(set), defaultdict(set)
+    room_subject_days, room_use_days = defaultdict(set), defaultdict(lambda: defaultdict(set))
     count = 0
     for row in rows:
         count += 1
@@ -71,10 +86,17 @@ def analyze(header, rows, archive_hash):
             teacher_aliases[normalize(teacher)].add(teacher)
         if subject and teacher:
             observed[subject, teacher].add(day)
-        if ROOM.fullmatch(normalize(room)):
+        room_norm = normalize(room)
+        if ROOM.fullmatch(room_norm) or SPORT_ROOM.fullmatch(room_norm):
             room_days[room].add(day)
-            if PRACTICAL.search(normalize(subject)) and COMPUTING.search(normalize(subject)):
+            subject_norm = normalize(subject)
+            kind = learning_kind(subject_norm)
+            if kind:
+                room_use_days[room][kind].add(day)
+            if kind in ('laboratory', 'practical') and COMPUTING.search(subject_norm):
                 computing_days[room].add(day)
+                if kind == 'laboratory':
+                    computing_lab_days[room].add(day)
                 computing_subjects[room].add(subject)
                 room_subject_days[room, subject].add(day)
     if count != header['rowCount']:
@@ -94,22 +116,28 @@ def analyze(header, rows, archive_hash):
         observations.append({'subject': subject, 'teacher': teacher, 'distinctDates': len(days),
                              'firstObserved': min(days), 'lastObserved': max(days), 'eligibility': status})
     room_hints = []
-    for room, days in computing_days.items():
-        # One repeated practical course is useful evidence of observed use, not equipment.
+    for room, days in room_days.items():
         if len(days) < MIN_DATES:
             continue
+        by_kind = {kind: len(dates) for kind, dates in sorted(room_use_days[room].items())}
+        dominant = [kind for kind, n in by_kind.items() if n >= MIN_DATES and n * 3 >= len(days) * 2]
+        usage = dominant[0] if len(dominant) == 1 else 'mixed' if sum(n >= MIN_DATES for n in by_kind.values()) > 1 else 'unknown'
         examples = sorted(computing_subjects[room], key=lambda s: (-len(room_subject_days[room, s]), s))[:5]
-        room_hints.append({'room': room, 'status': 'needs_verification', 'observedUse': 'computing_practical',
-                           'computingDistinctDates': len(days), 'allDistinctDates': len(room_days[room]),
+        room_hints.append({'room': room, 'status': 'needs_verification', 'observedUse': usage,
+                           'computingDistinctDates': len(computing_days[room]),
+                           'computingLabDistinctDates': len(computing_lab_days[room]),
+                           'allDistinctDates': len(days), 'useDistinctDates': by_kind,
                            'examples': [{'subject': s, 'distinctDates': len(room_subject_days[room, s])} for s in examples]})
     room_hints.sort(key=lambda r: (-r['computingDistinctDates'], r['room']))
+    room_usage = Counter(r['observedUse'] for r in room_hints)
     return {'snapshot': {'source': header['source'], 'date': header['snapshotDate'], 'sha256': archive_hash, 'rows': count},
             'policy': {'teacherLinks': 'historical_observation_not_verified_qualification', 'minimumDistinctDates': MIN_DATES,
                        'roomHints': 'observed_use_only_no_equipment_room_type_or_capacity_inference'},
             'counts': {'teacherSubjectObservations': len(observations),
                        'eligibleTeacherSubjectObservations': eligibility['eligible'],
                        'eligibleSubjects': len({r['subject'] for r in observations if r['eligibility'] == 'eligible'}),
-                       'needsVerificationRooms': len(room_hints),
+                       'needsVerificationRooms': len(room_hints), 'roomUses': dict(sorted(room_usage.items())),
+                       'archiveItLabRooms': sum(r['computingLabDistinctDates'] >= MIN_DATES for r in room_hints),
                        'eligibility': dict(sorted(eligibility.items()))},
             'teacherSubjectObservations': observations, 'roomHints': room_hints}
 
@@ -168,12 +196,30 @@ def catalog_plan(report, catalog):
             }
         else:
             hint = hints[label]
+            archive_lab = hint['computingLabDistinctDates'] >= MIN_DATES
+            catalog_lab = normalize(room.get('roomType') or '') == 'лаборатория'
+            archive_pc = archive_lab or (catalog_lab and hint['computingDistinctDates'] >= MIN_DATES)
+            usage = hint['observedUse']
+            if archive_pc:
+                profile = 'ПК'
+                trigger = (f"В архиве ИТ-лабораторные отмечены в {hint['computingLabDistinctDates']} разные даты. "
+                           "Лабораторное использование наблюдалось; официальный тип аудитории из этого не следует."
+                           if archive_lab else
+                           f"Справочник указывает тип «Лаборатория»; ИТ-практики или лабораторные в архиве были в "
+                           f"{hint['computingDistinctDates']} разные даты.")
+            elif usage in USE_LABELS:
+                profile = f"{USE_LABELS[usage]} · по архиву"
+                trigger = f"{USE_LABELS[usage]} отмечены в {hint['useDistinctDates'][usage]} из {hint['allDistinctDates']} дат."
+            elif usage == 'mixed':
+                profile = 'Смешанное использование · по архиву'
+                trigger = 'Повторяются занятия разных видов; один вид устойчиво не преобладает.'
+            else:
+                profile = 'Назначение не определено · по архиву'
+                trigger = 'В архиве недостаточно подтверждений одного устойчивого вида использования.'
             characteristics = {
-                'status': 'observed', 'fields': ['profile'],
-                'profile': 'По архиву: компьютерные практики (проверить оснащение)',
-                'reason': (f"В архиве ДГТУ от {report['snapshot']['date']} практические или лабораторные занятия "
-                           f"по компьютерным дисциплинам встречались в {hint['computingDistinctDates']} разные даты. "
-                           "Это не подтверждает наличие ПК, оборудования или вместимость."),
+                'status': 'observed', 'fields': ['profile'], 'profile': profile,
+                'reason': (f"Архив ДГТУ от {report['snapshot']['date']}. {trigger} "
+                           "Фактическое оборудование, количество ПК и вместимость эта запись не подтверждает."),
             }
         room_changes.append({'roomId': room['id'], 'room': room['name'], 'characteristics': characteristics})
     return changes, room_changes, dict(sorted(skipped.items()))
@@ -288,6 +334,7 @@ def main():
         result['catalog'] = {'targetUrl': api.base, 'publicVersion': before, 'plannedSubjects': len(changes), 'plannedLinks': sum(len(x['teacherIds']) for x in changes),
                              'plannedObservedRoomProfiles': sum(r['characteristics']['status']=='observed' for r in room_changes),
                              'plannedOfficialSourceRoomProfiles': sum(r['characteristics']['status']=='confirmed' for r in room_changes),
+                             'plannedArchivePcProfiles': sum(r['characteristics']['profile']=='ПК' and r['characteristics']['status']=='observed' for r in room_changes),
                              'skipped': skipped,
                              'changes': changes, 'roomProfiles': room_changes}
         if review is not None:
@@ -313,7 +360,7 @@ def main():
     summary = result['counts']
     if api is not None:
         summary = {**summary, **{k: result['catalog'][k] for k in
-                                 ('plannedSubjects', 'plannedLinks', 'plannedObservedRoomProfiles', 'plannedOfficialSourceRoomProfiles', 'skipped')}}
+                                 ('plannedSubjects', 'plannedLinks', 'plannedObservedRoomProfiles', 'plannedOfficialSourceRoomProfiles', 'plannedArchivePcProfiles', 'skipped')}}
     print(json.dumps(summary, ensure_ascii=False))
 
 
