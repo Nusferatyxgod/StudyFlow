@@ -11,6 +11,7 @@ services:
     image: python:3.12-alpine
     network_mode: "service:published"
     environment:
+      DISPATCHER_PASSWORD: ${DISPATCHER_PASSWORD:?Add DISPATCHER_PASSWORD to .env}
       PUBLICATION_KEY: ${PUBLICATION_KEY:?Add PUBLICATION_KEY to .env}
     volumes:
       - ./scripts/dgtu_public_archive.py:/release/seed.py:ro

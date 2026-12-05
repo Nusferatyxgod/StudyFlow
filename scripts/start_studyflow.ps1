@@ -174,6 +174,9 @@ do {
     }
     if ($notReady.Count -eq 0) {
         if ($seedArchive) {
+            Write-Host 'Загружаю справочники из того же архива ДГТУ...'
+            & docker @compose run --rm --no-deps release-archive python /release/seed.py seed-catalog /release/dgtu.jsonl.gz --fresh-local
+            if ($LASTEXITCODE -ne 0) { throw 'Не удалось заполнить справочники. Повторный запуск продолжит импорт без перезаписи уже добавленных записей.' }
             $publication = Invoke-RestMethod -Uri "$web/api/public/version" -TimeoutSec 10
             if ($publication.revision -eq 0) {
                 Write-Host 'Загружаем полный снимок ДГТУ от 9 ноября 2026 года (338 628 строк)...'

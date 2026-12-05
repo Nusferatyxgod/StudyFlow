@@ -1,6 +1,7 @@
 """Export, verify and optionally load only public DGTU timetable fields into a fresh local instance."""
 import argparse
 import collections
+from contextlib import closing
 import datetime as dt
 import gzip
 import hashlib
@@ -11,6 +12,7 @@ from pathlib import Path
 import re
 import sqlite3
 import tempfile
+import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 ARCHIVE = ROOT / 'database/snapshots/dgtu-2026-11-09.public.jsonl.gz'
@@ -147,6 +149,88 @@ def seed(archive, port, key):
     finally:
         connection.close()
 
+CATALOG_FIELDS = {'groups':'name', 'teachers':'displayName', 'rooms':'label', 'subjects':'name'}
+CATALOG_BATCHES = (('groups','rooms','teachers'), ('subjects',))
+
+
+def catalog_rows(archive):
+    """Use only public labels; never infer room features, capacities or teacher links."""
+    values = {kind:set() for kind in CATALOG_FIELDS}
+    with gzip.open(archive, 'rb') as packed:
+        header = json.loads(packed.readline())
+        values['groups'].update(header['groups'])
+        for line in packed:
+            lesson = json.loads(line)
+            for field, kind in (('teacher','teachers'), ('room','rooms'), ('subject','subjects')):
+                if kind != 'teachers' or not header['teachersAnonymized']:
+                    value = lesson[field].strip()
+                    if value:
+                        values[kind].add(value)
+    rows = {}
+    excluded = {}
+    for kind, field in CATALOG_FIELDS.items():
+        valid = sorted(value for value in values[kind]
+                       if 0 < len(value.encode('utf-16-le')) // 2 <= 150
+                       and (kind != 'rooms' or any(ch.isalnum() for ch in value)))
+        excluded[kind] = len(values[kind]) - len(valid)
+        rows[kind] = {value:{'id':'archive:'+hashlib.sha256(value.encode()).hexdigest(),
+                            field:value, 'snapshotDate':header['snapshotDate']} for value in valid}
+    return rows, excluded, header['snapshotDate']
+
+
+def seed_catalog(archive, host, port, password):
+    if host not in ('web','127.0.0.1') or not 1<=port<=65535 or not password:
+        raise ValueError('Catalog seeding requires a local release gateway and dispatcher credentials')
+    verify(archive)
+    rows, excluded, date = catalog_rows(archive)
+    ns = 'dgtu-release-archive'
+    token = None
+    with closing(http.client.HTTPConnection(host, port, timeout=120)) as conn:
+        def request(method, path, body=None, content='application/json'):
+            headers = {'Content-Type':content}
+            if token:
+                headers['Authorization'] = 'Bearer '+token
+            conn.request(method, path, body, headers)
+            reply = conn.getresponse()
+            data = reply.read()
+            if reply.status != 200:
+                raise ValueError(f'Catalog bootstrap: {path} returned HTTP {reply.status}')
+            return json.loads(data)
+        token = request('POST','/api/auth/login',line({'login':'dispatcher','password':password}))['token']
+        total = 0
+        for batch in CATALOG_BATCHES:
+            current = request('GET','/api/catalog/snapshot')
+            boundary = uuid.uuid4().hex
+            parts = [f'--{boundary}\r\nContent-Disposition: form-data; name="namespace"\r\n\r\n{ns}\r\n'.encode()]
+            expected = 0
+            for kind in batch:
+                existing = {row['name'] for row in current[kind]}
+                new_items = [row for value,row in rows[kind].items() if value not in existing]
+                if not new_items:
+                    continue
+                expected += len(new_items)
+                parts.extend((
+                    f'--{boundary}\r\nContent-Disposition: form-data; name="files"; filename="{kind}.json"\r\nContent-Type: application/json\r\n\r\n'.encode(),
+                    line({'schemaVersion':'0.1','datasetId':'dgtu-'+date,'entityType':kind,'items':new_items}),
+                    b'\r\n'))
+            if not expected:
+                continue
+            parts.append(f'--{boundary}--\r\n'.encode())
+            preview = request('POST','/api/catalog/imports/preview',b''.join(parts),
+                              'multipart/form-data; boundary='+boundary)
+            if preview['created'] != expected or any(preview[k] for k in ('conflicts','updated','skipped','unchanged')):
+                raise ValueError('Catalog import is not create-only; no changes were applied from this batch')
+            result = request('POST','/api/catalog/imports/'+preview['id']+'/confirm')
+            if result.get('applied') is not True:
+                raise ValueError('Catalog import was not confirmed')
+            total += expected
+        after = request('GET','/api/catalog/snapshot')
+        for kind in CATALOG_FIELDS:
+            if not rows[kind].keys() <= {row['name'] for row in after[kind]}:
+                raise ValueError(f'Catalog bootstrap failed to verify {kind}')
+    return {'created':total, 'verified':{k:len(v) for k,v in rows.items()}, 'excluded':excluded}
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     sub=parser.add_subparsers(dest='operation',required=True)
@@ -155,9 +239,13 @@ def main():
     p=sub.add_parser('verify');p.add_argument('archive',type=Path,nargs='?',default=ARCHIVE)
     p=sub.add_parser('seed');p.add_argument('archive',type=Path,nargs='?',default=ARCHIVE)
     p.add_argument('--port',required=True,type=int);p.add_argument('--fresh-local',action='store_true',required=True)
+    p=sub.add_parser('seed-catalog');p.add_argument('archive',type=Path)
+    p.add_argument('--host',default='web');p.add_argument('--port',type=int,default=80)
+    p.add_argument('--fresh-local',action='store_true',required=True)
     args=parser.parse_args()
     if args.operation=='export':result=export(args.source,args.output,args.keep_teacher_names)
     elif args.operation=='verify':result=verify(args.archive)
+    elif args.operation=='seed-catalog':result=seed_catalog(args.archive,args.host,args.port,os.getenv('DISPATCHER_PASSWORD'))
     else:result=seed(args.archive,args.port,os.getenv('PUBLICATION_KEY'))
     print(json.dumps(result,ensure_ascii=False),flush=True)
 
