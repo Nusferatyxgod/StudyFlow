@@ -10,6 +10,8 @@ builder.Services.AddProblemDetails();builder.AddDatabase();
 var key=builder.Configuration["Publication:Key"]??"";
 if(key.Length<32)throw new InvalidOperationException("Publication__Key must contain at least 32 characters.");
 var json=new JsonSerializerOptions(JsonSerializerDefaults.Web);
+// Acquire before deserializing. Concurrent large uploads must not allocate multiple object graphs.
+var publicationIngress = new SemaphoreSlim(1, 1);
 var app=builder.Build();app.UseExceptionHandler();app.MapDatabaseHealth();
 await app.MigrateAsync(typeof(Program).Assembly);
 async Task<ScheduleSnapshot?> Snapshot(NpgsqlDataSource source,CancellationToken ct)
@@ -52,49 +54,97 @@ app.MapPost("/api/internal/occupancy",async Task<IResult> (string[] dates,HttpCo
     }
     return Results.Ok(new ScheduleSnapshot(revision,"Europe/Moscow",lessons.ToArray()));
 });
-app.MapPut("/api/internal/snapshot",async Task<IResult> (ScheduleSnapshot snapshot,HttpContext http,NpgsqlDataSource source,CancellationToken ct)=>
+app.MapPut("/api/internal/snapshot",async Task<IResult> (HttpContext http,NpgsqlDataSource source,CancellationToken ct)=>
 {
-    var given=http.Request.Headers["X-Publish-Key"].ToString();
-    if(!CryptographicOperations.FixedTimeEquals(SHA256.HashData(Encoding.UTF8.GetBytes(given)),SHA256.HashData(Encoding.UTF8.GetBytes(key))))return Results.Unauthorized();
-    if(snapshot.Revision<=0 || snapshot.TimeZone!="Europe/Moscow" || snapshot.Lessons is null || snapshot.Lessons.Length>PublicScheduleLimits.MaxLessons || snapshot.Lessons.Any(x => x is null) || snapshot.Lessons.Select(x=>x.Id).Distinct().Count()!=snapshot.Lessons.Length)return Results.BadRequest();
-    if (snapshot.Groups is not null && (snapshot.Groups.Length > 5000 || snapshot.Groups.Any(x => string.IsNullOrWhiteSpace(x) || x.Length > 150))) return Results.BadRequest();
-    var cancelled = snapshot.CancelledLessons ?? [];
-    if(cancelled.Any(x => x is null) || cancelled.Length > PublicScheduleLimits.MaxLessons ||
-        snapshot.Lessons.Concat(cancelled).Select(x => x.Id).Distinct().Count() != snapshot.Lessons.Length + cancelled.Length ||
-        snapshot.ProtectedOrigins?.Any(string.IsNullOrWhiteSpace) == true) return Results.BadRequest();
-    foreach(var lesson in snapshot.Lessons.Concat(cancelled))
-        if(lesson.Id<=0 || lesson.TeacherId is <=0 || lesson.RoomId is <=0 || lesson.GroupId is <=0 || lesson.Participants?.Any(p=>p?.GroupId is <=0)==true || string.IsNullOrWhiteSpace(lesson.Group) || lesson.Group.Length > 150 || new[]{lesson.Day,lesson.Subject,lesson.Teacher,lesson.Room}.Any(x=>x is null||x.Length>2000)
-            || lesson.Participants is null && new[]{lesson.Day,lesson.Subject,lesson.Teacher,lesson.Room}.Any(x=>string.IsNullOrWhiteSpace(x)||x.Length>150)
-            || lesson.Participants is not null && (lesson.Participants.Length is < 1 or > 500 || lesson.Participants.Any(p => p is null || string.IsNullOrWhiteSpace(p.Group) || p.Group.Length > 150 || p.Subgroup < 0))
-            || !DateOnly.TryParseExact(lesson.Date,"yyyy-MM-dd",out var date) || date.Year<2000 || date.Year>2100
-            || !TimeOnly.TryParseExact(lesson.StartsAt,"HH:mm",out var start) || !TimeOnly.TryParseExact(lesson.EndsAt,"HH:mm",out var end) || start>=end)return Results.BadRequest();
-    var payload=JsonSerializer.SerializeToUtf8Bytes(snapshot,json);
-    var checksum=Convert.ToHexString(SHA256.HashData(payload));
-    await using var connection=await source.OpenConnectionAsync(ct);
-    await using var tx=await connection.BeginTransactionAsync(ct);
-    await using(var gate=new NpgsqlCommand("SELECT pg_advisory_xact_lock(402002)",connection,tx))await gate.ExecuteNonQueryAsync(ct);
-    long currentRevision = 0;
-    await using(var read=new NpgsqlCommand("SELECT revision,checksum FROM public_snapshot WHERE singleton=true",connection,tx))
-    await using(var reader=await read.ExecuteReaderAsync(ct))
+    if (!Authorized(http)) return Results.Unauthorized();
+    if (!http.Request.HasJsonContentType()) return Results.StatusCode(StatusCodes.Status415UnsupportedMediaType);
+    // Do not queue large bodies in this process. The caller can retry the same revision.
+    if (!await publicationIngress.WaitAsync(0, ct))
     {
-        if(await reader.ReadAsync(ct))
-        {
-            var previous=reader.GetInt64(0);
-            currentRevision = previous;
-            if(snapshot.Revision<previous || snapshot.Revision==previous && reader.GetString(1)!=checksum)return Results.Conflict();
-            if(snapshot.Revision==previous)return Results.Ok(new {revision=previous});
-        }
+        http.Response.Headers.RetryAfter = "3";
+        return Results.Json(new { message = "Выполняется другая публикация. Повторите попытку." },
+            statusCode: StatusCodes.Status503ServiceUnavailable);
     }
-    if (snapshot.BaseRevision is { } expected && expected != currentRevision) return Results.Conflict(new { message = "Опубликованная версия изменилась после предпросмотра." });
-    await using var save=new NpgsqlCommand("INSERT INTO public_snapshot(singleton,revision,checksum,payload) VALUES(true,$1,$2,$3) ON CONFLICT(singleton) DO UPDATE SET revision=excluded.revision,checksum=excluded.checksum,payload=excluded.payload,published_at=now()",connection,tx);
-    save.CommandTimeout=300;
-    save.Parameters.AddWithValue(snapshot.Revision);save.Parameters.AddWithValue(checksum);save.Parameters.AddWithValue(NpgsqlDbType.Jsonb,payload);
-    await save.ExecuteNonQueryAsync(ct);
-    // Снимок и его поисковый индекс всегда переключаются в одной транзакции.
-    await using(var projection=new NpgsqlCommand("SELECT replace_public_search_projection(payload) FROM public_snapshot WHERE singleton=true",connection,tx))
-    { projection.CommandTimeout=300; await projection.ExecuteNonQueryAsync(ct); }
-    await tx.CommitAsync(ct);
-    return Results.Ok(new {revision=snapshot.Revision});
+    try
+    {
+        ScheduleSnapshot? snapshot;
+        try { snapshot = await http.Request.ReadFromJsonAsync<ScheduleSnapshot>(json, ct); }
+        catch (JsonException) { return Results.BadRequest(new { message = "Недопустимый JSON снимка." }); }
+        if(snapshot is null || snapshot.Revision<=0 || snapshot.TimeZone!="Europe/Moscow" || snapshot.Lessons is null || snapshot.Lessons.Length>PublicScheduleLimits.MaxLessons || snapshot.Lessons.Any(x => x is null) || snapshot.Lessons.Select(x=>x.Id).Distinct().Count()!=snapshot.Lessons.Length)return Results.BadRequest();
+        if (snapshot.Groups is not null && (snapshot.Groups.Length > 5000 || snapshot.Groups.Any(x => string.IsNullOrWhiteSpace(x) || x.Length > 150))) return Results.BadRequest();
+        var cancelled = snapshot.CancelledLessons ?? [];
+        if(cancelled.Any(x => x is null) || cancelled.Length > PublicScheduleLimits.MaxLessons ||
+            snapshot.Lessons.Concat(cancelled).Select(x => x.Id).Distinct().Count() != snapshot.Lessons.Length + cancelled.Length ||
+            snapshot.ProtectedOrigins?.Any(string.IsNullOrWhiteSpace) == true) return Results.BadRequest();
+        foreach(var lesson in snapshot.Lessons.Concat(cancelled))
+            if(lesson.Id<=0 || lesson.TeacherId is <=0 || lesson.RoomId is <=0 || lesson.GroupId is <=0 || lesson.Participants?.Any(p=>p?.GroupId is <=0)==true || string.IsNullOrWhiteSpace(lesson.Group) || lesson.Group.Length > 150 || new[]{lesson.Day,lesson.Subject,lesson.Teacher,lesson.Room}.Any(x=>x is null||x.Length>2000)
+                || lesson.Participants is null && new[]{lesson.Day,lesson.Subject,lesson.Teacher,lesson.Room}.Any(x=>string.IsNullOrWhiteSpace(x)||x.Length>150)
+                || lesson.Participants is not null && (lesson.Participants.Length is < 1 or > 500 || lesson.Participants.Any(p => p is null || string.IsNullOrWhiteSpace(p.Group) || p.Group.Length > 150 || p.Subgroup < 0))
+                || !DateOnly.TryParseExact(lesson.Date,"yyyy-MM-dd",out var date) || date.Year<2000 || date.Year>2100
+                || !TimeOnly.TryParseExact(lesson.StartsAt,"HH:mm",out var start) || !TimeOnly.TryParseExact(lesson.EndsAt,"HH:mm",out var end) || start>=end)return Results.BadRequest();
+        var revision = snapshot.Revision;
+        var baseRevision = snapshot.BaseRevision;
+        var notice = snapshot.Notice;
+        // Keep the canonical checksum and exact JSON shape; spool the serialized bytes instead of
+        // retaining a second giant array in the .NET heap. Dispose/delete on success, error or cancellation.
+        var filename = Path.Combine(Path.GetTempPath(), $"studyflow-snapshot-{Guid.NewGuid():N}.json");
+        await using var payload = new FileStream(filename, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None,
+            bufferSize: 64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan | FileOptions.DeleteOnClose);
+        await JsonSerializer.SerializeAsync(payload, snapshot, json, ct);
+        payload.Position = 0;
+        var checksum = Convert.ToHexString(await SHA256.HashDataAsync(payload, ct));
+        payload.Position = 0;
+        await using var connection=await source.OpenConnectionAsync(ct);
+        await using var tx=await connection.BeginTransactionAsync(ct);
+        await using(var gate=new NpgsqlCommand("SELECT pg_advisory_xact_lock(402002)",connection,tx))await gate.ExecuteNonQueryAsync(ct);
+        long currentRevision = 0;
+        await using(var read=new NpgsqlCommand("SELECT revision,checksum FROM public_snapshot WHERE singleton=true",connection,tx))
+        await using(var reader=await read.ExecuteReaderAsync(ct))
+        {
+            if(await reader.ReadAsync(ct))
+            {
+                var previous=reader.GetInt64(0);
+                currentRevision = previous;
+                if(revision<previous || revision==previous && reader.GetString(1)!=checksum)return Results.Conflict();
+                if(revision==previous)return Results.Ok(new {revision=previous});
+            }
+        }
+        if (baseRevision is { } expected && expected != currentRevision) return Results.Conflict(new { message = "Опубликованная версия изменилась после предпросмотра." });
+        // Avoid expanding the entire stored JSON inside PostgreSQL a second time. Stream the rows
+        // into a transaction-local table instead; an aborted COPY never becomes visible to readers.
+        await using (var stage = new NpgsqlCommand(
+            "CREATE TEMP TABLE incoming_public_lessons (id integer NOT NULL, payload jsonb NOT NULL) ON COMMIT DROP", connection, tx))
+            await stage.ExecuteNonQueryAsync(ct);
+        await using (var rows = await connection.BeginBinaryImportAsync(
+            "COPY pg_temp.incoming_public_lessons (id, payload) FROM STDIN (FORMAT BINARY)", ct))
+        {
+            rows.Timeout = TimeSpan.FromMinutes(5);
+            foreach (var lesson in snapshot.Lessons)
+            {
+                await rows.StartRowAsync(ct);
+                await rows.WriteAsync(lesson.Id, NpgsqlDbType.Integer, ct);
+                await rows.WriteAsync(JsonSerializer.Serialize(lesson, json), NpgsqlDbType.Jsonb, ct);
+            }
+            await rows.CompleteAsync(ct);
+        }
+        var groups = snapshot.Groups ?? [];
+        snapshot = null;
+        await using var save=new NpgsqlCommand("INSERT INTO public_snapshot(singleton,revision,checksum,payload,notice,notice_revision) VALUES(true,$1,$2,$3,$4,$1) ON CONFLICT(singleton) DO UPDATE SET revision=excluded.revision,checksum=excluded.checksum,payload=excluded.payload,notice=excluded.notice,notice_revision=excluded.notice_revision,published_at=now()",connection,tx);
+        save.CommandTimeout=300;
+        save.Parameters.AddWithValue(revision);save.Parameters.AddWithValue(checksum);save.Parameters.AddWithValue(NpgsqlDbType.Json,payload);
+        save.Parameters.AddWithValue(NpgsqlDbType.Text, (object?)notice ?? DBNull.Value);
+        await save.ExecuteNonQueryAsync(ct);
+        // Снимок и его поисковый индекс всегда переключаются в одной транзакции.
+        await using(var projection = new NpgsqlCommand("SELECT apply_staged_public_search_projection($1)", connection, tx))
+        {
+            projection.CommandTimeout = 300;
+            projection.Parameters.AddWithValue(groups);
+            await projection.ExecuteNonQueryAsync(ct);
+        }
+        await tx.CommitAsync(ct);
+        return Results.Ok(new {revision});
+    }
+    finally { publicationIngress.Release(); }
 });
 app.MapGet("/api/public/version",async (NpgsqlDataSource source,CancellationToken ct)=>
 {
@@ -133,7 +183,7 @@ app.MapGet("/api/public/schedule",async Task<IResult> (string group,NpgsqlDataSo
     return Results.Ok(lessons);
 });
 app.MapGet("/api/public/notice", async (NpgsqlDataSource source, CancellationToken ct) => {
-    await using var cmd=source.CreateCommand("SELECT payload->>'notice' FROM public_snapshot WHERE singleton=true");
+    await using var cmd=source.CreateCommand("SELECT CASE WHEN notice_revision=revision THEN notice ELSE payload->>'notice' END FROM public_snapshot WHERE singleton=true");
     await using var reader=await cmd.ExecuteReaderAsync(ct);
     if(!await reader.ReadAsync(ct))
         return Results.Ok(new { notice = "Это демонстрационное расписание. Настоящие занятия появятся после первой публикации." });
