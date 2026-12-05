@@ -6,7 +6,7 @@ record BoundedSearchResult(bool Found, bool LimitReached, CalculatedLesson[] Les
 static class BoundedScheduleSearch
 {
     private record TeacherChoice(int Id, string[] Warnings);
-    private record RoomChoice(int Id, bool CapacityUnchecked, string[] Warnings);
+    private record RoomChoice(int Id, bool CapacityUnchecked, string[] Warnings, bool RoomTypeMismatch);
     // Для заданных нагрузки и времени допустимость преподавателя и аудитории независима.
     // Храним T + R альтернатив вместо T * R сочетаний, не отбрасывая ни одного.
     private record Candidate(CalculatedLesson Lesson, TeacherChoice[] Teachers, RoomChoice[] Rooms);
@@ -16,7 +16,7 @@ static class BoundedScheduleSearch
     public static BoundedSearchResult Find(WorkloadItem[] workloads, Dictionary<int, int> assigned,
         (DateOnly Date, TimeOnly Start, TimeOnly End)[] slots, CalendarInput calendar, Dictionary<string, CatalogItem[]> data,
         ILookup<string, OccupiedLesson> occupied, IReadOnlyList<UnavailabilityItem> blocks,
-        Dictionary<(int WorkloadId, DateOnly Week), int> weeks, HashSet<(int WorkloadId, DateOnly Date)> assignedDays, HashSet<(int GroupId, DateOnly Date)> occupiedGroupDays, GroupGapContext gapContext, bool spreadAcrossDays, bool spreadGroupDays, bool minimizeGroupGaps, CancellationToken ct, Action<CalculationProgress>? progress = null, bool preferEarlier = false, bool allowUnverifiedCapacity = false, IReadOnlyList<CalculatedLesson>? seed = null, int solverSeconds = 5, Action<CalculationCheckpoint>? checkpoint = null)
+        Dictionary<(int WorkloadId, DateOnly Week), int> weeks, HashSet<(int WorkloadId, DateOnly Date)> assignedDays, HashSet<(int GroupId, DateOnly Date)> occupiedGroupDays, GroupGapContext gapContext, bool spreadAcrossDays, bool spreadGroupDays, bool minimizeGroupGaps, CancellationToken ct, Action<CalculationProgress>? progress = null, bool preferEarlier = false, bool allowUnverifiedCapacity = false, IReadOnlyList<CalculatedLesson>? seed = null, int solverSeconds = 5, Action<CalculationCheckpoint>? checkpoint = null, bool preferRoomType = true)
     {
         var options = new List<Options>();
         var occupancyIndex = new OccupancyIndex(occupied.SelectMany(day => day));
@@ -38,6 +38,7 @@ static class BoundedScheduleSearch
                 input.EquipmentIds.Any(id => !data["equipment"].Any(e => e.Id == id))) continue;
             var rooms = data["rooms"].Where(r => CapacityPolicy.Allows(groups, r, allowUnverifiedCapacity, out _) && (input.EquipmentIds.Length == 0 || r.EquipmentKnown && input.EquipmentIds.All(r.EquipmentIds.Contains))).OrderBy(r => { CapacityPolicy.Allows(groups, r, allowUnverifiedCapacity, out var uncheckedCapacity); return uncheckedCapacity; }).ThenBy(r => r.Name).ThenBy(r => r.Id).ToArray();
             if (rooms.Length == 0) continue; // Другой интервал не создаст подходящую аудиторию.
+            var preferredKind = RoomTypePreference.For(input.Kind, data["subjects"].First(s => s.Id == input.SubjectId).Name);
             var candidates = new List<Candidate>();
             var earlyBlocks = blocks.Where(b => b.Input.Kind == "groups" && input.Participants.Any(p => p.GroupId == b.Input.ResourceId) ||
                 b.Input.Kind == "teachers" && input.TeacherIds.Contains(b.Input.ResourceId)).ToArray();
@@ -85,7 +86,7 @@ static class BoundedScheduleSearch
                     var checkedRoom = ScheduleOccupancy.Validate(roomCandidate, null, neighbours);
                     if (checkedRoom.Error is not null) continue;
                     CapacityPolicy.Allows(groups, room, allowUnverifiedCapacity, out var uncheckedCapacity);
-                    availableRooms.Add(new(room.Id, uncheckedCapacity, checkedRoom.Warnings));
+                    availableRooms.Add(new(room.Id, uncheckedCapacity, checkedRoom.Warnings, RoomTypePreference.Mismatch(preferredKind, room.RoomType)));
                     candidatesAccepted++;
                 }
                 if (availableRooms.Count == 0) continue;
@@ -103,6 +104,7 @@ static class BoundedScheduleSearch
         var groupsById = new Dictionary<int, Dictionary<int, List<IntervalVar>>>();
         var occupiedDays = new List<BoolVar>();
         var uncheckedChoices = new List<BoolVar>();
+        var nonPreferredRoomChoices = new List<BoolVar>();
         var groupDayCandidates = new Dictionary<(int Group, DateOnly Date), List<BoolVar>>();
         var gapCandidates = new Dictionary<(int Group, int Subgroup, DateOnly Date, TimeOnly Start), List<BoolVar>>();
         static void Append(Dictionary<int, List<IntervalVar>> target, int id, IntervalVar interval)
@@ -138,6 +140,7 @@ static class BoundedScheduleSearch
                     Append(roomsById, candidate.Rooms[k].Id,
                         model.NewOptionalFixedSizeIntervalVar(start, duration, roomChoices[k], $"ri{i}_{j}_{k}"));
                     if (candidate.Rooms[k].CapacityUnchecked) uncheckedChoices.Add(roomChoices[k]);
+                    if (preferRoomType && candidate.Rooms[k].RoomTypeMismatch) nonPreferredRoomChoices.Add(roomChoices[k]);
                 }
                 if (seed is not null)
                 {
@@ -257,8 +260,19 @@ static class BoundedScheduleSearch
         var weight = allowUnverifiedCapacity ? (remainingTotal + 1) * uncertaintyWeight : uncertaintyWeight;
         var startCost = preferEarlier ? LinearExpr.Sum(options.SelectMany((option, i) => option.Candidates.Select((candidate, j) =>
             LinearExpr.Term(variables[i][j], candidate.Lesson.StartsAt.Hour * 60 + candidate.Lesson.StartsAt.Minute)))) : LinearExpr.Constant(0);
-        model.Maximize(placed * weight - LinearExpr.Sum(uncheckedChoices) * uncertaintyWeight + (LinearExpr.Sum(occupiedDays) - LinearExpr.Sum(gapTerms)) * preferenceWeight -
-            startCost);
+        var originalObjective = placed * weight - LinearExpr.Sum(uncheckedChoices) * uncertaintyWeight +
+            (LinearExpr.Sum(occupiedDays) - LinearExpr.Sum(gapTerms)) * preferenceWeight - startCost;
+        if (nonPreferredRoomChoices.Count == 0) model.Maximize(originalObjective);
+        else
+        {
+            // Bound the old objective explicitly before scaling; otherwise OR-Tools' coefficient
+            // overflow check may count every room alternative as simultaneously selected.
+            var lower = -remainingTotal * uncertaintyWeight - gapTerms.Count * preferenceWeight - timeBound;
+            var upper = remainingTotal * weight + occupiedDays.Count * preferenceWeight;
+            var oldScore = model.NewIntVar(lower, upper, "original_objective");
+            model.Add(oldScore == originalObjective);
+            model.Maximize(oldScore * (remainingTotal + 1) - LinearExpr.Sum(nonPreferredRoomChoices));
+        }
         CalculationCheckpoint Collect(Func<ILiteral, bool> value)
         {
             var chosenLessons = new List<CalculatedLesson>();
@@ -273,7 +287,7 @@ static class BoundedScheduleSearch
                         var selected = resources[i][j];
                         var teacher = candidate.Teachers[Array.FindIndex(selected.Teachers, v => value(v))];
                         var room = candidate.Rooms[Array.FindIndex(selected.Rooms, v => value(v))];
-                        chosenLessons.Add(candidate.Lesson with { Number = ++number, TeacherId = teacher.Id, RoomId = room.Id, CapacityUnchecked = room.CapacityUnchecked });
+                        chosenLessons.Add(candidate.Lesson with { Number = ++number, TeacherId = teacher.Id, RoomId = room.Id, CapacityUnchecked = room.CapacityUnchecked, RoomTypeMismatch = room.RoomTypeMismatch });
                         chosenWarnings.UnionWith(teacher.Warnings);
                         chosenWarnings.UnionWith(room.Warnings);
                         if (room.CapacityUnchecked) chosenWarnings.Add("Некоторые пары имеют непроверенную вместимость: уточните численность групп и вместимость аудиторий и повторите расчёт. Сохранение недоступно.");
