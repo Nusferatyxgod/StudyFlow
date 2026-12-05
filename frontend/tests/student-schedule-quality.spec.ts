@@ -87,10 +87,10 @@ test('Пара без ПК остаётся в расписании только
   const previewResult = await preview
   expect(previewResult.ok(), await previewResult.text()).toBeTruthy()
   const card = page.getByRole('heading', { name: 'Просмотр публикации рассчитанного черновика' }).locator('..')
-  const publish = card.getByRole('button', { name: 'Опубликовать с резервными аудиториями' })
+  const publish = card.getByRole('button', { name: 'Опубликовать с исключениями' })
   await expect(publish).toBeDisabled()
-  await card.getByRole('checkbox', { name: /Подтверждаю резервные аудитории для всех 1 / }).check()
-  const sent = page.waitForResponse(r => r.url().endsWith('/confirm-computer-reserve') && r.request().method() === 'POST', { timeout: 90_000 })
+  await card.getByRole('checkbox', { name: /Опубликовать как исключение/ }).check()
+  const sent = page.waitForResponse(r => r.url().endsWith('/confirm-exceptions') && r.request().method() === 'POST', { timeout: 90_000 })
   await publish.click()
   expect((await sent).ok()).toBeTruthy()
 
