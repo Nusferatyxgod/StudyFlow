@@ -27,7 +27,9 @@ sealed class PublishedCorrection(NpgsqlDataSource source, PublishedClient publis
         await using var connection=await source.OpenConnectionAsync(ct);
         await using var tx=await connection.BeginTransactionAsync(ct);
         await PlanningStore.Lock(connection,tx,ct);
-        var current=await published.Read(ct,connection,tx);
+        // A preview only checks the new day. Confirmation must always reload the full snapshot.
+        var current=preview ? await published.ReadDates([input.Date.ToString("yyyy-MM-dd")],ct,id)
+                            : await published.Read(ct,connection,tx);
         if (current.Revision!=input.Revision) return Results.Conflict(new { message="Расписание изменилось. Обновите список и снова выберите пару." });
         var index=Array.FindIndex(current.Lessons,l=>l.Id==id);
         if(index<0) return Results.NotFound(new { message="Пара не найдена в опубликованном расписании." });

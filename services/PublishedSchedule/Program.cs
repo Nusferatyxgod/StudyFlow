@@ -35,23 +35,26 @@ app.MapGet("/api/internal/snapshot", async (HttpContext http, NpgsqlDataSource s
     await using var content = reader.GetStream(0);
     await content.CopyToAsync(http.Response.Body, ct);
 });
-app.MapPost("/api/internal/occupancy",async Task<IResult> (string[] dates,HttpContext http,NpgsqlDataSource source,CancellationToken ct)=>
+app.MapPost("/api/internal/occupancy",async Task<IResult> (string[] dates,int? includeLessonId,HttpContext http,NpgsqlDataSource source,CancellationToken ct)=>
 {
     if(!Authorized(http))return Results.Unauthorized();
-    if(dates is null || dates.Any(d=>d is null || !DateOnly.TryParseExact(d,"yyyy-MM-dd",out _)))return Results.BadRequest();
+    if(includeLessonId is <=0 || dates is null || dates.Any(d=>d is null || !DateOnly.TryParseExact(d,"yyyy-MM-dd",out _)))return Results.BadRequest();
     await using var connection=await source.OpenConnectionAsync(ct);
     await using var tx=await connection.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead,ct);
     await using var version=new NpgsqlCommand("SELECT revision FROM public_snapshot WHERE singleton=true",connection,tx);
     var value=await version.ExecuteScalarAsync(ct);
     var revision=value is long current ? current : 0;
     var lessons=new List<PublicLesson>();
-    if(revision>0 && dates.Length>0)
+    if(revision>0 && (dates.Length>0 || includeLessonId.HasValue))
     {
-        await using var query=new NpgsqlCommand("SELECT payload::text FROM public_search_lessons WHERE date_value=ANY($1)",connection,tx);
+        const string sql="SELECT payload::text FROM public_search_lessons WHERE date_value=ANY($1)";
+        await using var query=new NpgsqlCommand(includeLessonId.HasValue ? sql+" OR id=$2" : sql,connection,tx);
         query.Parameters.AddWithValue(dates.Distinct().ToArray());
+        if(includeLessonId is int id)query.Parameters.AddWithValue(id);
         await using var reader=await query.ExecuteReaderAsync(ct);
         while(await reader.ReadAsync(ct))lessons.Add(JsonSerializer.Deserialize<PublicLesson>(reader.GetString(0),json)!);
     }
+    if(includeLessonId.HasValue)http.Response.Headers["X-Included-Lesson"]="1";
     return Results.Ok(new ScheduleSnapshot(revision,"Europe/Moscow",lessons.ToArray()));
 });
 app.MapPut("/api/internal/snapshot",async Task<IResult> (HttpContext http,NpgsqlDataSource source,CancellationToken ct)=>
@@ -80,6 +83,10 @@ app.MapPut("/api/internal/snapshot",async Task<IResult> (HttpContext http,Npgsql
             if(lesson.Id<=0 || lesson.TeacherId is <=0 || lesson.RoomId is <=0 || lesson.GroupId is <=0 || lesson.Participants?.Any(p=>p?.GroupId is <=0)==true || string.IsNullOrWhiteSpace(lesson.Group) || lesson.Group.Length > 150 || new[]{lesson.Day,lesson.Subject,lesson.Teacher,lesson.Room}.Any(x=>x is null||x.Length>2000)
                 || lesson.Participants is null && new[]{lesson.Day,lesson.Subject,lesson.Teacher,lesson.Room}.Any(x=>string.IsNullOrWhiteSpace(x)||x.Length>150)
                 || lesson.Participants is not null && (lesson.Participants.Length is < 1 or > 500 || lesson.Participants.Any(p => p is null || string.IsNullOrWhiteSpace(p.Group) || p.Group.Length > 150 || p.Subgroup < 0))
+                || lesson.MovedFrom is {} previous &&
+                    (!DateOnly.TryParseExact(previous.Date,"yyyy-MM-dd",out var priorDate) || priorDate.Year is <2000 or >2100
+                     || !TimeOnly.TryParseExact(previous.StartsAt,"HH:mm",out var priorStart)
+                     || !TimeOnly.TryParseExact(previous.EndsAt,"HH:mm",out var priorEnd) || priorStart>=priorEnd)
                 || !DateOnly.TryParseExact(lesson.Date,"yyyy-MM-dd",out var date) || date.Year<2000 || date.Year>2100
                 || !TimeOnly.TryParseExact(lesson.StartsAt,"HH:mm",out var start) || !TimeOnly.TryParseExact(lesson.EndsAt,"HH:mm",out var end) || start>=end)return Results.BadRequest();
         var revision = snapshot.Revision;
@@ -146,6 +153,7 @@ app.MapPut("/api/internal/snapshot",async Task<IResult> (HttpContext http,Npgsql
     }
     finally { publicationIngress.Release(); }
 });
+app.MapGet("/api/public/schedule.ics", GroupCalendar.Get);
 app.MapGet("/api/public/version",async (NpgsqlDataSource source,CancellationToken ct)=>
 {
     await using var cmd=source.CreateCommand("SELECT revision,published_at FROM public_snapshot WHERE singleton=true");

@@ -1,0 +1,23 @@
+.calendar-subscription {
+  font-size: .9rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.calendar-subscription summary {
+  width: fit-content;
+  cursor: pointer;
+  min-height: 44px;
+  padding: 12px 0 8px;
+  font-weight: 600;
+}
+.calendar-subscription[open] {
+  border-bottom: 1px solid #8994ab66;
+  padding-bottom: 12px;
+}
+.calendar-subscription p { margin: 0 0 10px; }
+.calendar-subscription p:empty { margin: 0; }
+.calendar-subscription__local { border-inline-start: 3px solid currentColor; padding-inline-start: 10px; }
+.calendar-subscription__url { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.calendar-subscription__url input { flex: 1 1 14rem; min-width: 0; }
+.calendar-subscription__url button { flex: 1 0 auto; max-width: 100%; }
+.calendar-subscription a { color: inherit; text-decoration: underline; text-underline-offset: .15em; }

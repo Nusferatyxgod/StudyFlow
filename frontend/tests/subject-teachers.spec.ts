@@ -9,8 +9,9 @@ test('Преподаватели закрепляются через дисци�
   const headers = { Authorization: `Bearer ${token}` }
   const teacherIds: number[] = []
   let subjectId: number | undefined
-  const subjectName = 'Браузерная дисциплина закрепления'
-  const teacherNames = ['Браузерный преподаватель А', 'Браузерный преподаватель Б']
+  const run = Date.now()
+  const subjectName = `Браузерная дисциплина закрепления ${run}`
+  const teacherNames = [`Браузерный преподаватель Иванов ${run}`, `Браузерный преподаватель Петров ${run}`]
   try {
     for (const name of teacherNames) {
       const response = await request.post('/api/catalog/teachers', { headers, data: { name } })

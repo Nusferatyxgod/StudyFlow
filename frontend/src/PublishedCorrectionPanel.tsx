@@ -140,9 +140,8 @@ export default function PublishedCorrectionPanel({ data, session, onPublished, o
         { method: 'POST', body: JSON.stringify(ready.change) }, session.token)
       setMessage({ kind: 'success', text: result.message })
       clearSearch()
-      onPublished()
     } catch (e) { setError(errorMessage(e)); setReady(null) }
-    finally { setBusy('') }
+    finally { onPublished(); setBusy('') }
   }
   async function load(event: FormEvent) {
     event.preventDefault()
@@ -161,9 +160,11 @@ export default function PublishedCorrectionPanel({ data, session, onPublished, o
     if (!selection || !pair || !slot || busy) return
     setBusy('Проверяем перенос пары…'); setError(''); setMessage(null); setPreview(null)
     try {
-      setPreview(await api<{ warnings: string[] }>(`/api/planning/published-lessons/${pair.id}/move-preview`, {
+      const result = await api<{ revision: number; warnings: string[] }>(`/api/planning/published-lessons/${pair.id}/move-preview`, {
         method: 'POST', body: JSON.stringify({ ...slot, revision: selection.revision }),
-      }, session.token))
+      }, session.token)
+      if (result.revision !== selection.revision) throw new Error('Расписание обновилось. Повторите поиск.')
+      setPreview(result)
       setMessage({ kind: 'info', text: 'Перенос проверен. Подтвердите публикацию, если всё верно.' })
     } catch (e) { setError(errorMessage(e)) }
     finally { setBusy('') }

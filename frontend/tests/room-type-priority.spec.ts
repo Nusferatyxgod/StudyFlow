@@ -53,6 +53,14 @@ test('Составитель предпочитает тип, допускает
   await page.getByText('Расчёт по нагрузке', { exact: true }).click()
   await page.getByLabel('Календарь расчёта').selectOption(String(calendarId))
   await page.getByLabel('Поиск нагрузки для расчёта').fill(tag)
+  // Chromium may discard a consumed streamed response before response.text().
+  // Read the real server reply once and forward those same bytes to the page.
+  const streams: string[] = []
+  await page.route('**/api/planning/workload-calculation/preview-stream', async route => {
+    const reply = await route.fetch()
+    streams.push(await reply.text())
+    await route.fulfill({ response: reply })
+  })
   let previous: number | undefined
   async function preview(id: number) {
     if (previous != null) await page.getByRole('checkbox', { name: new RegExp('№' + previous + ' ·') }).uncheck()
@@ -62,8 +70,9 @@ test('Составитель предпочитает тип, допускает
     await page.getByRole('button', { name: 'Рассчитать предварительно', exact: true }).click()
     const result = await response
     expect(result.status()).toBe(200)
-    const events = (await result.text()).trim().split('\n').map(line => JSON.parse(line))
-    const last = events.at(-1)
+    const events = streams.shift()
+    expect(events).toBeTruthy()
+    const last = events!.trim().split('\n').map(line => JSON.parse(line)).at(-1)
     expect(last?.type, JSON.stringify(last)).toBe('result')
     return last.data
   }

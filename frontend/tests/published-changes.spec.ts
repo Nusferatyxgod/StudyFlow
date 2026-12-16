@@ -90,6 +90,23 @@ test('отмена одной пары показывает последстви
   expect(calls).toEqual([{ action: previewPath, payload }, { action: previewPath, payload }, { action: confirmPath, payload }])
 })
 
+test('если доставка не подтверждена, можно повторить её без повторной отмены', async ({ page }) => {
+  await open(page)
+  await page.route('**/api/planning/published-changes/confirm', route => route.fulfill({
+    status: 503, json: { message: 'Повторите доставку из истории публикаций.' },
+  }))
+  await page.route('**/api/planning/publications', route => route.fulfill({ json: [
+    { revision: 43, delivered: false, createdAt: '2026-12-10T09:00:00Z' },
+  ] }))
+  await page.getByRole('button', { name: 'Отменить пару', exact: true }).click()
+  await page.getByRole('button', { name: 'Посмотреть: отмена пары' }).click()
+  await page.getByRole('button', { name: 'Подтвердить: отмена пары' }).click()
+  await expect(page.getByText('Повторите доставку из истории публикаций.').first()).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Подтвердить: отмена пары' })).toHaveCount(0)
+  await page.getByText('Создание занятий вручную', { exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Повторить доставку №43' })).toBeVisible()
+})
+
 test('обмен датами и временем между двумя парами находит вторую в другой группе', async ({ page }) => {
   const calls = await open(page)
   const payload = { revision: 42, operation: 'swap', lessonId: 721, otherLessonId: 722 }

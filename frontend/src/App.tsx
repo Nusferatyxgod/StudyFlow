@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react'
 import './App.css'
+import CalendarSubscription from './CalendarSubscription'
+import MovedLesson, { type PreviousLessonSlot } from './MovedLesson'
 import CatalogPanel, { type Session } from './CatalogPanel'
 import { api, ApiError, errorMessage } from './api'
 import { lessonKindLabel } from './lessonKind'
@@ -14,7 +16,7 @@ function routeFromLocation(): Route {
   return path === paths.planner ? 'planner' : path === paths.catalog ? 'catalog' : path === paths.student ? 'student' : path === paths.admin ? 'admin' : 'schedule'
 }
 
-type Lesson = { id: number; group: string; day: string; date?: string; startsAt: string; endsAt: string; subject: string; teacher: string; room: string; participants?: { group: string; subgroup: number }[]; kind?: string; weekType?: string; pairNumber?: number; isReplacement?: boolean; replacementStatus?: string }
+type Lesson = { id: number; group: string; day: string; date?: string; startsAt: string; endsAt: string; subject: string; teacher: string; room: string; participants?: { group: string; subgroup: number }[]; kind?: string; weekType?: string; pairNumber?: number; isReplacement?: boolean; replacementStatus?: string; movedFrom?: PreviousLessonSlot }
 async function getJson<T>(url: string, signal: AbortSignal): Promise<T> {
   const response = await fetch(url, { signal })
   if (!response.ok) throw new Error(`HTTP ${response.status}`)
@@ -365,6 +367,7 @@ function App() {
       <div className="page-intro"><div><ScheduleHeading id="schedule-heading" tabIndex={-1}>Расписание занятий<span className="title-dot">.</span></ScheduleHeading><p className="intro-copy">Найди пары по группе, преподавателю или аудитории.</p></div></div>
       {notice && <p role="note" className="source-notice">{notice}</p>}
       <div className="schedule-layout">{!compact && <aside className="filter-panel"><div className="filter-heading"><div><p className="section-kicker">НАСТРОЙТЕ ПРОСМОТР</p><h2>Найти занятия</h2></div><span aria-hidden="true">⌕</span></div><p className="filter-help">Выберите, чьё расписание показать, или воспользуйтесь поиском.</p>{filterFields}</aside>}<section className="schedule-results" aria-label="Результаты расписания"><div className="results-heading"><div><p className="section-kicker">ОПУБЛИКОВАННОЕ РАСПИСАНИЕ</p><h2>Ваши занятия</h2><p>{selected.length ? selected.join(' · ') : 'Выберите фильтры, чтобы найти нужные пары.'}</p></div><button className="refresh-button" aria-label="Обновить расписание" onClick={() => { setError(''); setLoading(true); setRetry(x => x + 1) }}><span aria-hidden="true">↻</span> <span className="refresh-label">Обновить расписание</span></button></div>
+      {kind === 'groups' && selected.length === 1 && <CalendarSubscription key={selected[0]} group={selected[0]} />}
       <div className="quick-periods" role="group" aria-label="Период расписания">
         {([['today', 'Сегодня'], ['week', 'Неделя'], ['all', 'Все даты']] as const).map(([period, title]) =>
           <button key={period} type="button" aria-pressed={quickPeriod === period} onClick={() => choosePeriod(period)}>{title}</button>
@@ -391,6 +394,7 @@ function App() {
         return <li key={lesson.id} data-highlight-day={highlighted || undefined}>
         <div className="lesson-time"><span className="lesson-day"><time dateTime={/^\d{4}-\d{2}-\d{2}$/.test(day) ? day : undefined}>{lesson.day}</time>{highlighted && <span className="lesson-day__flag">{day === today ? 'Сегодня' : 'Выбранный день'}</span>}</span><strong>{lesson.startsAt}–{lesson.endsAt}</strong></div><div className="lesson-content">
         <div className="lesson-tags">
+          {lesson.movedFrom && lesson.replacementStatus !== 'cancelled' && <MovedLesson previous={lesson.movedFrom} />}
           {lesson.kind && <span className="lesson-kind">Вид занятия: {lessonKindLabel(lesson.kind, lesson.subject)}</span>}
           {lesson.replacementStatus === 'cancelled'
             ? <strong className="lesson-cancelled">Занятие отменено по данным источника</strong>
@@ -412,7 +416,7 @@ function App() {
     </> : <a href={paths.student} aria-current={view !== 'schedule' ? 'page' : undefined} onClick={event => followRoute(event, 'student')}>{session ? 'Кабинет' : 'Войти'}</a>}</nav><Accessibility /></div></header>
     <main id="schedule" tabIndex={-1}>
       <div hidden={view === 'schedule'}>
-        <CatalogPanel active={view !== 'schedule'} section={view === 'planner' ? 'planning' : view === 'student' ? 'student' : view === 'admin' ? 'admin' : 'catalog'} session={session} restored={restored} sessionError={sessionError} setSession={changeSession} onStudentGroup={selectStudentGroup} studentSchedule={studentReady ? scheduleContent : null} />
+        <CatalogPanel active={view !== 'schedule'} section={view === 'planner' ? 'planning' : view === 'student' ? 'student' : view === 'admin' ? 'admin' : 'catalog'} session={session} restored={restored} sessionError={sessionError} setSession={changeSession} onStudentGroup={selectStudentGroup} scheduleRefresh={retry} studentSchedule={studentReady ? scheduleContent : null} />
       </div>
       {view === 'schedule' && scheduleContent}
     </main>

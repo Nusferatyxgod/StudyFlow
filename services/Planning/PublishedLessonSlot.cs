@@ -24,6 +24,8 @@ static class PublishedLessonSlot
             EndsAt = ends,
             PairNumber = pair.Date == date && pair.StartsAt == starts && pair.EndsAt == ends
                 ? pair.PairNumber : StandardPairNumber(starts, ends),
-            WeekType = pair.Date == date ? pair.WeekType : null
+            WeekType = pair.Date == date ? pair.WeekType : null,
+            MovedFrom = pair.Date == date && pair.StartsAt == starts && pair.EndsAt == ends
+                ? pair.MovedFrom : new PreviousLessonSlot(pair.Date, pair.StartsAt, pair.EndsAt)
         };
 }

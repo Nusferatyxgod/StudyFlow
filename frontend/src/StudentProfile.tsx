@@ -3,16 +3,18 @@ import { api, errorMessage } from './api'
 import { addDays } from './DeadlineRadar'
 import { GroupHomework } from './TeacherHomework'
 import './StudentProfile.css'
+import MovedLesson, { type PreviousLessonSlot } from './MovedLesson'
 
 type StudentProfileProps = {
   displayName: string
   token: string
   onStudentGroup: (group: string | null) => void
   schedule: ReactNode
+  scheduleRefresh: number
 }
 type ScheduleLesson = {
   id: number; group: string; date: string; startsAt: string; endsAt: string; subject: string; teacher: string; room: string
-  replacementStatus?: string; isReplacement?: boolean
+  replacementStatus?: string; isReplacement?: boolean; movedFrom?: PreviousLessonSlot
 }
 const preferences = '/api/auth/student-preferences'
 const shortDay = new Intl.DateTimeFormat('ru-RU', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' })
@@ -25,7 +27,7 @@ function moscowClock() {
   return { today: [get('year'), get('month'), get('day')].join('-'), time: [get('hour'), get('minute')].join(':') }
 }
 const normalize = (value: string) => value.toLocaleLowerCase('ru').replace(/[\s-]+/g, '')
-export default function StudentProfile({ displayName, token, onStudentGroup, schedule }: StudentProfileProps) {
+export default function StudentProfile({ displayName, token, onStudentGroup, schedule, scheduleRefresh }: StudentProfileProps) {
   const titleId = useId()
   const pickerId = useId()
   const { today, time } = moscowClock()
@@ -63,7 +65,7 @@ export default function StudentProfile({ displayName, token, onStudentGroup, sch
       .then(data => { if (!controller.signal.aborted) { setResult({ group, lessons: data.lessons, total: data.total }); setLessonsError('') } })
       .catch(() => { if (!controller.signal.aborted) setLessonsError('Не удалось загрузить ближайшие занятия.') })
     return () => controller.abort()
-  }, [group, today, retry])
+  }, [group, today, retry, scheduleRefresh])
 
   const suggestions = groups.filter(name => normalize(name).includes(normalize(query))).slice(0, 7)
   const ordered = result?.group === group ? [...result.lessons].sort((a, b) =>
@@ -106,6 +108,7 @@ export default function StudentProfile({ displayName, token, onStudentGroup, sch
             <p className="student-next__time">{next.date === today ? 'Сегодня' : shortDay.format(new Date(next.date + 'T00:00:00Z'))} · {next.startsAt}–{next.endsAt} МСК</p>
             <strong>{next.subject || 'Дисциплина не указана'}</strong>
             <p>{[next.room && 'Ауд. ' + next.room, next.teacher].filter(Boolean).join(' · ') || 'Аудитория и преподаватель не указаны'}</p>
+            {next.movedFrom && <MovedLesson previous={next.movedFrom} />}
             {next.isReplacement && <span className="lesson-replacement">Замена</span>}
           </div> : <p className="student-empty">Ближайших пар на неделю нет в опубликованном расписании.</p>)}
         {schedule && <a className="student-schedule-link" href="#schedule-heading">К полному расписанию</a>}

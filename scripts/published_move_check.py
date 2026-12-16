@@ -67,7 +67,8 @@ assert len(changes)==1
 old,new=changes[0]
 assert old['id']==new['id']==pair['id']
 for key in ('date','startsAt','endsAt'):assert new[key]==target[key]
-for key in old.keys()-{'date','day','startsAt','endsAt','weekType','pairNumber'}:assert new[key]==old[key]
+assert new['movedFrom']=={key:old[key] for key in ('date','startsAt','endsAt')}
+for key in old.keys()-{'date','day','startsAt','endsAt','weekType','pairNumber','movedFrom'}:assert new[key]==old[key]
 search=base+'/api/public/search?'+urllib.parse.urlencode({'kind':'groups','resource':name,'from':target['date'],'to':target['date']})
 assert any(item['id']==pair['id'] for item in request('GET',search)['lessons'])
 request('PUT',edit,target,token=admin,expected=409)

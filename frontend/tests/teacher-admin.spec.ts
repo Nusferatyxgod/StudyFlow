@@ -28,7 +28,7 @@ const scopes = (request: APIRequestContext, headers: Record<string, string>) =>
 test('Учётные записи и живые назначения: регистрация, права, БД и кабинет', async ({ request, page, baseURL }) => {
   expect(new URL(baseURL!).hostname).toMatch(/^(?:127\.0\.0\.1|localhost)$/)
   const suffix = randomUUID().slice(0, 10)
-  const student = 'qa-student-' + suffix
+  const student = 'qa-student-' + suffix + '@campus.example'
   const createdTeacher = 'qa-teacher-' + suffix
   const teacherName = 'Преподаватель ' + suffix
   const studentPass = randomUUID()
@@ -38,8 +38,8 @@ test('Учётные записи и живые назначения: регис
   const next = { group: 'ВИС32', subject: 'ООП' }
 
   expect((await request.get(adminPath)).status()).toBe(401)
-  expect((await request.post(root + '/register', { data: { login: student, password: studentPass, displayName: 'Студент', role: 'admin' } })).status()).toBe(201)
-  expect((await request.post(root + '/register', { data: { login: student.toUpperCase(), password: studentPass, displayName: 'Дубликат', role: 'teacher' } })).status()).toBe(409)
+  expect((await request.post(root + '/register', { data: { login: student, password: studentPass, displayName: 'Тестовый Студент', role: 'admin' } })).status()).toBe(201)
+  expect((await request.post(root + '/register', { data: { login: student.toUpperCase(), password: studentPass, displayName: 'Тестовый Дубликат', role: 'teacher' } })).status()).toBe(409)
   expect((await request.post(root + '/login', { data: { login: student, password: 'bad-password' } })).status()).toBe(401)
   const learner = await login(request, student, studentPass, 'student')
   const dispatcher = await login(request, 'dispatcher', password('DISPATCHER_PASSWORD'), 'dispatcher')

@@ -19,7 +19,9 @@ public record PublicLesson(int Id, string Group, string Day, string StartsAt, st
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ReplacementStatus = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? TeacherId = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? RoomId = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? GroupId = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? GroupId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PreviousLessonSlot? MovedFrom = null);
+public record PreviousLessonSlot(string Date, string StartsAt, string EndsAt);
 public record PublicParticipant(string Group, int Subgroup,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? GroupId = null);
 public record ScheduleSnapshot(long Revision, string TimeZone, PublicLesson[] Lessons,

@@ -3,13 +3,17 @@ using Npgsql;
 using System.Text.Json;
 sealed class PublishedClient(IHttpClientFactory clients,IConfiguration config,NpgsqlDataSource source)
 {
-    public async Task<ScheduleSnapshot> ReadDates(string[] dates,CancellationToken ct)
+    public async Task<ScheduleSnapshot> ReadDates(string[] dates,CancellationToken ct,int? includeLessonId=null)
     {
-        using var request=new HttpRequestMessage(HttpMethod.Post,"api/internal/occupancy");
+        var path="api/internal/occupancy"+(includeLessonId is int id ? $"?includeLessonId={id}" : "");
+        using var request=new HttpRequestMessage(HttpMethod.Post,path);
         request.Headers.Add("X-Publish-Key",config["Publication:Key"]);
         request.Content=JsonContent.Create(dates);
         using var response=await clients.CreateClient("published").SendAsync(request,ct);
         response.EnsureSuccessStatusCode();
+        // Older read services ignore includeLessonId: never mistake that for a deleted lesson.
+        if (includeLessonId.HasValue && !response.Headers.Contains("X-Included-Lesson"))
+            return await Read(ct);
         return await response.Content.ReadFromJsonAsync<ScheduleSnapshot>(cancellationToken:ct)
             ?? throw new HttpRequestException("Пустой ответ опубликованного расписания.");
     }

@@ -1,14 +1,15 @@
 import TeacherAdmin from './TeacherAdmin'
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { api, ApiError, errorMessage } from './api'
-import PlanningPanel from './PlanningPanel'
 import { lessonKindLabel } from './lessonKind'
 
 type Kind = 'rooms' | 'groups' | 'teachers' | 'subjects' | 'equipment'
 import StudentProfile from './StudentProfile'
 import TeacherHomework from './TeacherHomework'
 import './CatalogEditor.css'
+
+const PlanningPanel = lazy(() => import('./PlanningPanel'))
 
 type Entry = { id: number; name: string; capacity: number | null; roomType: string | null; studentCount: number | null; code: string | null; equipmentIds: number[]; subjectIds: number[]; teacherIds?: number[]; equipmentKnown: boolean; characteristics?: { status: string; reason: string; fields: string[]; computerCount: number | null; profile: string | null; evidence?: { field: string; value: string; sourceUrl: string; checkedOn: string }[] | null; requirements: { kind: string; equipment: string[]; software: string | null }[] | null } | null }
 export type Data = Record<Kind, Entry[]>
@@ -20,9 +21,9 @@ const labels: Record<Kind, string> = { rooms: 'Аудитории', groups: 'Г�
 const emptyData: Data = { rooms: [], groups: [], teachers: [], subjects: [], equipment: [] }
 function blank(): Draft { return { name: '', capacity: '', roomType: '', studentCount: '', code: '', equipmentIds: [], teacherIds: [], expectedTeacherIds: [], equipmentKnown: false } }
 
-export default function CatalogPanel({ active, section, session, restored, sessionError, setSession, onStudentGroup, studentSchedule }: {
+export default function CatalogPanel({ active, section, session, restored, sessionError, setSession, onStudentGroup, studentSchedule, scheduleRefresh }: {
   active: boolean; section: 'catalog' | 'planning' | 'student' | 'admin'; session: Session | null; restored: boolean; sessionError: string
-  setSession: (session: Session | null) => void; onStudentGroup: (group: string | null) => void; studentSchedule: ReactNode
+  setSession: (session: Session | null) => void; onStudentGroup: (group: string | null) => void; studentSchedule: ReactNode; scheduleRefresh: number
 }) {
   const student = session?.user.role === 'student'
   const teacher = session?.user.role === 'teacher'
@@ -213,10 +214,12 @@ export default function CatalogPanel({ active, section, session, restored, sessi
       {section !== 'admin' && <button type="button" disabled={busy} onClick={() => switchAuthMode(true)}>Регистрация студента</button>}
     </form> : <>
       <div className="toolbar"><p>{session.user.displayName} · {teacher ? 'Преподаватель' : session.user.role === 'admin' ? 'Администратор' : canEdit ? 'Диспетчер' : 'Студент'}</p><button onClick={signOut} disabled={busy}>Выйти</button></div>
-      {student && active && <StudentProfile key={session.user.id} displayName={session.user.displayName} token={session.token} onStudentGroup={onStudentGroup} schedule={studentSchedule} />}
+      {student && active && <StudentProfile key={session.user.id} displayName={session.user.displayName} token={session.token} onStudentGroup={onStudentGroup} schedule={studentSchedule} scheduleRefresh={scheduleRefresh} />}
       {teacher && active && <TeacherHomework key={session.user.id} token={session.token} />}
       {session.user.role === 'admin' && active && section === 'admin' && <TeacherAdmin token={session.token} />}
-      {canEdit && active && section === 'planning' && <PlanningPanel session={session} data={data} loadingCatalog={loading} onCatalogApplied={reload} />}
+      {canEdit && active && section === 'planning' && <Suspense fallback={<p role="status">Загружаем составитель…</p>}>
+        <PlanningPanel session={session} data={data} loadingCatalog={loading} onCatalogApplied={reload} />
+      </Suspense>}
       {canEdit && active && section === 'catalog' && <div>
       <nav aria-label="Справочники" className="tabs">{kinds.map(k => <button key={k} aria-pressed={kind === k} disabled={busy} onClick={() => { setKind(k); reset(); setSearch(''); setPage(1); setError(''); setMessage('') }}>{labels[k]}</button>)}</nav>
       <div className="toolbar"><h2>{labels[kind]}</h2><button onClick={reload} disabled={busy || loading}>Обновить справочники</button></div>

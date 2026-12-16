@@ -34,7 +34,7 @@ test('Тема сохраняется, следует системе и не о�
 test('Тёмная тема применяется к кабинетам и составителю', async ({ browser }) => {
   const cases = [
     { login: 'student', password: process.env.STUDENT_PASSWORD, route: '/student', selector: '.student-pane' },
-    { login: 'prep-demo', password: process.env.RADAR_TEACHER_PASSWORD ?? process.env.PREVIEW_TEACHER, route: '/student', selector: '.student-pane' },
+    { login: process.env.RADAR_TEACHER_LOGIN ?? 'prep-demo', password: process.env.RADAR_TEACHER_PASSWORD ?? process.env.PREVIEW_TEACHER, route: '/student', selector: '.student-pane' },
     { login: 'dispatcher', password: process.env.DISPATCHER_PASSWORD, route: '/planner', selector: '.planning-steps > div' },
   ]
   test.skip(cases.some(account => !account.password), 'Нужны пробные учётные записи всех трёх ролей')
